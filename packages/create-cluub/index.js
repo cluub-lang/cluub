@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm create cluub@latest [name] [--template app|ai-chat|blank]
+// npm create cluub@latest [name] [--template app|ai-chat|blank|showcase] [--db json|sqlite|postgres]
 // Also works with: pnpm create cluub, yarn create cluub, bun create cluub.
 import { stdin, stdout, argv, env, exit, versions } from 'node:process';
 
@@ -16,11 +16,13 @@ const paint = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
 const bold = paint(1), dim = paint(2), green = paint(32), cyan = paint(36), red = paint(31);
 
 const args = argv.slice(2);
-let name = args.find((a) => !a.startsWith('-'));
 const tIndex = args.findIndex((a) => a === '--template' || a === '-t');
 let template = tIndex >= 0 ? args[tIndex + 1] : (args.find((a) => a.startsWith('--template=')) || '').split('=')[1];
 const dIndex = args.findIndex((a) => a === '--db');
 let database = dIndex >= 0 ? args[dIndex + 1] : (args.find((a) => a.startsWith('--db=')) || '').split('=')[1];
+// The name is the first word that is neither a flag nor a flag's value, so flags may come first.
+const flagValue = (i) => (tIndex >= 0 && i === tIndex + 1) || (dIndex >= 0 && i === dIndex + 1);
+let name = args.find((a, i) => !a.startsWith('-') && !flagValue(i));
 
 const pm = (env.npm_config_user_agent || 'npm').split('/')[0];
 const run = (script) => (pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`);

@@ -3,6 +3,14 @@
 import { routeParams } from './checker.js';
 
 const text = (e) => (e?.kind === 'Str' ? e.parts.map((p) => p.text ?? `{…}`).join('') : '');
+const WORDS = { is: 'is', '>': 'is greater than', '<': 'is less than', '>=': 'is at least', '<=': 'is at most', has: 'has', oneOf: 'is one of', and: 'and', or: 'or' };
+const NEG = { is: 'is not', '>': 'is not greater than', '<': 'is not less than', '>=': 'is less than', '<=': 'is greater than', has: 'does not have', oneOf: 'is not one of' };
+// How tightly each operator binds, so `(a + b) * 2` keeps its brackets.
+const PREC = { or: 1, and: 2, is: 3, '>': 3, '<': 3, '>=': 3, '<=': 3, has: 3, oneOf: 3, '+': 4, '-': 4, '*': 5, '/': 5, '%': 5 };
+function wrap(e, parent, right = false) {
+  const p = e?.kind === 'Binary' ? PREC[e.op] ?? 3 : e?.kind === 'Unary' && e.op === 'not' ? 0 : 9;
+  return p < parent || (right && p === parent) ? `(${src(e)})` : src(e);
+}
 function src(e) {
   if (!e) return '';
   switch (e.kind) {
@@ -14,8 +22,16 @@ function src(e) {
     case 'Member': return `${src(e.obj)}.${e.prop}`;
     case 'Call': return `${src(e.callee)}(…)`;
     case 'IsEmpty': return `${src(e.expr)} is empty`;
-    case 'Unary': return e.op === 'not' ? (e.expr.kind === 'IsEmpty' ? `${src(e.expr.expr)} is not empty` : `not ${src(e.expr)}`) : `-${src(e.expr)}`;
-    case 'Binary': return `${src(e.left)} ${{ is: 'is', '>': 'is greater than', '<': 'is less than', '>=': 'is at least', '<=': 'is at most', has: 'has', oneOf: 'is one of', and: 'and', or: 'or' }[e.op] || e.op} ${src(e.right)}`;
+    case 'Unary': {
+      if (e.op !== 'not') return `-${wrap(e.expr, 6)}`;
+      if (e.expr.kind === 'IsEmpty') return `${src(e.expr.expr)} is not empty`;
+      if (e.expr.kind === 'Binary' && e.expr.op in NEG) return `${wrap(e.expr.left, 3)} ${NEG[e.expr.op]} ${wrap(e.expr.right, 3, true)}`;
+      return `not ${wrap(e.expr, 6)}`;
+    }
+    case 'Binary': {
+      const p = PREC[e.op] ?? 3;
+      return `${wrap(e.left, p)} ${WORDS[e.op] || e.op} ${wrap(e.right, p, true)}`;
+    }
     case 'List': return `[${e.items.map(src).join(', ')}]`;
     default: return '…';
   }

@@ -25,9 +25,11 @@ export const __has = (a, b) => {
 };
 export const __oneOf = (a, list) => (list || []).some((x) => __eq(a, x));
 export const __empty = (x) => x == null || (typeof x === 'string' && x.trim() === '') || (Array.isArray(x) && !x.length) || (typeof x === 'object' && !Array.isArray(x) && !(x instanceof Model) && !Object.keys(x).length);
-export const __count = (x) => (x == null ? 0 : typeof x === 'string' || Array.isArray(x) ? x.length : typeof x === 'object' ? Object.keys(x).length : 0);
-export const __first = (x) => (x == null ? null : x[0] ?? null);
-export const __last = (x) => (x == null || !x.length ? null : x[x.length - 1]);
+// `.count`, `.first` and `.last`: a record's own field with that name wins (model Stat with `count: number`).
+const ownField = (x, k) => x !== null && typeof x === 'object' && !Array.isArray(x) && Object.prototype.hasOwnProperty.call(x, k);
+export const __count = (x) => (x == null ? 0 : ownField(x, 'count') ? x.count : typeof x === 'string' || Array.isArray(x) ? x.length : typeof x === 'object' ? Object.keys(x).length : 0);
+export const __first = (x) => (x == null ? null : ownField(x, 'first') ? x.first : x[0] ?? null);
+export const __last = (x) => (x == null ? null : ownField(x, 'last') ? x.last : !x.length ? null : x[x.length - 1]);
 export const __list = (x) => (x == null ? [] : Array.isArray(x) ? x : typeof x === 'string' ? [...x] : [x]);
 export const __take = (list, n) => __list(list).slice(0, Math.max(0, n));
 export const __skip = (list, n) => __list(list).slice(Math.max(0, n));
@@ -296,11 +298,15 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function validateValue(label, f, v, models) {
   const type = f.type || { name: 'any' };
-  const missing = v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (f.required && Array.isArray(v) && v.length === 0);
+  const missing = v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0);
   if (missing) {
     if (f.required) throw new ValidationError(f.requiredMessage || msg.required(label), label);
     if (v === undefined || v === null) return null;
-    return ['text', 'id', 'any'].includes(type.name) ? v : (type.name === 'list' ? v : null);
+    // Not required and empty: skip the other rules. Blank text stays text for text-like fields;
+    // a blank list (from a form or query string) becomes an empty list.
+    if (['text', 'id', 'any'].includes(type.name)) return v;
+    if (type.name === 'list') return [];
+    return null;
   }
   switch (type.name) {
     case 'text': case 'id':
@@ -364,14 +370,19 @@ export class Model {
     if (data.id !== undefined && data.id !== null) this.id = String(data.id);
     for (const f of def.fields) {
       let v = data[f.name];
-      if (v === undefined) v = f.default ? f.default() : f.required ? undefined : emptyFor(f.type);
+      // A field that is left out, has no default and is not required gets its type's empty value
+      // without the min, max and one of rules: those apply to values that are given.
+      if (v === undefined && !f.default && !f.required) { this[f.name] = emptyFor(f.type); continue; }
+      if (v === undefined) v = f.default ? f.default() : undefined;
       this[f.name] = validateValue(f.name, f, v, def.models);
     }
   }
   toJSON() {
     const o = {};
     if (this.id !== undefined) o.id = this.id;
-    for (const f of this.constructor.def.fields) o[f.name] = this[f.name] instanceof Model ? this[f.name].toJSON() : this[f.name];
+    // Deep for nested models and lists of them, so a stored copy never shares objects with the store.
+    const plain = (v) => (v instanceof Model ? v.toJSON() : Array.isArray(v) ? v.map(plain) : v);
+    for (const f of this.constructor.def.fields) o[f.name] = plain(this[f.name]);
     return o;
   }
   static sample() {
@@ -381,13 +392,27 @@ export class Model {
   }
 }
 
+// A valid value of the given type that is exactly n characters long (for min / max samples), or null.
+export function sizedSample(type, n) {
+  if (type === 'text' || type === 'id') return 'x'.repeat(n);
+  if (type === 'email') return n >= 6 ? `${'a'.repeat(n - 5)}@b.co` : null;
+  if (type === 'url') return n >= 9 ? `https://${'a'.repeat(n - 8)}` : null;
+  return null;
+}
+
+function fitSample(f, s) {
+  if (f.min && s.length < f.min) s = sizedSample(f.type.name, f.min) ?? s;
+  if (f.max && s.length > f.max) s = sizedSample(f.type.name, f.max) ?? s;
+  return s;
+}
+
 export function sampleValue(f, models = {}) {
   if (f.oneOf) return f.oneOf[0];
   const t = f.type;
   switch (t.name) {
     case 'text': case 'id': { let s = `Sample ${f.name}`; if (f.min && s.length < f.min) s = s.padEnd(f.min, 'x'); if (f.max && s.length > f.max) s = s.slice(0, f.max); return s; }
-    case 'email': return 'user@example.com';
-    case 'url': return 'https://example.com';
+    case 'email': return fitSample(f, 'user@example.com');
+    case 'url': return fitSample(f, 'https://example.com');
     case 'date': return '2026-01-31';
     case 'number': return f.min ?? (f.max != null ? Math.min(1, f.max) : 1);
     case 'bool': return true;
@@ -523,7 +548,8 @@ class Gate {
   constructor() { this.held = null; }
   async wait() { while (this.held) await this.held.done; }
   async take() {
-    await this.wait();
+    // Check and claim with no `await` in between, or every waiter gets in at once.
+    while (this.held) await this.held.done;
     let release;
     this.held = { done: new Promise((r) => { release = r; }) };
     return () => { this.held = null; release(); };
@@ -552,7 +578,7 @@ export class Transaction {
 
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
-  copy(item) { return new this.M(item.toJSON()); }
+  copy(item) { return new this.M(structuredClone(item.toJSON())); } // `any` fields may hold objects too
   label() { return this.M.def.name; }
   // Waits while another request's transaction holds the store, or joins this request's transaction.
   async enter(write = false) {

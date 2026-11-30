@@ -1067,10 +1067,68 @@ page Other at "/other"
   view
     heading "Other page"
 `,
+  'fields named count, first and last; generated tests meet every require; literal test names': `model Stat
+  count: number = 0
+  first: text = ""
+  last: text = "z"
+
+model Contact
+  email: email, required, max 12
+  site: url, min 12, max 15
+
+service Calc
+  action big(a: number, b: number, words: list of text) -> number
+    require a > 5, "A too small"
+    require b >= 2.5, "B too small"
+    require words.count > 2, "Need words"
+    return a + b
+
+page Home at "/"
+  state n = 0
+  action go()
+    n = n + 1
+  view
+    button "Click \\{me\\}", on click go
+
+test "a model's own count, first and last"
+  expect Stat(count: 5).count is 5
+  expect Stat(first: "Ada").first is "Ada"
+  expect Stat(last: "q").last is "q"
+  expect [1, 2].count is 2
+  expect "hey".first is "h"
+
+test "braces in a test name {stay as text}"
+  expect 1 is 1
+`,
+  'optional fields left out or blank skip min, and blank lists become lists': `model Post
+  title: text, required
+  tags: list of text, min 2
+  score: number, min 1
+  note: text, min 3
+
+test "left out"
+  let p = Post(title: "Hi")
+  expect p.tags is []
+  expect p.score is 0
+  expect p.note is ""
+
+test "blank"
+  let p = Post(title: "Hi", tags: " ", note: "")
+  expect p.tags is []
+  let q = Post(title: "Hi", tags: [])
+  expect q.tags is []
+
+test "given values are still checked"
+  expect Post(title: "Hi", tags: ["a"]) fails with "at least 2"
+  expect Post(title: "Hi", score: 0) fails with "at least 1"
+  expect Post(title: "Hi", note: "ab") fails with "at least 3"
+  expect Post(title: "Hi", tags: ["a", "b"]).tags.length is 2
+`,
 };
 
 // Programs whose compile result must contain exactly these error/warning codes.
 const diagnostics = {
+  'E105: a state that uses a state declared below it': ['E105', 'page P at "/"\n  state a = b + 1\n  state b = 1\n  view\n    text "a={a}"\n'],
   'E117: api call inside a view': ['E117', `model T
   t: text
 store Ts holds T
@@ -1216,8 +1274,8 @@ export async function runRegressions(ok, bad) {
   }
   // .env parsing: export lines, inline comments, quotes; CLUUB_AI in the environment beats app.clb.
   {
-    const env = parseEnv('export A=1\nB=two # note\nC="x # not a comment"\n# D=4\n');
-    const good = env.A === '1' && env.B === 'two' && env.C === 'x # not a comment' && !('D' in env);
+    const env = parseEnv('export A=1\nB=two # note\nC="x # not a comment"\n# D=4\nE="postgres://h/db" # main\n');
+    const good = env.A === '1' && env.B === 'two' && env.C === 'x # not a comment' && !('D' in env) && env.E === 'postgres://h/db';
     good ? ok('.env parsing') : bad('.env parsing', JSON.stringify(env));
     let seen = null;
     const ai = createAI({ env: { CLUUB_AI: 'ollama' }, settings: { ai: 'claude' }, fetchImpl: async (url) => { seen = url; throw new Error('down'); } });
@@ -1650,6 +1708,14 @@ test "npm functions"
       const h = await httpFetch(`${base}${html.url}`);
       res.html = html.name === 'evil.html' && /^attachment/.test(h.headers.get('content-disposition')) && /sandbox/.test(h.headers.get('content-security-policy'));
       res.big = (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x'.repeat(2000) })).status === 413;
+      // Much larger than the limit, sent while the server already answered: still a 413, never a reset connection.
+      const statuses = [];
+      for (let i = 0; i < 3; i++) {
+        for (const [url, type, body] of [['/_cluub/upload', 'image/png', new Uint8Array(3e6)], ['/api/profiles', 'application/json', JSON.stringify({ name: 'x'.repeat(5e6) })]]) {
+          statuses.push(await httpFetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': type }, body }).then((r) => r.status, (e) => e.cause?.code || e.message));
+        }
+      }
+      res.bigBodies = statuses.every((x) => x === 413) || statuses.join();
       res.missing = (await httpFetch(`${base}/_cluub/files/${'a'.repeat(32)}`)).status === 404;
       const saved = await httpFetch(`${base}/api/profiles`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Ada', photo: ref }) });
       res.api = saved.status === 200 && (await saved.json()).photo.id === ref.id;
@@ -1657,7 +1723,7 @@ test "npm functions"
     await serve('api A at "/api/a"\n  get one at "/"\n    return 1\n', async (base) => {
       res.off = (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x' })).status === 404;
     });
-    Object.values(res).every(Boolean) && Object.keys(res).length === 8
+    Object.values(res).every((x) => x === true) && Object.keys(res).length === 9
       ? ok('uploads over HTTP: stored, served safely, size limit, S3 signature') : bad('uploads over HTTP: stored, served safely, size limit, S3 signature', JSON.stringify(res));
   }
   // Live updates over a real WebSocket: handshake, same-site only, a change is pushed, ping gets pong.
@@ -1846,6 +1912,168 @@ test "npm functions"
     await fe.settle();
     res.picked = JSON.stringify(fe.tree).includes('Got Apricot') && input().props['aria-expanded'] === 'false' && input().props.value === 'Apricot';
     Object.values(res).every(Boolean) ? ok('charts and combobox: marks per type, ARIA combobox with keyboard') : bad('charts and combobox: marks per type, ARIA combobox with keyboard', JSON.stringify(res));
+  }
+  // Errors inside triple-quoted text, and after a backslash at a line end, point at the right place;
+  // `\"` inside a nested text in `{...}` is fine; `explain` keeps brackets and says "is not".
+  {
+    const { explain } = await import('../compiler/index.js');
+    const at = (src) => { const r = compile({ 'main.clb': src }); return r.ok ? 'OK' : r.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code}@${d.line}:${d.col}`).join(' '); };
+    const Q = '"""';
+    const res = {
+      triple: at(`service S\n  action a() -> text\n    let p = ${Q}\n      Hi\n        there {nope}\n      ${Q}\n    return p\n`) === 'E105@5:16',
+      backslashTriple: at(`service S\n  action a() -> text\n    let p = ${Q}\n      one \\\n      two\n      ${Q}\n    return nope\n`) === 'E105@7:12',
+      backslashText: at('service S\n  action a() -> text\n    let p = "C:\\\n    return p\n') === 'E004@3:13',
+      nestedQuote: at(`service S\n  action a() -> text\n    return ${Q}x {"a\\"b"} y${Q}\n`) === 'OK',
+    };
+    const r = compile({ 'main.clb': 'service Pay\n  action charge(a: number, b: number, c: text?) -> number\n    require (a + b) * 2 > 10, "Too small"\n    require c is not nothing, "Need c"\n    return a\n' });
+    const ex = explain(r.decls, 'ba');
+    res.explain = ex.includes('(a + b) * 2 is greater than 10') && ex.includes('c is not nothing');
+    Object.values(res).every(Boolean) ? ok('error positions in text, nested quotes, explain keeps brackets') : bad('error positions in text, nested quotes, explain keeps brackets', JSON.stringify(res));
+  }
+  // Two transactions at the same time take turns: a rolled-back one never wipes what the other committed.
+  // A value read from a store shares nothing with the store, even inside a `list of Model` field.
+  {
+    const { createBackendR, instantiate, createBackend } = await import('../runtime/core.js');
+    const src = `model Line
+  qty: number = 1
+
+model Account
+  name: text, required
+  lines: list of Line
+  extra: any
+
+store Accounts holds Account
+
+service Bank
+  uses Accounts
+  action good()
+    transaction
+      Accounts.add(Account(name: "good"))
+      sleep(20)
+  action bad()
+    transaction
+      Accounts.add(Account(name: "bad"))
+      sleep(60)
+      fail "Stop"
+`;
+    const r = compile({ 'main.clb': src });
+    const R = createBackendR({});
+    const be = createBackend(instantiate(r.server, R), R, {});
+    const res = {};
+    const settled = await Promise.allSettled([be.get('Bank').bad(), be.get('Bank').good()]);
+    const accounts = be.get('Accounts');
+    res.tx = settled[0].status === 'rejected' && settled[1].status === 'fulfilled' && (await accounts.all()).map((a) => a.name).join() === 'good';
+    const saved = await accounts.add({ name: 'c', lines: [{ qty: 1 }], extra: { n: 1 } });
+    const got = await accounts.get(saved.id);
+    got.lines[0].qty = 99; got.extra.n = 99;
+    const again = await accounts.get(saved.id);
+    res.copy = again.lines[0].qty === 1 && again.extra.n === 1;
+    Object.values(res).every(Boolean) ? ok('concurrent transactions take turns; store copies share nothing') : bad('concurrent transactions take turns; store copies share nothing', JSON.stringify(res));
+  }
+  // Forms: an emptied number box is nothing (not 0, not the default again), a number option stays a number,
+  // a date box gets only the date; an outer page with `for signed in` keeps its state between inner pages.
+  {
+    const { createFrontend, makeR, instantiate, h, findNode, textOf } = await import('../runtime/client.js');
+    const mount = (src, request = async () => ({ status: 200, body: null })) => {
+      const r = compile({ 'main.clb': src });
+      const R = makeR({ h });
+      const prog = instantiate(r.client, R);
+      R.models = prog.models;
+      const fe = createFrontend(prog, { headless: true, request });
+      const all = (fn, nodes = fe.tree, out = []) => { for (const n of nodes) { if (n && n.tag) { if (fn(n)) out.push(n); all(fn, n.children, out); } } return out; };
+      return { fe, all, find: (fn) => findNode(fe.tree, fn), text: () => textOf(fe.tree) };
+    };
+    const res = {};
+    {
+      const { fe, all, find, text } = mount(`model Job
+  n: number = 5
+  priority: number = 1, one of [1, 2, 3]
+  due: date
+
+page P at "/"
+  state draft = {due: "2026-03-04T10:00:00.000Z"}
+  state qty = 3
+  view
+    fields draft, type Job
+    field qty, label "Qty", type "number"
+    input qty, type "number"
+    text "draft={json(draft)} qty=[{qty}]"
+    if draft.priority is 2
+      text "PRIORITY TWO"
+`);
+      fe.start('/'); await fe.settle();
+      res.date = all((n) => n.tag === 'input' && n.props.type === 'date')[0]?.props.value === '2026-03-04';
+      find((n) => n.tag === 'select').props.onchange({ target: { value: '2' } }); await fe.settle();
+      res.option = text().includes('PRIORITY TWO');
+      const nBox = () => all((n) => n.tag === 'input' && n.props.id?.endsWith('-n'))[0];
+      nBox().props.oninput({ target: { value: '' } }); await fe.settle();
+      res.emptiedField = nBox().props.value === '' && /"n": null/.test(text());
+      find((n) => n.tag === 'input' && /^cluub-f-field_/.test(n.props.id || '')).props.oninput({ target: { value: '' } }); await fe.settle();
+      res.emptiedQty = text().includes('qty=[]');
+      all((n) => n.tag === 'input' && n.props.type === 'number' && !n.props.id)[0].props.oninput({ target: { value: '' } }); await fe.settle();
+      res.emptiedInput = text().includes('qty=[]');
+    }
+    {
+      const { fe, find, text } = mount(`page Settings at "/settings" for signed in
+  state loads = 0
+  state typed = ""
+  when loaded
+    loads = loads + 1
+  view
+    text "loads {loads} typed {typed}"
+    input typed, placeholder "T"
+    slot
+
+page Profile at "/settings/profile" inside Settings
+  view
+    text "profile"
+
+page Billing at "/settings/billing" inside Settings
+  view
+    text "billing"
+`, async (m, u) => (u.includes('_cluub') ? { status: 200, body: { user: { id: 'u1', role: 'user' } } } : { status: 200, body: null }));
+      fe.start('/settings/profile'); await fe.settle();
+      find((n) => n.tag === 'input').props.oninput({ target: { value: 'hello' } }); await fe.settle();
+      fe.go('/settings/billing'); await fe.settle();
+      res.guardedOuter = text().includes('loads 1 typed hello') && text().includes('billing');
+    }
+    Object.values(res).every(Boolean) ? ok('forms keep numbers, empties and dates; a guarded outer page keeps its state') : bad('forms keep numbers, empties and dates; a guarded outer page keeps its state', JSON.stringify(res));
+  }
+  // `cluub new` / `npm create cluub`: every allowed project name gives an app name that compiles.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { createProject } = await import('../cli/new.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-names-'));
+    const got = {};
+    try {
+      for (const name of ['my-app-', 'a_', 'my--app', '2fa-app']) {
+        const { dest, appName } = createProject(name, { template: 'blank', cwd: dir });
+        got[name] = `${appName}:${compile({ 'app.clb': fsm.readFileSync(pathm.join(dest, 'app.clb'), 'utf8') }).diagnostics.filter((d) => d.severity === 'error').length}`;
+      }
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    JSON.stringify(got) === JSON.stringify({ 'my-app-': 'MyApp:0', a_: 'A:0', 'my--app': 'MyApp:0', '2fa-app': 'App2faApp:0' })
+      ? ok('project names always give a valid app name') : bad('project names always give a valid app name', JSON.stringify(got));
+  }
+  // npm create cluub: the project name may come before or after the flags (a flag's value is never the name).
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-create-'));
+    const res = {};
+    try {
+      // Run create-cluub the way npm would: with @cluub-lang/cluub installed next to it.
+      const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+      fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
+      fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+      fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
+      const run = (...a) => cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' });
+      run('--template', 'blank', 'flags-first');
+      run('name-first', '--db', 'sqlite', '--template', 'app');
+      run('--template=blank', 'equals-form');
+      res.flagsFirst = fsm.existsSync(pathm.join(dir, 'flags-first')) && !fsm.existsSync(pathm.join(dir, 'blank'));
+      res.nameFirst = fsm.existsSync(pathm.join(dir, 'name-first')) && !fsm.existsSync(pathm.join(dir, 'sqlite'));
+      res.equals = fsm.existsSync(pathm.join(dir, 'equals-form'));
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    Object.values(res).every(Boolean) ? ok('npm create cluub: the name may come before or after the flags') : bad('npm create cluub: the name may come before or after the flags', JSON.stringify(res));
   }
   // Code splitting: the build's main bundle has no page code; each page loads from its own module.
   {

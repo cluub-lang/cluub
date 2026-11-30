@@ -313,7 +313,7 @@ class Gen {
 
   test(d) {
     const cx = { mode: 'test' };
-    return `tests.push({name:${this.expr(d.name, cx)}, file:${S(d.file)}, line:${d.line}, generated:${d.file.includes('generated')}, run: async (T) => {\n${this.block(d.body, cx, 1)}}});\n`;
+    return `tests.push({name:${S(d.nameText)}, file:${S(d.file)}, line:${d.line}, generated:${d.file.includes('generated')}, run: async (T) => {\n${this.block(d.body, cx, 1)}}});\n`;
   }
 
   // ---------- client ----------
@@ -497,7 +497,7 @@ class Gen {
         const isNum = P.type === '"number"';
         P.value = `__t(${arg})`;
         const user = P.oninput;
-        if (target) P.oninput = `(e) => { ${target} = ${isNum ? 'Number(e.target.value)' : 'e.target.value'}; $.touch();${user ? ` (${user})(e);` : ''} }`;
+        if (target) P.oninput = `(e) => { ${target} = ${isNum ? "(e.target.value === '' ? null : Number(e.target.value))" : 'e.target.value'}; $.touch();${user ? ` (${user})(e);` : ''} }`;
         if (prop('multiline')) tag = 'textarea';
       }
     } else if (tag === 'link') {

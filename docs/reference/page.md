@@ -307,7 +307,7 @@ page OrderDetail at "/orders/{id}"
 
 ## Edge cases & limits
 
-* **Starting values can only use earlier states.** `state b = a + 1` works when `a` is declared above `b`. If `a` is declared below, it is still `nothing` at that point and `b` is computed from `nothing`, without an error.
+* **Starting values can only use earlier states.** `state b = a + 1` works when `a` is declared above `b`. If `a` is declared below (or is `b` itself), it is [E105](/reference/errors#e105): `The state "a" is not set yet here.`
 * **Changing a field of a state value** (`user.name = "Ada"`) does not schedule a redraw by itself; the view still updates after the current action or event finishes.
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
 * **Query strings are not matched.** `?tab=x` doesn't choose between pages; read it with [`query`](#query-strings) in the page.

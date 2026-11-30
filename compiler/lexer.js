@@ -94,14 +94,27 @@ export function lex(src, file = 'main.clb', base = { line: 1, col: 1, inline: fa
             'Close it on the same line, or use """triple quotes""" for text that spans lines.', startLine, startCol, 1);
           raw += '\n'; j++; cl++; cc = 1; continue;
         }
+        if (src[j] === '\\' && src[j + 1] === '\n') {
+          // A backslash at the end of a line: an unclosed "text", or a kept line break in triple quotes.
+          if (!triple) fail('E004', 'This text is missing its closing quote (").',
+            'Close it on the same line, or use """triple quotes""" for text that spans lines.', startLine, startCol, 1);
+          raw += '\\\n'; j += 2; cl++; cc = 1; continue;
+        }
         if (src[j] === '\\' && j + 1 < src.length) { raw += src[j] + src[j + 1]; j += 2; cc += 2; continue; }
         raw += src[j]; j++; cc++;
       }
       if (!closed) fail('E004', 'This text is missing its closing quote.', 'Add the closing quote.', startLine, startCol, 1);
-      if (triple) raw = dedentBlock(raw);
+      // Dedenting drops a blank first line and the common indent; keep where the text really starts,
+      // so errors inside `{...}` point at the right line and column.
+      let at = { line: startLine, col: startCol + open, indent: 0 };
+      if (triple) {
+        const d = dedentBlock(raw);
+        raw = d.text;
+        at = { line: startLine + (d.skipFirst ? 1 : 0), col: d.skipFirst ? 1 + d.indent : startCol + open, indent: d.indent };
+      }
       // `css """..."""` in a component is plain CSS: its braces are rules, not `{expressions}`.
       const rawCss = triple && last()?.type === 'name' && last().value === 'css';
-      push('string', rawCss ? [{ text: raw }] : splitInterpolation(raw, file, startLine, startCol + open, fail), l, c, j + open - i);
+      push('string', rawCss ? [{ text: raw }] : splitInterpolation(raw, file, at.line, at.col, fail, at.indent), l, c, j + open - i);
       i = j + open; line = cl; col = cc + open; continue;
     }
     // Operators and punctuation
@@ -126,24 +139,31 @@ export function lex(src, file = 'main.clb', base = { line: 1, col: 1, inline: fa
 
 function dedentBlock(raw) {
   let lines = raw.split('\n');
+  const skipFirst = lines[0].trim() === '' && lines.length > 1;
   if (lines[0].trim() === '') lines = lines.slice(1);
   if (lines.length && lines[lines.length - 1].trim() === '') lines = lines.slice(0, -1);
-  const min = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length), Infinity);
-  return lines.map((l) => l.slice(min === Infinity ? 0 : min)).join('\n');
+  let min = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length), Infinity);
+  if (min === Infinity) min = 0;
+  return { text: lines.map((l) => l.slice(min)).join('\n'), skipFirst, indent: min };
 }
 
 const ESC = { n: '\n', t: '\t', '"': '"', '\\': '\\', '{': '{', '}': '}' };
 
 // "Hello {name}!" -> [{text:'Hello '}, {expr:'name', line, col}, {text:'!'}]
-function splitInterpolation(raw, file, line, col, fail) {
+function splitInterpolation(raw, file, line, col, fail, indent = 0) {
   const parts = [];
   let buf = '', i = 0, l = line, c = col;
   while (i < raw.length) {
     const ch = raw[i];
-    if (ch === '\\') { buf += ESC[raw[i + 1]] ?? raw[i + 1]; i += 2; c += 2; continue; }
+    if (ch === '\\') {
+      buf += ESC[raw[i + 1]] ?? raw[i + 1];
+      if (raw[i + 1] === '\n') { l++; c = 1 + indent; } else c += 2;
+      i += 2; continue;
+    }
     if (ch === '{') {
       let depth = 1, j = i + 1, inStr = false;
       while (j < raw.length && depth) {
+        if (inStr && raw[j] === '\\') { j += 2; continue; } // `\"` inside a nested "text" does not end it
         if (raw[j] === '"') inStr = !inStr;
         else if (!inStr && raw[j] === '{') depth++;
         else if (!inStr && raw[j] === '}') depth--;
@@ -155,7 +175,7 @@ function splitInterpolation(raw, file, line, col, fail) {
       parts.push({ expr: raw.slice(i + 1, j), line: l, col: c + 1 });
       c += j - i + 1; i = j + 1; continue;
     }
-    if (ch === '\n') { l++; c = 1; } else c++;
+    if (ch === '\n') { l++; c = 1 + indent; } else c++;
     buf += ch; i++;
   }
   if (buf || !parts.length) parts.push({ text: buf });

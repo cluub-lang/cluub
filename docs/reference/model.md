@@ -28,7 +28,7 @@ fieldName: type [= default] [, rule ["custom message"]]...
 | `about "text"` | Describes the model. Used by `cluub explain`. | No | none |
 | `name: type` | Declares a field and its type. | At least one field is usual, but zero is allowed | none |
 | `= expression` | Value used when the field is not given. Evaluated again for every new value, so `= now()` gives the current time. | No | The empty value for the type (see below) |
-| `, required` | The field may not be missing, `nothing`, blank text or (for lists) empty. | No | not required |
+| `, required` | The field may not be missing, `nothing`, blank text or (for lists) empty. Without it, a missing or empty value is allowed and skips `min`, `max` and `one of`. | No | not required |
 | `, min N` | Text: at least N characters. Number: at least N. List: at least N items. | No | none |
 | `, max N` | Text: at most N characters. Number: at most N. List: at most N items. | No | none |
 | `, one of [...]` | The value must equal one of the listed values. | No | none |
@@ -58,8 +58,8 @@ Positional values are also accepted and fill fields in declaration order (`Custo
 
 **Order of checks**, for each field in declaration order:
 
-1. If the field was not given, use the default (evaluated now) or the empty value for its type.
-2. If the value is missing: fail with the `required` message if the field is required. Missing means not given (and no default), `nothing`, text that is empty after trimming, or, for a required list, an empty list. If the field is not required, the remaining checks are skipped (a list that is not `required` is never missing, so its `min` is still checked, even when it was not given); blank text is kept as is for `text`, `id` and `any` fields, and becomes `nothing` for every other type (so `""` sent for an optional `number?` becomes `nothing`).
+1. If the field was not given, use the default (evaluated now). A field with no default that is not `required` gets the empty value for its type, and the remaining checks are skipped (so `score: number, min 1` left out is `0`, and `tags: list of text, min 2` left out is `[]`).
+2. If the value is missing: fail with the `required` message if the field is required. Missing means not given (and no default), `nothing`, text that is empty after trimming, or an empty list. If the field is not required, the remaining checks are skipped: blank text is kept as is for `text`, `id` and `any` fields, becomes `[]` for lists, and becomes `nothing` for every other type (so `""` sent for an optional `number?` becomes `nothing`). A value that is given and not empty, like `0` or `["a"]`, is always checked.
 3. Check and convert the type: numbers given as text (`"42"`) become numbers; for `text` and `id`, numbers become text; for `bool`, `"true"`/`"yes"` and `"false"`/`"no"` become booleans; a plain object given for a nested model field is turned into that model (and validated); each item of a `list of T` is checked as a `T`.
 4. Check `min`, then `max`, then `one of`.
 

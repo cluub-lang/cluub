@@ -462,8 +462,11 @@ class Parser {
   decl_test(t) {
     const d = this.node('Test', t, {});
     if (!this.is('string')) this.fail('Tests need a name in quotes, e.g. `test "adding a todo"`.');
-    d.name = this.primary();
-    d.title = d.name.parts.map((p) => p.text ?? '').join('');
+    // A test name is plain text: `{...}` in it is shown as written, never run.
+    const nt = this.next();
+    d.nameText = nt.value.map((p) => (p.expr !== undefined ? `{${p.expr}}` : p.text)).join('');
+    d.name = this.node('Str', nt, { parts: [{ text: d.nameText }] });
+    d.title = d.nameText;
     d.body = this.statements();
     return d;
   }

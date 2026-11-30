@@ -188,7 +188,7 @@ Binding rules:
 * Screen readers need a name for each field. An `input` or `select` uses its `placeholder` as its accessible name (`aria-label`) unless you give `label "..."`. A `checkbox` has no placeholder, so give it a `label` property or wrap it in a `label` element.
 * The bound expression must start with page **state** or a page loop variable: `input draft`, `input user.name`, `input todo.title` inside `for todo in todos`. Anything else is error **E112**, unless the element has an `on` handler (then it is a display-only field that still runs your handler).
 * Layouts cannot bind inputs (E112), because they have no state. A component can bind its own `state`, but not a property from `takes` (E112).
-* With `type "number"` the typed text is converted with JavaScript `Number`, so an empty field stores `0`. Only the literal `type "number"` triggers this conversion.
+* With `type "number"` the typed text is converted to a number, and an emptied box stores `nothing`. While you type something the browser can't read as a number yet (`2.` or `-`), the box keeps what you typed. Only the literal `type "number"` triggers this conversion. The same goes for `field ..., type "number"` and number fields in `fields`; a `fields` select for a `one of` list of numbers stores the number, and a `date` field shows only the date part of a full date-time.
 * Every other input stores text.
 * `multiline` renders `<textarea>` with the same binding.
 * Every keystroke re-renders the page, for top-level state (`input draft`) and nested fields (`input user.name`, `input todo.title`) alike.

@@ -4,6 +4,27 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+- A model field that is not `required`, has no default and is left out no longer fails its own `min` rule: `tags: list of text, min 2` left out is `[]` and `score: number, min 1` left out is `0`, as the docs promise for optional fields. An empty list given for such a field is allowed too; values that are given and not empty are still checked.
+- Blank text sent for a list field (from a form or a query string) becomes `[]` instead of staying text.
+- **Forms:** number boxes (`input x, type "number"`, `field`, `fields`) no longer undo what you type: `2.5` and `-3` work, and an emptied box is `nothing` instead of `0` or the model default. A `fields` select for numbers stores a number (`2`, not `"2"`), and a `date` field shows a full date-time's date.
+- An outer page with `for signed in` (or loaded on demand in a `cluub build`) keeps its state while the visitor moves between the pages inside it.
+- `cluub new` and `npm create cluub` give a valid app name for every allowed project name (`my-app-`, `my--app`, `2fa-app` became `MyApp-`, `My-App`, `AppfaApp`).
+- **Transactions:** two transactions running at the same time take turns. Before, both could start together, and one rolling back could wipe the rows the other had committed (or, with SQLite, fail with "cannot start a transaction within a transaction").
+- A value read from a store shares nothing with the stored item, including models inside a `list of Model` field and objects in an `any` field; before, changing them changed the stored item without `update`.
+- A body over `maxUpload` or the 1 MB JSON limit gets the promised 413 reply with its message; before, the connection was often reset while the client was still sending.
+- `.env`: `A="value" # comment` gives `value` (the quotes were kept when a comment followed).
+- A model field named `count`, `first` or `last` can be read: `Stat(count: 5).count` is `5` (it gave the number of fields).
+- A `state` whose starting value uses a state declared below it is E105 (it silently gave `nothing`, so `a = b + 1` showed `NaN`).
+- Test names are plain text: `{...}` in a name no longer runs (an unknown name crashed every test in the program; generated tests for a button labelled `"Click \{me\}"` did this).
+- **Generated tests:** the valid input for a service action meets every `require` comparison (`require a > 5` gets `a: 6`), so "works with valid input" and each "rejects" test break only the rule they test. Email and url samples respect `min` / `max`.
+- Errors inside `{...}` in triple-quoted text, and after a line ending in `\`, point at the right line and column; a line ending in `\` in "text" is an unclosed-text error (E004). `\"` inside a nested text in `{...}` no longer reports E004.
+- `cluub explain` keeps brackets (`(a + b) * 2 is greater than 10`) and says `c is not nothing` instead of `not c is nothing`.
+- `npm create cluub@latest -- --template showcase my-app` (options before the name) no longer names the project after the option's value (`showcase`).
+
+### Changed
+- The npm pages for `@cluub-lang/cluub` and `create-cluub` describe every template and database option, the project scripts, and use links and images that work on npm.
+
 ## [0.1.0-beta.2] - 2026-11-30
 
 The second beta: sign-in, databases, the UI kit and much more. Everything below is new since 0.1.0-beta.1.

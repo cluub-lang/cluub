@@ -42,6 +42,14 @@ export const h = (tag, props, children) => ({ tag, props: props || {}, children:
 
 const SAFE_URL = (v) => (/^\s*javascript:/i.test(String(v)) ? '#' : v);
 
+// A number box keeps what the user is typing ("2." or "-") while it means the same number as the state,
+// or while the browser can't read it yet.
+function sameNumber(el, v) {
+  if (el.type !== 'number') return false;
+  if (el.value === '') return v === '' || (el.validity?.badInput === true && el.ownerDocument?.activeElement === el);
+  return v !== '' && Number(el.value) === Number(v);
+}
+
 function setProps(el, old, neu) {
   for (const k of Object.keys(old)) if (!(k in neu)) {
     if (k.startsWith('on')) el[k] = null; else if (k === 'class') el.className = ''; else el.removeAttribute(k);
@@ -49,7 +57,7 @@ function setProps(el, old, neu) {
   for (const [k, v] of Object.entries(neu)) {
     if (v === null || v === undefined) { if (old[k] !== undefined && old[k] !== null && !k.startsWith('on')) el.removeAttribute(k); continue; }
     if (k.startsWith('on')) el[k] = v;
-    else if (k === 'value') { if (el.value !== v) el.value = v ?? ''; }
+    else if (k === 'value') { if (el.value !== v && !sameNumber(el, v)) el.value = v ?? ''; }
     else if (k === 'checked' || k === 'disabled') el[k] = !!v;
     else if (k === 'class') { if (el.namespaceURI === SVG_NS) el.setAttribute('class', v || ''); else if (el.className !== v) el.className = v || ''; }
     else if (old[k] !== v) el.setAttribute(k, k === 'href' || k === 'src' ? SAFE_URL(v) : v);
@@ -98,6 +106,7 @@ export function findNode(nodes, pred) {
 // ---------- UI kit: table, chart, date, autocomplete, field, modal, drawer, tabs, menu ----------
 // Each element draws plain, accessible HTML styled by the theme tokens. Elements with their own
 // state (sorting, the open tab) keep it per place on the page through $.local, like component state.
+const toNumber = (s) => (s === '' ? null : Number(s)); // an emptied number box is `nothing`, not 0
 const humanize = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 const cellText = (v) => (v === null || v === undefined ? '' : typeof v === 'object' ? (v.name ?? v.title ?? JSON.stringify(v)) : String(v));
 let kitIds = 0;
@@ -241,7 +250,7 @@ export function uiKit($, { headless, focus }) {
       const input = o.type === 'multiline'
         ? h('textarea', { id, value: value ?? '', 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, oninput: (e) => { delete $.errors[o.name]; o.set?.(e.target.value); } }, [])
         : h('input', { id, type: o.type || 'text', value: value ?? '', placeholder: o.placeholder, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null,
-          oninput: (e) => { delete $.errors[o.name]; o.set?.(o.type === 'number' ? Number(e.target.value) : e.target.value); } }, []);
+          oninput: (e) => { delete $.errors[o.name]; o.set?.(o.type === 'number' ? toNumber(e.target.value) : e.target.value); } }, []);
       return [h('div', { class: cls('cluub-field', o) }, [
         h('label', { for: id }, [String(o.label ?? humanize(o.name))]), input,
         err ? h('p', { id: `${id}-err`, class: 'cluub-field-error', role: 'alert' }, [err]) : null,
@@ -262,14 +271,16 @@ export function uiKit($, { headless, focus }) {
         if (t === 'list' || t === 'any' || t === 'file' || ($.models && $.models[t])) continue; // not a simple input
         const id = `cluub-f-${o.key.replace(/[^\w-]/g, '_')}-${f.name}`;
         const err = $.errors[f.name];
-        const v = cur[f.name] ?? (f.default ? f.default() : t === 'bool' ? false : '');
+        // A field the user emptied stays empty; only a field never set shows the model's default.
+        let v = f.name in cur ? cur[f.name] ?? '' : f.default ? f.default() : t === 'bool' ? false : '';
+        if (t === 'date' && typeof v === 'string') v = v.slice(0, 10); // a date box can't show a time
         const common = { id, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, 'aria-required': f.required ? 'true' : null };
         let input;
         if (t === 'bool') input = h('input', { ...common, type: 'checkbox', checked: !!v, onchange: (e) => set(f.name, e.target.checked) }, []);
-        else if (Array.isArray(f.oneOf)) input = h('select', { ...common, value: v ?? '', onchange: (e) => set(f.name, e.target.value) },
+        else if (Array.isArray(f.oneOf)) input = h('select', { ...common, value: String(v ?? ''), onchange: (e) => set(f.name, e.target.value === '' ? null : f.oneOf.find((x) => String(x) === e.target.value) ?? e.target.value) },
           [...(f.required ? [] : [h('option', { value: '' }, [''])]), ...f.oneOf.map((x) => h('option', { value: String(x) }, [String(x)]))]);
         else input = h('input', { ...common, type: { number: 'number', email: 'email', url: 'url', date: 'date' }[t] || 'text', value: v ?? '',
-          oninput: (e) => set(f.name, t === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value) }, []);
+          oninput: (e) => set(f.name, t === 'number' ? toNumber(e.target.value) : e.target.value) }, []);
         out.push(h('div', { class: t === 'bool' ? 'cluub-field cluub-field-check' : 'cluub-field' }, [
           h('label', { for: id }, [humanize(f.name)]), input,
           err ? h('p', { id: `${id}-err`, class: 'cluub-field-error', role: 'alert' }, [err]) : null,
@@ -477,7 +488,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     // The nearest guard: the page's own, else the closest outer page's.
     const guard = [m.p, ...outerPages(m.p).reverse()].find((d) => d.guard)?.guard || null;
     if (guard) {
-      page = { checking: true }; render();
+      page = { checking: true, parents: page?.parents }; render(); // keep the outer pages for open()
       run(async () => {
         const res = await request('GET', ME_PATH, null, {});
         if (mine !== visit) return; // the visitor already went somewhere else
@@ -519,7 +530,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     // Pages built into their own files (cluub build) are loaded on the first visit.
     const missing = [...chain, m.p].filter((d) => !d.create);
     if (missing.length) {
-      page = { checking: true }; render();
+      page = { checking: true, parents: page?.parents }; render(); // keep the outer pages for open()
       run(async () => {
         for (const d of missing) { if (!loadPage || !d.lazy) throw new Error(`Page ${d.name} is not loaded.`); Object.assign(d, await loadPage(d.lazy)); }
         if (mine === visit) open(m, replace);

@@ -200,7 +200,7 @@ export function parseEnv(text) {
     const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
     if (!m) continue;
     let v = m[2];
-    const q = v.match(/^(["'])(.*)\1$/);
+    const q = v.match(/^(["'])(.*?)\1\s*(?:#.*)?$/); // "value" or "value" # comment
     if (q) v = q[2];
     else v = v.replace(/\s+#.*$/, '');
     out[m[1]] = v;
@@ -290,15 +290,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (cleanPath === UPLOAD_PATH && req.method === 'POST') {
       const wait = rateLimit ? requestLimits.take(clientIp(req, trustProxy), rateLimit) : 0;
       if (wait) { res.setHeader('retry-after', String(wait)); send(res, 429, { error: tooMany('Too many requests', wait).toJSON() }); return; }
-      const chunks = []; let size = 0;
-      for await (const chunk of req) {
-        size += chunk.length;
-        if (size > maxUpload) { send(res, 413, { error: { code: 'too_large', message: `The file is larger than ${Math.round(maxUpload / 1024 / 1024 * 10) / 10} MB.` } }); req.destroy(); return; }
-        chunks.push(chunk);
-      }
+      const bytes = await readBody(req, maxUpload);
+      if (!bytes) { tooLarge(req, res, `The file is larger than ${Math.round(maxUpload / 1024 / 1024 * 10) / 10} MB.`); return; }
       let name = 'file';
       try { name = decodeURIComponent(String(req.headers['x-file-name'] || 'file')); } catch { /* keep "file" */ }
-      const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(Buffer.concat(chunks)) };
+      const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(bytes) };
       const r = await backend.dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
       send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
@@ -331,13 +327,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       }
       let body = null;
       if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) {
-        const chunks = []; let size = 0;
-        for await (const chunk of req) {
-          size += chunk.length;
-          if (size > MAX_BODY) { send(res, 413, { error: { code: 'too_large', message: 'Request body is larger than 1 MB.' } }); req.destroy(); return; }
-          chunks.push(chunk);
-        }
-        const raw = Buffer.concat(chunks).toString('utf8');
+        const buf = await readBody(req, MAX_BODY);
+        if (!buf) { tooLarge(req, res, 'Request body is larger than 1 MB.'); return; }
+        const raw = buf.toString('utf8');
         if (raw) {
           // JSON only: browsers can't send this content type cross-site without
           // permission (CORS preflight), which blocks cross-site request forgery.
@@ -553,6 +545,28 @@ function clientIp(req, trustProxy) {
     if (fwd) return fwd;
   }
   return req.socket.remoteAddress || 'unknown';
+}
+
+// Reads a request body up to `limit` bytes. Gives null when it is larger; the rest is still read and
+// dropped, so the client gets to read the 413 reply instead of a reset connection.
+function readBody(req, limit) {
+  if (Number(req.headers['content-length']) > limit) { req.resume(); return Promise.resolve(null); }
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0, over = false;
+    req.on('data', (chunk) => {
+      if (over) return;
+      size += chunk.length;
+      if (size > limit) { over = true; chunks.length = 0; resolve(null); } else chunks.push(chunk);
+    });
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
+    req.on('error', reject);
+  });
+}
+function tooLarge(req, res, message) {
+  send(res, 413, { error: { code: 'too_large', message } });
+  // The rest of the body is read and dropped so the client sees the reply; an upload that keeps
+  // going for half a minute after it is stopped.
+  if (!req.complete) { const t = setTimeout(() => req.destroy(), 30000); t.unref(); req.on('end', () => clearTimeout(t)); }
 }
 
 function send(res, status, body) {

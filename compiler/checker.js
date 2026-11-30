@@ -380,7 +380,7 @@ class Checker {
     if (ctx.isParent && !JSON.stringify(d.view || [], (k, v) => (k === 'ref' || k === 'decl' ? undefined : v)).includes('"kind":"Slot"'))
       this.err('E128', `Pages are drawn inside ${d.name}, but its view has no \`slot\` to show them.`, 'Add a `slot` line where the inner page should go.', d);
     if (d.guard) this.pageGuard(d);
-    for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
+    this.stateInits(d, ctx);
     if (d.layout) {
       const l = this.decls.get(d.layout.name);
       if (!l || l.kind !== 'Layout') this.err('E116', `Unknown layout "${d.layout.name}".`,
@@ -401,7 +401,7 @@ class Checker {
     if (d.uses?.length) this.err('E203', 'Components cannot use dependencies.', 'Pass data in with `takes` (pages own data, components display it).', d);
     for (const p of d.takes) { this.camelName(p.name, 'property', p); this.checkType(p.type); }
     const ctx = this.ctx(d, 'Component');
-    for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
+    this.stateInits(d, ctx);
     this.actions(d, d.actions, ctx);
     if (d.view) this.view(d.view, ctx, new Map());
     if (d.css) {
@@ -644,10 +644,21 @@ class Checker {
     }
   }
 
+  // A state's starting value may only use the states declared above it (they are set up in order).
+  stateInits(d, ctx) {
+    d.states.forEach((s, i) => {
+      this.camelName(s.name, 'state', s); this.checkType(s.type);
+      ctx.laterStates = new Set(d.states.slice(i).map((x) => x.name));
+      this.expr(s.init, ctx);
+    });
+    ctx.laterStates = null;
+  }
+
   name(e, ctx, scopes) {
     const n = e.name;
     const local = this.lookupLocal(n, scopes);
     if (local) { e.ref = local; return; }
+    if (ctx.laterStates?.has(n)) { this.err('E105', `The state "${n}" is not set yet here.`, 'A state can only use the states declared above it. Move this state below it.', e, n.length); return; }
     if (ctx.states.has(n)) { e.ref = { kind: 'state' }; ctx.usedStates.add(n); return; }
     if (ctx.props.has(n)) { e.ref = { kind: 'prop' }; return; }
     if (ctx.params.has(n)) { e.ref = { kind: 'param' }; return; }

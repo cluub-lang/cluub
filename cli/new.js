@@ -34,7 +34,9 @@ export function createProject(name, { template = 'app', cwd = process.cwd(), dat
   if (!TEMPLATES[template] || !fs.existsSync(src)) throw new Error(`Unknown template "${template}". Available: ${Object.keys(TEMPLATES).join(', ')}.`);
   const dest = path.resolve(cwd, name);
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`The folder "${name}" already exists and is not empty.`);
-  const appName = name.replace(/(^|[-_])(\w)/g, (_, __, ch) => ch.toUpperCase()).replace(/^[^A-Za-z]+/, 'App');
+  // my-app -> MyApp, my--app- -> MyApp, 2fa-app -> App2faApp: always a valid PascalCase app name.
+  let appName = name.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join('');
+  if (!/^[A-Z]/.test(appName)) appName = `App${appName}`;
   const copy = (from, to) => {
     fs.mkdirSync(to, { recursive: true });
     for (const e of fs.readdirSync(from, { withFileTypes: true })) {

@@ -207,7 +207,7 @@ Members are usually written without parentheses (`items.count`). Writing them wi
 | `.first` | first item | first character | `nothing` | `nothing` |
 | `.last` | last item | last character | `nothing` | `nothing` |
 
-An empty list's `.first` and `.last` are `nothing`. On a number, `.count` is `0`.
+An empty list's `.first` and `.last` are `nothing`. On a number, `.count` is `0`. If an object (such as a model value) has its own field named `count`, `first` or `last`, that field's value is returned instead: `Stat(count: 5).count` is `5`.
 
 ## Methods
 

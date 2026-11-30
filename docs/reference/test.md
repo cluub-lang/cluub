@@ -98,7 +98,7 @@ UI failure messages:
 
 **Running.** `cluub test` compiles the project, regenerates `tests/generated/`, then runs your tests and the generated ones. `cluub test checkout` runs only tests whose name contains "checkout" (ignoring case). `cluub test --no-generate` skips generation. The command exits with status 1 if any test fails.
 
-**Folder and naming.** Tests live in `tests/` ([E301](/reference/errors#e301)); by convention in files named `something.test.clb`. Do not edit `tests/generated/`, which is rewritten on every run. Test names are free text and do not need to be unique. Test statements anywhere else are [E120](/reference/errors#e120).
+**Folder and naming.** Tests live in `tests/` ([E301](/reference/errors#e301)); by convention in files named `something.test.clb`. Do not edit `tests/generated/`, which is rewritten on every run. Test names are free text and do not need to be unique; `{...}` in a test name is shown as written, not run. Test statements anywhere else are [E120](/reference/errors#e120).
 
 ## Errors
 
