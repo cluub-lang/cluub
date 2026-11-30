@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/public/logo-full.svg" alt="Cluub logo: the word cluub where the uu are a cat's happy eyes" height="96">
+  <img src="https://cluub-lang.github.io/logo-full.svg" alt="Cluub logo: the word cluub where the uu are a cat's happy eyes" height="96">
 </p>
 
 <p align="center"><b>One structured language that clubs together frontend, backend and AI.</b><br>
@@ -8,7 +8,7 @@ Zero dependencies · bring your own AI key · tests that write themselves</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/@cluub-lang/cluub"><img src="https://img.shields.io/npm/v/@cluub-lang/cluub?label=npm&color=0072B2" alt="npm version"></a>
   <a href="https://github.com/cluub-lang/cluub/actions/workflows/ci.yml"><img src="https://github.com/cluub-lang/cluub/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-009E73" alt="MIT licence"></a>
+  <a href="https://github.com/cluub-lang/cluub/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-009E73" alt="MIT licence"></a>
 </p>
 
 <p align="center"><a href="https://cluub-lang.github.io/">Documentation</a> · <a href="https://cluub-lang.github.io/guide/tour">10-minute tour</a> · <a href="https://cluub-lang.github.io/playground">Playground</a> · <a href="https://www.npmjs.com/package/@cluub-lang/cluub">npm</a> · <a href="https://github.com/cluub-lang/cluub/issues">Issues</a></p>
@@ -67,6 +67,8 @@ cd my-app
 npm install
 npm run dev
 ```
+
+Pick a starter with `--template app | ai-chat | blank | showcase` (`showcase` is a team task board that uses most of Cluub) and a database with `--db json | sqlite | postgres`, or answer the questions. See [create-cluub](https://www.npmjs.com/package/create-cluub) for details.
 
 Or install the command globally: `npm install -g @cluub-lang/cluub`, then `cluub new my-app`. Requires Node.js 18+ (22.13+ for SQLite stores).
 
