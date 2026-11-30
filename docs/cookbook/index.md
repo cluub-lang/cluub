@@ -32,6 +32,7 @@ Each recipe was built as a real project (`cluub new … --template blank`, then 
 | Recipe | What you'll build |
 |---|---|
 | [Calling an external REST API](/cookbook/external-api) | A weather lookup with `client`, friendly `NetworkError` handling and testable JSON mapping |
+| [Using npm packages](/cookbook/npm-packages) | URL slugs with the `slugify` package, wrapped in a typed `client` with `extern` functions |
 | [Error-handling patterns](/cookbook/error-handling) | `require`, `fail … status`, `get` vs `find` and `try … catch problem`, each with its own status code |
 
 ### AI

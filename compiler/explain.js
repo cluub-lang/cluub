@@ -86,7 +86,7 @@ export function explain(decls, role = 'all', testFiles = {}) {
     out.push('```');
     for (const k of ['Page', 'Api', 'Service']) for (const d of by(k)) out.push(`${k.toLowerCase().padEnd(8)} ${d.name.padEnd(20)} uses ${d.uses.map((u) => u.name).join(', ') || '—'}`);
     for (const d of by('Store')) out.push(`store    ${d.name.padEnd(20)} holds ${d.holds}${d.savedIn ? ` (saved in ${src(d.savedIn)})` : ' (in memory)'}`);
-    for (const d of by('Client')) out.push(`client   ${d.name.padEnd(20)} at ${src(d.base)}`);
+    for (const d of by('Client')) out.push(`client   ${d.name.padEnd(20)} ${d.base ? `at ${src(d.base)}` : `npm ${d.imports.map((i) => i.pkg).join(", ")}`}`);
     out.push('```');
   }
   return out.join('\n') + '\n';

@@ -285,6 +285,11 @@ page Home at "/"
   'E118: typed AI with an unknown model': ['E118', 'model Contact\n  name: text\n\nservice S\n  action a() -> text\n    return ask ai "x" -> Contakt\n', 'Contact'],
   'E118: typed AI with a built-in type': ['E118', 'service S\n  action a() -> text\n    return ask ai "x" -> text\n'],
   'E119: typed AI with two result forms': ['E119', 'model Contact\n  name: text\n\nservice S\n  action a() -> text\n    return ask ai "x" as one of ["a"] -> Contact\n'],
+  'E201: npm import in a service': ['E201', 'service S\n  import slugify from npm "slugify"\n  action a() -> text\n    return "x"\n', 'client Text'],
+  'E201: npm import at the top of a file': ['E201', 'import slugify from npm "slugify"\n\nservice S\n  action a() -> text\n    return "x"\n'],
+  'E121: client with no address and no import': ['E121', 'client Text\n  extern slugify(value: text) -> text\n'],
+  'E105: extern from an unknown import': ['E105', 'client Text\n  import slugify from npm "slugify"\n  extern kebab(value: text) -> text from lodash\n'],
+  'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
   'E203: uses inside a component': ['E203', 'component Card\n  uses Something\n  view\n    text "x"\n'],
   'W107: layout without slot': ['W107', 'layout Main\n  view\n    header\n      text "x"\n'],
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
@@ -361,6 +366,50 @@ export async function runRegressions(ok, bad) {
     const ai = createAI({ env: { CLUUB_AI: 'ollama' }, settings: { ai: 'claude' }, fetchImpl: async (url) => { seen = url; throw new Error('down'); } });
     try { await ai.ask('hi', {}); } catch { /* expected */ }
     String(seen).includes('11434') ? ok('CLUUB_AI in the environment overrides app.clb') : bad('CLUUB_AI in the environment overrides app.clb', `called ${seen}`);
+  }
+  // npm interop: clients import npm packages; codegen emits real ES imports; externs are validated.
+  {
+    const src = `client Text
+  import slugify from npm "slugify"
+  import lodash from npm "lodash-es"
+  extern slugify(value: text, options: any?) -> text
+  extern kebabCase(value: text) -> text from lodash
+  extern sum(values: list of number) -> number from lodash
+  extern words(value: text) -> number from lodash
+
+service TextService
+  uses Text
+  action slug(title: text) -> text
+    return Text.slugify(title, {lower: true})
+  action kebab(title: text) -> text
+    return Text.kebabCase(title)
+  action total() -> number
+    return Text.sum([1, 2, 3])
+  action bad() -> number
+    return Text.words("a b")
+
+test "npm functions"
+  expect TextService.slug("Hello World") is "hello-world"
+  expect TextService.kebab("Hello World") is "hello-world"
+  expect TextService.total() is 6
+  expect TextService.bad() fails with "must be a number"
+`;
+    const r = compile({ 'main.clb': src });
+    if (!r.ok) bad('npm interop', formatAll(r.diagnostics, r.sources));
+    else {
+      const emits = r.npm.includes('import * as m0 from "lodash-es";') && r.npm.includes('import * as m1 from "slugify";') && !r.server.includes('import ');
+      emits ? ok('npm imports become real ES imports in npm.mjs') : bad('npm imports become real ES imports in npm.mjs', r.npm);
+      const npm = {
+        slugify: { default: (t, o) => (o?.lower ? t.toLowerCase() : t).replace(/\s+/g, '-') },
+        'lodash-es': { kebabCase: (t) => t.toLowerCase().replace(/\s+/g, '-'), sum: (xs) => xs.reduce((a, b) => a + b, 0), words: (t) => t.split(' ') },
+      };
+      const res = await runTests({ serverCode: r.server, npm });
+      res.passed === 1 ? ok('extern calls default and named exports, checks results') : bad('extern calls default and named exports, checks results', res.results.map((x) => x.error?.message).join('\n'));
+      const missing = await runTests({ serverCode: r.server });
+      missing.results[0]?.error?.message.includes('npm install slugify') ? ok('a missing npm package names the install command') : bad('a missing npm package names the install command', JSON.stringify(missing.results[0]?.error));
+    }
+    const none = compile({ 'main.clb': 'service S\n  action a() -> text\n    return "x"\n' });
+    none.npm === '' ? ok('no npm imports, no npm module') : bad('no npm imports, no npm module', none.npm);
   }
   // Typed AI: a reply that fails model validation is retried with the errors fed back; it gives up after 3 tries.
   {

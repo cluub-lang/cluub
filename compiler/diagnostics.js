@@ -93,6 +93,7 @@ export const CODES = {
   E118: 'Typed AI result is not a model',
   E119: 'More than one result form in `ask ai`',
   E120: 'Test-only statement used outside a test',
+  E121: 'Client has no address or npm import',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',

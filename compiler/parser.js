@@ -3,6 +3,8 @@
 import { lex } from './lexer.js';
 import { CluubError, suggest } from './diagnostics.js';
 
+const NPM_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/[\w.~-]+)*$/;
+
 export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'test'];
 export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select'];
 export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form'];
@@ -101,6 +103,7 @@ class Parser {
     this.skipNewlines();
     while (!this.is('eof')) {
       const start = this.p;
+      if (this.isName('import')) { try { this.strayImport(this.next(), 'file'); } catch (e) { if (!(e instanceof CluubError)) throw e; this.errors.push(e.diag); while (!this.is('eof') && !this.is('newline')) this.next(); } this.skipNewlines(); continue; }
       try { decls.push(this.decl()); }
       catch (e) {
         if (!(e instanceof CluubError)) throw e;
@@ -132,12 +135,33 @@ class Parser {
     return this.block(() => {
       const t = this.peek();
       if (t.type === 'name' && handlers[t.value]) return handlers[t.value](this.next());
+      if (t.type === 'name' && t.value === 'import' && this.isName('from', 2)) return this.strayImport(this.next(), kind);
       if (handlers.$default) return handlers.$default(t);
       const keys = Object.keys(handlers).filter((k) => k[0] !== '$');
       const s = t.type === 'name' ? suggest(t.value, keys) : null;
       this.fail(`\`${t.value ?? this.describe(t)}\` is not allowed inside ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}.`,
         s ? `Did you mean \`${s}\`?` : `${/^[aeiou]/.test(kind) ? 'An' : 'A'} ${kind} can contain: ${keys.join(', ')}.`, t, 'E012');
     }, `the body of the ${kind}`);
+  }
+
+  // `import name from npm "package"`
+  importLine(t) {
+    const imp = this.node('Import', t, { name: this.name('a name for the package') });
+    this.word('from', 'Imports look like `import slugify from npm "slugify"`.');
+    this.word('npm', 'Only npm packages can be imported: `import slugify from npm "slugify"`.');
+    const pt = this.peek();
+    if (pt.type !== 'string' || pt.value.some((x) => x.text === undefined)) this.fail('Expected the package name in quotes, like `npm "slugify"`.', undefined, pt);
+    this.next();
+    imp.pkg = pt.value.map((x) => x.text).join('');
+    if (!NPM_NAME.test(imp.pkg)) this.fail(`"${imp.pkg}" is not a valid npm package name.`, 'Use the name from npmjs.com, like "slugify", "@scope/name" or "date-fns/format".', pt);
+    this.endLine();
+    return imp;
+  }
+  // An import outside a client: parse it so the error is a clear layer error, not a syntax error.
+  strayImport(t, kind) {
+    const imp = this.importLine(t);
+    this.errors.push({ severity: 'error', code: 'E201', message: `npm packages can only be imported in a client (the network layer), not ${kind === 'file' ? 'at the top of a file' : `in ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`}.`,
+      hint: `Wrap the package in a client and call it through the client:\n  client Text\n    import ${imp.name} from npm "${imp.pkg}"\n    extern ${imp.name}(value: text) -> text`, file: this.file, line: t.line, col: t.col, length: 6 });
   }
 
   aboutLine() { const v = this.expr(); this.endLine(); return v; }
@@ -216,10 +240,20 @@ class Parser {
   }
 
   decl_client(t) {
-    const d = this.node('Client', t, { name: this.name('the client name'), routes: [], headers: [] });
-    this.word('at', 'Clients look like `client Weather at "https://api.example.com"`.');
-    d.base = this.expr();
+    const d = this.node('Client', t, { name: this.name('the client name'), routes: [], headers: [], imports: [] });
+    // `at` is optional for a client that only wraps npm packages.
+    if (this.hasBlock()) d.base = null;
+    else { this.word('at', 'Clients look like `client Weather at "https://api.example.com"`.'); d.base = this.expr(); }
     const handlers = { about: () => { d.about = this.aboutLine(); },
+      import: (it) => { d.imports.push(this.importLine(it)); },
+      extern: (et) => {
+        const r = this.node('Route', et, { method: 'EXTERN', name: this.name('the function name'), pathText: '' });
+        r.params = this.isOp('(') ? this.params() : [];
+        r.returns = this.eat('->') ? this.type() : null;
+        if (this.eat('from')) { const ft = this.peek(); r.from = this.name('an imported package name'); r.fromAt = ft; }
+        this.endLine();
+        d.routes.push(r);
+      },
       header: () => { const n = this.expr(); const v = this.expr(); d.headers.push({ name: n, value: v }); this.endLine(); } };
     for (const m of METHODS) handlers[m] = (mt) => { d.routes.push(this.routeHead(mt, m)); this.endLine(); };
     this.members('client', handlers);

@@ -79,7 +79,14 @@ Methods: `all()`, `find(id)` (nothing if missing), `get(id)` (fails 404 if missi
 client Weather at "https://api.open-meteo.com/v1"
   header "User-Agent" "my-app"
   get forecast at "/forecast" with latitude: number, longitude: number
+
+client Text                                   # npm packages: only in a client (E201 elsewhere)
+  import slugify from npm "slugify"
+  import lodash from npm "lodash-es"
+  extern slugify(value: text, options: any?) -> text
+  extern kebabCase(value: text) -> text from lodash
 ```
+`cluub build` emits real ES imports in `dist/npm.mjs`; install packages with `npm install`.
 
 ### service (business logic)
 ```

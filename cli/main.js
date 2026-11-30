@@ -105,6 +105,13 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.rmSync(dist, { recursive: true, force: true });
   for (const d of [path.join(pub, '_cluub', 'runtime'), path.join(pub, '_cluub', 'compiler'), path.join(dist, 'runtime'), path.join(dist, 'compiler')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(dist, 'server.js'), result.server);
+  if (result.npm) {
+    fs.writeFileSync(path.join(dist, 'npm.mjs'), result.npm);
+    let deps = {};
+    try { const pj = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')); deps = { ...pj.dependencies, ...pj.devDependencies }; } catch { /* no package.json */ }
+    const pkgs = [...result.npm.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
+    for (const p of pkgs) { const base = p.startsWith('@') ? p.split('/').slice(0, 2).join('/') : p.split('/')[0]; if (!deps[base]) console.log(yellow(`! The npm package "${base}" is not in package.json. Run \`npm install ${base}\` so builds and deployments get it.`)); }
+  }
   fs.writeFileSync(path.join(pub, '_cluub', 'app.client.js'), `export default function (R) {\n${result.client}}\n`);
   // Browser runtime
   for (const f of ['client.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
@@ -228,7 +235,8 @@ async function test() {
   r = compileProject(root, { withGenerated: true });
   if (!report(r, { quiet: true })) process.exit(1);
   const { runTests } = await import('../runtime/testing.js');
-  const { loadEnv } = await import('../runtime/node.js');
+  const { loadEnv, loadNpmImports } = await import('../runtime/node.js');
+  const npm = await loadNpmImports(root, r.npm);
   let lastFile = null;
   // Recorded AI replies make AI features deterministic in tests (see docs/guide/ai.md).
   const repliesFile = path.join(root, 'tests', 'ai-replies.json');
@@ -240,7 +248,7 @@ async function test() {
   if (flags['record-ai']) console.log(dim('Recording: AI calls go to the real provider (this uses your API key).'));
   const res = await runTests({
     serverCode: r.server, clientCode: r.client, env: loadEnv(root), filter: args[0],
-    aiReplies, recordAI: !!flags['record-ai'], onAIReply: (entry) => recorded.push(entry),
+    aiReplies, recordAI: !!flags['record-ai'], npm, onAIReply: (entry) => recorded.push(entry),
     onResult: (t) => {
       if (t.file !== lastFile) { console.log(`\n${bold(t.file)}`); lastFile = t.file; }
       console.log(`  ${t.ok ? green('✓') : red('✗')} ${t.name} ${dim(`${t.ms}ms`)}`);

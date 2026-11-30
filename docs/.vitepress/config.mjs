@@ -66,6 +66,7 @@ export default defineConfig({
           { text: 'Pagination', link: '/cookbook/pagination' },
           { text: 'Persisting to a JSON file', link: '/cookbook/json-file-store' },
           { text: 'Calling an external API', link: '/cookbook/external-api' },
+          { text: 'Using npm packages', link: '/cookbook/npm-packages' },
         ] },
         { text: 'AI', items: [
           { text: 'Summarizing text', link: '/cookbook/ai-summarize' },

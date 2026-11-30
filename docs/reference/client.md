@@ -2,6 +2,8 @@
 
 A `client` is the network layer: a typed description of an outside HTTP API that your services call by name. You list the base address, any headers, and one line per endpoint. Cluub generates a function for each endpoint that builds the URL, sends the request with `fetch`, parses the JSON answer and turns timeouts and HTTP errors into clear `NetworkError`s. Clients have no body code of their own. In tests they never touch the network.
 
+A client can also wrap an **npm package** with typed `extern` functions; see [npm packages](#npm-packages). The client is the only place an npm package can be imported.
+
 ## Syntax
 
 ```cluub
@@ -164,6 +166,45 @@ In the test, `Rates.latest` returns `nothing`, so the service returns the amount
 * **Headers apply to every route** of the client; there are no per-route headers. Make two clients if you need different ones.
 * **Tests cannot fake a client answer.** Calls always return `nothing` in tests; there is no way to provide a canned response yet.
 * **No authentication helpers** (OAuth flows, signed requests). Pass tokens in headers from `env`.
+
+## npm packages
+
+A client can import npm packages and expose some of their functions with typed `extern` lines. Services call them like routes, with compile-time checks on names and arguments, and runtime checks on argument and result types.
+
+```cluub
+client Text
+  about "Slugs and casing from npm"
+  import slugify from npm "slugify"
+  import lodash from npm "lodash-es"
+  extern slugify(value: text, options: any?) -> text
+  extern kebabCase(value: text) -> text from lodash
+  extern sum(values: list of number) -> number from lodash
+
+service PostService
+  uses Text
+  action slug(title: text) -> text
+    return Text.slugify(title, {lower: true, strict: true})
+```
+
+```text
+client Name [at <base address>]
+  import <name> from npm "<package>"
+  extern <function>(param: type, ...) [-> type] [from <import name>]
+```
+
+| Line | Meaning |
+|---|---|
+| `import name from npm "package"` | Loads the package. `name` is local to the client and camelCase. The package name can be scoped (`"@scope/pkg"`) or a subpath (`"date-fns/format"`). |
+| `extern f(...) -> T` | Declares a function services can call as `Client.f(...)`. |
+| `from name` | Which import the function comes from. Needed only when the client imports several packages. |
+
+**Which function is called.** An `extern` with the same name as its import calls the import itself (the package's default export, as for `slugify`). Any other name calls the package's export of that name (`lodash.kebabCase`). The address `at "..."` is optional for a client that only wraps packages.
+
+**Types at the boundary.** Arguments are checked against their types before the call; when `-> T` is given, the result is checked too, so a package that returns the wrong shape fails with a `ValidationError` such as `the result of Text.sum must be a number` instead of passing bad data on. Async functions are awaited. Leave out `-> T` to return the value unchecked.
+
+**Layers.** `import ... from npm` anywhere else (a service, api, page, or the top of a file) is error **E201**; a client with neither an address nor an import is **E121**.
+
+**Build and run.** Cluub adds no dependencies of its own: install the package in your project (`npm install slugify`). `cluub build` writes the imports as real ES imports in `dist/npm.mjs`, next to `dist/server.js`, and warns when a package is missing from `package.json`. Packages run on the server only; nothing is sent to the browser. In `cluub test` the real packages are loaded, so externs behave as in production.
 
 ## See also
 

@@ -153,9 +153,42 @@ class Checker {
 
   dClient(d) {
     const ctx = this.ctx(d, 'Client');
-    this.expr(d.base, ctx);
+    if (d.base) this.expr(d.base, ctx);
     for (const h of d.headers) { this.expr(h.name, ctx); this.expr(h.value, ctx); }
+    const http = d.routes.filter((r) => r.method !== 'EXTERN');
     this.routes(d, d.routes, '');
+    if (!d.base && (http.length || !d.imports.length))
+      this.err('E121', http.length ? `${d.name} has web routes but no address.` : `${d.name} has no address and imports no npm package.`,
+        http.length ? `Add the address: \`client ${d.name} at "https://api.example.com"\`.` : `Add \`at "https://..."\` for a web api, or \`import name from npm "package"\` for an npm package.`, d, d.name.length);
+    this.npmImports(d);
+  }
+
+  // `import x from npm "pkg"` + `extern f(...) -> T [from x]`: each extern calls the import itself
+  // (when it has the import's name) or a function exported by it.
+  npmImports(d) {
+    const names = new Map();
+    for (const imp of d.imports) {
+      this.camelName(imp.name, 'import', imp);
+      if (names.has(imp.name)) this.err('E101', `"${imp.name}" is imported twice in ${d.name}.`, 'Give each import its own name.', imp, imp.name.length);
+      names.set(imp.name, imp);
+    }
+    for (const r of d.routes.filter((x) => x.method === 'EXTERN')) {
+      r.allParams = r.params.map((p) => ({ ...p, from: 'arg' }));
+      if (r.returns) this.checkType(r.returns);
+      let imp = null;
+      if (r.from) {
+        imp = names.get(r.from);
+        if (!imp) { const s = suggest(r.from, [...names.keys()]); this.err('E105', `${d.name} doesn't import "${r.from}".`, s ? `Did you mean "${s}"?` : `Add \`import ${r.from} from npm "package"\` to ${d.name}.`, r.fromAt, r.from.length); continue; }
+      } else imp = names.get(r.name) || (names.size === 1 ? [...names.values()][0] : null);
+      if (!imp) {
+        if (names.size) this.err('E105', `${d.name} imports several packages, so \`extern ${r.name}\` must say which one.`, `Add \`from ${[...names.keys()][0]}\` (or another import) at the end of the line.`, r, r.name.length);
+        else this.err('E121', `\`extern ${r.name}\` needs an npm import in ${d.name}.`, `Add \`import ${r.name} from npm "package"\` above it.`, r, r.name.length);
+        continue;
+      }
+      r.pkg = imp.pkg;
+      r.prop = r.name === imp.name ? null : r.name;
+      r.importName = imp.name;
+    }
   }
 
   routes(d, routes, base) {

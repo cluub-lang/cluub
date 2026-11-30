@@ -34,7 +34,8 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e118">**E118**</span> | Typed AI result is not a model | `ask ai "..." -> X` needs a declared model (or `list of` one). Fix the name, declare `model X`, or use `as text` for a plain value. |
 | <span id="e119">**E119**</span> | More than one result form in `ask ai` | Keep one of `-> Model`, `as Type`, `as one of [...]`. |
 | <span id="e120">**E120**</span> | Test-only statement used outside a test | Move the statement into a test. |
-| <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. |
+| <span id="e121">**E121**</span> | Client has no address or npm import | Add `at "https://..."` for a web api, or `import name from npm "package"` for an npm package. An `extern` needs an import in the same client. |
+| <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |
 | <span id="e204">**E204**</span> | AI called from the UI layer | Call AI from a service and expose it through an api. |

@@ -205,9 +205,30 @@ export class MemoryStore {
 }
 
 // ---------- network layer ----------
-export function createClient(spec, env, fetchImpl) {
+// An `extern` route calls a function of an npm package loaded into npm["package"] (see dist/npm.mjs).
+function externCall(spec, name, r, npm, models) {
+  return async (...args) => {
+    const values = r.params.map((p, i) => {
+      const v = args[i] === undefined && p.default ? p.default() : args[i];
+      if (v === undefined || v === null) { if (!p.optional) throw new ValidationError(msg.missingParam(p.name), p.name); return undefined; }
+      return validateValue(p.name, { type: p.type }, v, models);
+    });
+    while (values.length && values[values.length - 1] === undefined) values.pop();
+    const mod = npm?.[r.pkg];
+    if (!mod) throw new CluubRuntimeError(`${spec.name}.${name} needs the npm package "${r.pkg}", which is not loaded. Run \`npm install ${r.pkg}\` in the project, then build again.`, 500, { code: 'npm' });
+    const base = mod.default ?? mod;
+    let fn = r.prop ? base?.[r.prop] ?? mod[r.prop] : base;
+    if (typeof fn !== 'function' && !r.prop) fn = base?.[r.importName] ?? mod[r.importName];
+    if (typeof fn !== 'function') throw new CluubRuntimeError(`${spec.name}.${name}: the package "${r.pkg}" has no function ${r.prop ? `"${r.prop}"` : 'as its default export'}. Check the package's docs and the \`extern\` line.`, 500, { code: 'npm' });
+    const result = await fn.apply(r.prop ? base : undefined, values);
+    return r.returns ? validateValue(`the result of ${spec.name}.${name}`, { type: r.returns }, result, models) : result;
+  };
+}
+
+export function createClient(spec, env, fetchImpl, { npm = null, models = {} } = {}) {
   const out = {};
   for (const [name, r] of Object.entries(spec.routes)) {
+    if (r.method === 'EXTERN') { out[name] = externCall(spec, name, r, npm, models); continue; }
     out[name] = async (...args) => {
       let path = r.path;
       const query = new URLSearchParams();
@@ -265,7 +286,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const s = prog.stores[name];
       return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file) : new MemoryStore(name, prog.models[s.model]));
     }
-    if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl));
+    if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
     if (prog.services[name]) {
       const S = prog.services[name];
       const d = {};

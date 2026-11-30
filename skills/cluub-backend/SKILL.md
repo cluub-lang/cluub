@@ -13,6 +13,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 ## Stores (`data/`) and clients (`network/`)
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
+- npm packages are imported only in a client (`import x from npm "pkg"` plus typed `extern f(...) -> T`); never in services or pages (E201). Declare only the functions you use, with narrow types, and add the package to `package.json`.
 - Clients wrap outside APIs only; never call `fetch`-like logic from services directly. Handle `NetworkError` in the service (`try ... catch problem`) when a fallback makes sense.
 
 ## Services (`services/`)

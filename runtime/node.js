@@ -3,6 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createBackendR, instantiate, createBackend, MemoryStore, setRequestContext, ctxFromHeaders } from './core.js';
 
@@ -52,10 +53,27 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const CSP = "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const MAX_BODY = 1_000_000; // bytes
 
+// Load generated npm imports (codegen's npmModule) for tests: written under node_modules so
+// bare package names resolve from the project, like dist/npm.mjs does for the server.
+export async function loadNpmImports(root, code) {
+  if (!code) return null;
+  const file = path.join(root, 'node_modules', '.cache', 'cluub', 'npm.mjs');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, code);
+  try { return (await import(`${pathToFileURL(file).href}?v=${Date.now()}`)).default; }
+  catch (e) {
+    const missing = e.message.match(/Cannot find (?:package|module) '([^']+)'/)?.[1];
+    throw new Error(missing ? `The npm package "${missing}" is not installed. Run \`npm install ${missing}\` in the project.` : `Could not load the npm packages: ${e.message}`);
+  }
+}
+
 export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()) }) {
   const env = loadEnv(root);
   const settings = {};
   const R = createBackendR({ env, settings });
+  // npm packages imported by clients: a real ES module next to server.js, resolved from the project's node_modules.
+  const npmFile = path.join(dist, 'npm.mjs');
+  if (fs.existsSync(npmFile)) R.npm = (await import(`${pathToFileURL(npmFile).href}?v=${buildId}`)).default;
   const prog = instantiate(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'), R);
   Object.assign(settings, prog.app.settings);
   const backend = createBackend(prog, R, {

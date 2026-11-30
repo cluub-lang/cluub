@@ -23,10 +23,12 @@ function findParent(nodes, target, tag, stack = []) {
 }
 
 // aiReplies: recorded replies ([{ prompt, system?, reply }]) answered before the fake AI.
+// npm: the loaded npm imports ({ "package": module }) for clients with `extern` functions.
 // recordAI: call the real provider instead of the fake AI and report each reply to onAIReply.
-export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl } = {}) {
+export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl, npm = null } = {}) {
   const settings = {};
   const R = createBackendR({ env, settings, fakeAI: !recordAI, aiReplies: recordAI ? null : aiReplies, onAIReply, fetchImpl });
+  R.npm = npm; // npm packages imported by clients: { "package": module }
   const prog = instantiate(serverCode, R);
   Object.assign(settings, prog.app.settings);
   const clientProg = clientCode ? instantiate(clientCode, makeR({ h })) : null;
