@@ -126,7 +126,7 @@ Tests check text and behavior, not looks: CSS isn't loaded in tests. Check your 
 * **`style` can't be dynamic.** `style plan.tone` doesn't work, because `style` only accepts one of the four words. Use `class "{plan.tone}"` and define the classes in `theme.css`.
 * **Classes the runtime uses** (`row`, `col`, `card`, `grid`, `badge`, `spinner`, `cluub-page`, `cluub-toast`, `cluub-crash`) can be restyled too, for example `.cluub-toast { background: #111; }`. Be careful: your change applies everywhere.
 * **Inline `style="…"` attributes aren't available.** Everything goes through classes, which keeps styling in one file.
-* **No CSS preprocessor or scoped styles.** It's plain CSS in one file; prefix classes by feature (`.plan-…`, `.bubble-…`) to avoid clashes.
+* **No CSS preprocessor.** `theme.css` is plain CSS in one file; prefix classes by feature (`.plan-…`, `.bubble-…`) to avoid clashes, or put styles that belong to one component in its [`css` block](/reference/component#scoped-styles), which is scoped to it.
 * **The checkbox can't be clicked in tests** (tests type into inputs and click buttons and links), so the yearly price isn't covered above.
 
 ## See also

@@ -55,7 +55,7 @@ No packages to install, for you or for Cluub:
 | **Data** | stores in memory, a JSON file, SQLite, PostgreSQL, MySQL or MongoDB (pick JSON, SQLite or PostgreSQL in `npm create cluub`); `where` and `list` (sorting and paging) run in the database, `index on`, `unique on`, `transaction` blocks, `upgrade` steps, `seed` data, `cluub backup` / `restore` |
 | **Sign-in** | passwords and sessions, Google, GitHub, Microsoft and Okta sign-in, password reset links, `for signed in` / `for role "admin"` on apis and pages |
 | **AI** | `ask ai` with typed answers (`-> Model`), tools (`with tools Service.action`), streaming (`stream ai`), usage limits; Claude, OpenAI, Gemini, Ollama; recorded replies for tests |
-| **UI** | a built-in UI kit (`table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `field` with server errors), pages inside pages, query strings, components with their own state and slots, themes with design tokens, utility classes, code splitting in builds |
+| **UI** | a built-in UI kit (`table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `field` with server errors), pages inside pages (any depth), query strings, components with their own state, named slots and scoped styles (`css`), `fields` forms from a model, themes with design tokens, utility classes, code splitting in builds |
 | **App features** | file uploads (disk or S3), email (Resend, Postmark, SMTP), live updates over WebSockets, npm packages through typed `client` functions |
 | **Shipping** | generated tests, `cluub ci` (GitHub Actions, GitLab CI), `cluub build --docker` (with a PostgreSQL service when needed), `/health`, rate limits, source maps back to `.clb` lines |
 
