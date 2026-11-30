@@ -74,6 +74,7 @@ Invalid values fail with precise messages ("name must be at least 2 characters")
 store Customers holds Customer                          # in memory
 store Orders holds Order saved in "storage/orders.json" # persisted (JSON file)
 store Notes holds Note saved in sqlite "storage/app.db"   # persisted (SQLite, Node 22.13+)
+store Users holds User saved in postgres env.DATABASE_URL  # PostgreSQL (postgres://user:pw@host/db?sslmode=require); E401 if the password is in code
 store Orders holds Order saved in "storage/orders.json"
   upgrade 1                    # runs once on saved rows when the model changed; add new numbers, never edit old ones
     rename state to status

@@ -174,7 +174,12 @@ class Checker {
     const m = this.decls.get(d.holds);
     if (!m || m.kind !== 'Model') this.err('E105', `Store ${d.name} holds "${d.holds}", which is not a model.`,
       suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name)) ? `Did you mean "${suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name))}"?` : 'Declare the model first: `model Name`.', d.holdsAt);
+    if (d.savedIn) this.expr(d.savedIn, this.ctx(d, 'Store'));
     if (d.upgrades?.length) this.upgrades(d, m?.kind === 'Model' ? m : null);
+    if (d.engine === 'postgres' && d.savedIn?.kind === 'Str') {
+      const text = d.savedIn.parts.map((p) => p.text ?? '').join('');
+      if (/:\/\/[^/@\s]*:[^/@\s]+@/.test(text)) this.err('E401', 'This PostgreSQL address has a password written directly in the code.', 'Put the address in .env as DATABASE_URL and write `saved in postgres env.DATABASE_URL`.', d.savedIn);
+    }
   }
 
   // `upgrade N` blocks: only for saved stores, numbered upwards, and every field they write is in the model.

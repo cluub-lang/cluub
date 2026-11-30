@@ -65,6 +65,7 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_AI` | default provider. It beats the `ai` line in `app.clb`, so you can switch providers per environment |
 | `CLUUB_CLAUDE_MODEL`, `CLUUB_OPENAI_MODEL`, `CLUUB_GEMINI_MODEL`, `CLUUB_OLLAMA_MODEL` | default model per provider |
 | `OLLAMA_HOST` | Ollama address, default `http://localhost:11434` |
+| `DATABASE_URL` | PostgreSQL address for stores `saved in postgres env.DATABASE_URL` (any name works; this is the convention) |
 | `CLUUB_SECRET` | signs session cookies; required in production when the app signs users in (32+ random characters) |
 | `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |

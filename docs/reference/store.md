@@ -26,6 +26,7 @@ store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path
 |---|---|---|---|
 | `holds ModelName` | The model this store keeps. Every item is a valid value of this model. | Yes | none |
 | `saved in sqlite "path"` | SQLite database file (see [SQLite stores](#sqlite-stores)). Several stores can share one file. | No | memory only |
+| `saved in postgres ADDRESS` | PostgreSQL database, usually `env.DATABASE_URL` (see [PostgreSQL stores](#postgresql-stores)). | No | memory only |
 | `saved in "path"` | JSON file to load from at server start and write to after every change. The path is relative to the project root. | No | memory only |
 | `about "text"` | Describes the store. | No | none |
 | `upgrade N` | Steps that bring rows saved by an older version of the model up to date. See [Upgrades](#upgrades). | No | none |
@@ -95,6 +96,32 @@ A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it a
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
 * `where` loads the rows and filters them in the app; there are no SQL queries or indexes yet.
 
+## PostgreSQL stores
+
+```cluub
+model Order
+  item: text, required
+  qty: number = 1
+
+store Orders holds Order saved in postgres env.DATABASE_URL
+```
+
+```text
+# .env
+DATABASE_URL=postgres://app:secret@db.example.com:5432/shop?sslmode=require
+```
+
+Cluub talks to PostgreSQL itself (the wire protocol over `node:net` and `node:tls`), so there is still nothing to install.
+
+* **Layout.** Like SQLite: one table per store, named after the store, with `id` (text primary key), `data` (the model as `JSONB`) and `seq` (insertion order). The tables are created on start. Upgrade versions live in `_cluub_versions`.
+* **Address.** `postgres://user:password@host:port/database`. Keep it in `.env` or the environment, never in the code: a literal address with a password is **E401**. Special characters in the password must be URL-encoded.
+* **Encryption.** `?sslmode=require` encrypts the connection without checking the certificate (like `psql`); `verify-full` also checks it against the trusted certificates (use it with managed databases that have a public certificate); without `sslmode` the connection is not encrypted, which is only fine on a private network.
+* **Sign-in.** SCRAM-SHA-256 (the PostgreSQL default), MD5 and plain passwords are supported. Client certificates are not.
+* **Startup.** The server connects, creates the tables and runs [upgrades](#upgrades) (in one transaction per store) before it accepts requests. A wrong password or an unreachable server stops startup with the reason: `Store Orders: password authentication failed for user "app"`.
+* **One connection.** Stores with the same address share one connection, and queries run one after another, which is enough for small and medium apps. Values are always sent as query parameters, never pasted into SQL.
+* **Ids** continue from the highest numeric id. `where` loads the rows and filters them in the app, as with SQLite.
+* **Tests** use fresh in-memory stores, so `cluub test` doesn't need a database.
+
 ## Upgrades
 
 When you change a model, data saved with the old model may no longer fit: a field was renamed, a required field was added, or a value changed type. Describe the change in an `upgrade` block on the store, and Cluub upgrades the saved rows once, when the server starts:
@@ -122,9 +149,9 @@ store Orders holds Order saved in "storage/orders.json"
 | `fill field with value` | Sets the field when it is missing, `nothing` or empty. The value is any expression, such as `"normal"` or `now()`. |
 | `change field with x => ...` | Replaces the field's value with the result of the quick function, when the field has a value. |
 
-* **Versions.** The store remembers the last upgrade it ran: a JSON file becomes `{"version": 2, "items": [...]}`, and SQLite keeps it in a `_cluub_versions` table. On start, only the upgrades above that number run, in order. A store saved before it had any upgrades counts as version 0.
+* **Versions.** The store remembers the last upgrade it ran: a JSON file becomes `{"version": 2, "items": [...]}`, and SQLite and PostgreSQL keep it in a `_cluub_versions` table. On start, only the upgrades above that number run, in order. A store saved before it had any upgrades counts as version 0.
 * **Add, never edit.** Number upgrades 1, 2, 3, ... and put each new one at the end. Once an upgrade has run on real data, don't change or renumber it; add another one instead (**E124** if they're out of order).
-* **All or nothing.** After the steps run, every row is checked against the model. If any row still doesn't fit, the server doesn't start and nothing is written: `Could not upgrade storage/orders.json (store Orders) from version 0 to 2: Order "1" doesn't fit the model after upgrading: Order has no field "legacy". Add `remove legacy` (or `rename legacy to ...`) to a new upgrade block. Nothing was changed.` SQLite upgrades run in one transaction.
+* **All or nothing.** After the steps run, every row is checked against the model. If any row still doesn't fit, the server doesn't start and nothing is written: `Could not upgrade storage/orders.json (store Orders) from version 0 to 2: Order "1" doesn't fit the model after upgrading: Order has no field "legacy". Add `remove legacy` (or `rename legacy to ...`) to a new upgrade block. Nothing was changed.` SQLite and PostgreSQL upgrades run in one transaction.
 * **Backups.** A JSON store keeps the file it upgraded from as `storage/orders.json.v0.bak`. Delete it once you're happy.
 * **Newer data.** If the saved data is at a higher version than the program knows (you rolled back to an older release), the server refuses to start rather than misread it.
 * **Only saved stores.** A store without `saved in` starts empty every time, so `upgrade` on it is **E124**. Fields that steps write (`rename ... to`, `fill`, `change`) must be in the model (**E109**).

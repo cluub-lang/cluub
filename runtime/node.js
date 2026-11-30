@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
+import { PgStore, closePostgres } from './postgres.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -191,12 +192,17 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
-    storeFactory: (name, M, file, engine, upgrades) => (engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
+    storeFactory: (name, M, file, engine, upgrades) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades) : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message
   // instead of failing every request later.
   for (const name of Object.keys(prog.stores)) backend.get(name);
+  // PostgreSQL stores connect, create their tables and run upgrades before the server takes requests.
+  for (const name of Object.keys(prog.stores)) {
+    const s = backend.get(name);
+    if (s.ready) { try { await s.ready; } catch (e) { await closePostgres(); throw new Error(`Store ${name}: ${e.message}`); } }
+  }
 
   const reloadClients = new Set();
   const publicDir = path.join(dist, 'public');
@@ -287,7 +293,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   });
   return {
     server, port,
-    close() { for (const cl of reloadClients) cl.end(); server.closeAllConnections?.(); return new Promise((r) => server.close(r)); },
+    close() { for (const cl of reloadClients) cl.end(); server.closeAllConnections?.(); return new Promise((r) => server.close(r)).then(closePostgres); },
   };
 }
 

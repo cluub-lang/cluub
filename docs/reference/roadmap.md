@@ -25,6 +25,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Generated tests for models, services, apis, pages and buttons | ✅ |
 | Headless full-stack UI tests | ✅ |
 | `cluub explain` for PO / BA / QA / dev | ✅ |
+| PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
 | `cluub make` (AI writes code, compiler-checked repair loop) | ✅ (built; needs an AI key to run) |
@@ -49,7 +50,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 4. Routing extras: nested routes, route guards, query parameters, code splitting.
 
 ### Data
-5. **Database stores**: SQLite (`saved in sqlite "app.db"`) and store upgrades (`upgrade N`) are done; next `postgres | mysql | mongodb`, indexes, transactions and seeding.
+5. **Database stores**: SQLite, PostgreSQL (`saved in postgres env.DATABASE_URL`) and store upgrades (`upgrade N`) are done; next queries that run in the database (`where`), indexes, a connection pool, transactions and seeding.
 6. **Choose a database when creating an app**: `npm create cluub` asks SQL (PostgreSQL, MySQL, SQLite) or NoSQL (MongoDB) or none, writes the connection config and a Docker Compose service for it.
 
 ### Robustness

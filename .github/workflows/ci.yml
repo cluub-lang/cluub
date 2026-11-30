@@ -9,6 +9,18 @@ jobs:
     strategy:
       matrix:
         node: [20, 22, 24]
+    # A real PostgreSQL for the postgres store tests (they are skipped without CLUUB_TEST_POSTGRES_URL).
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: cluub
+          POSTGRES_PASSWORD: cluub-ci
+          POSTGRES_DB: cluub
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U cluub" --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      CLUUB_TEST_POSTGRES_URL: postgres://cluub:cluub-ci@localhost:5432/cluub
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7

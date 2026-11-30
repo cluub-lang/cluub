@@ -1,0 +1,253 @@
+// PostgreSQL for `saved in postgres env.DATABASE_URL`, with no dependencies: a small client for the
+// Postgres wire protocol (v3) over node:net / node:tls, with SCRAM-SHA-256, MD5 and plain password
+// sign-in. Node only (like node.js); never loaded in the browser.
+import net from 'node:net';
+import tls from 'node:tls';
+import crypto from 'node:crypto';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows } from './core.js';
+import { msg as messages } from './messages.js';
+
+// ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
+const hmac = (key, text) => crypto.createHmac('sha256', key).update(text).digest();
+export function scramProof({ password, clientFirstBare, serverFirst, clientFinalNoProof }) {
+  const attrs = Object.fromEntries(serverFirst.split(',').map((p) => [p[0], p.slice(2)]));
+  const salted = crypto.pbkdf2Sync(password.normalize('NFKC'), Buffer.from(attrs.s, 'base64'), Number(attrs.i), 32, 'sha256');
+  const clientKey = hmac(salted, 'Client Key');
+  const storedKey = crypto.createHash('sha256').update(clientKey).digest();
+  const authMessage = `${clientFirstBare},${serverFirst},${clientFinalNoProof}`;
+  const sig = hmac(storedKey, authMessage);
+  const proof = Buffer.from(clientKey.map((b, i) => b ^ sig[i])).toString('base64');
+  const serverSignature = hmac(hmac(salted, 'Server Key'), authMessage).toString('base64');
+  return { proof, serverSignature };
+}
+
+// ---------- messages ----------
+const cstr = (s) => Buffer.concat([Buffer.from(String(s), 'utf8'), Buffer.from([0])]);
+const int32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
+const int16 = (n) => { const b = Buffer.alloc(2); b.writeInt16BE(n); return b; };
+const msg = (type, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from(type), int32(body.length + 4), body]); };
+
+export class PgError extends Error {
+  constructor(fields) { super(fields.M || 'PostgreSQL error'); this.code = fields.C; this.detail = fields.D; }
+}
+
+// One connection; queries run one after another. Connects (and reconnects after a failure) on demand.
+export class PgClient {
+  constructor(url) {
+    const u = new URL(url);
+    if (!/^postgres(ql)?:$/.test(u.protocol)) throw new Error('The PostgreSQL address must start with postgres:// (for example postgres://user:password@localhost:5432/app).');
+    this.opts = {
+      host: u.hostname || 'localhost', port: Number(u.port || 5432),
+      user: decodeURIComponent(u.username || 'postgres'), password: decodeURIComponent(u.password || ''),
+      database: decodeURIComponent(u.pathname.slice(1) || u.username || 'postgres'),
+      ssl: u.searchParams.get('sslmode') || 'disable',
+    };
+    this.queue = Promise.resolve();
+    this.sock = null;
+  }
+
+  // Runs fn(conn) alone on the connection.
+  run(fn) {
+    const next = this.queue.then(async () => {
+      if (!this.sock) await this.connect();
+      try { return await fn(); } catch (e) { if (!(e instanceof PgError)) this.drop(); throw e; }
+    });
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  drop() { try { this.sock?.destroy(); } catch { /* already gone */ } this.sock = null; }
+  close() { return this.queue.then(() => { if (this.sock) { this.sock.end(msg('X')); this.sock = null; } }); }
+
+  // ----- reading -----
+  readMessage() {
+    return new Promise((resolve, reject) => {
+      const tryRead = () => {
+        if (this.buf.length >= 5) {
+          const len = this.buf.readInt32BE(1);
+          if (this.buf.length >= len + 1) {
+            const m = { type: String.fromCharCode(this.buf[0]), body: this.buf.subarray(5, len + 1) };
+            this.buf = this.buf.subarray(len + 1);
+            return resolve(m);
+          }
+        }
+        if (this.closed) return reject(this.closed);
+        this.wake = tryRead;
+      };
+      tryRead();
+    });
+  }
+  attach(sock) {
+    this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
+    sock.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); const w = this.wake; this.wake = null; w?.(); });
+    const fail = (e) => { this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
+    sock.on('error', (e) => fail(e));
+    sock.on('close', () => fail(new Error('The PostgreSQL connection closed.')));
+  }
+  static fields(body) {
+    const out = {}; let i = 0;
+    while (i < body.length && body[i] !== 0) { const k = String.fromCharCode(body[i]); const end = body.indexOf(0, i + 1); out[k] = body.toString('utf8', i + 1, end); i = end + 1; }
+    return out;
+  }
+
+  // ----- connecting -----
+  async connect() {
+    const o = this.opts;
+    let sock = await new Promise((resolve, reject) => {
+      const s = net.connect(o.port, o.host, () => resolve(s));
+      s.once('error', (e) => reject(new Error(`Could not reach PostgreSQL at ${o.host}:${o.port}: ${e.message}`)));
+    });
+    if (o.ssl !== 'disable') {
+      sock.write(Buffer.concat([int32(8), int32(80877103)]));
+      const answer = await new Promise((resolve) => sock.once('data', (d) => resolve(String.fromCharCode(d[0]))));
+      if (answer !== 'S') { sock.destroy(); throw new Error(`PostgreSQL at ${o.host} doesn't accept encrypted connections, but sslmode is ${o.ssl}.`); }
+      sock = await new Promise((resolve, reject) => {
+        // sslmode=require encrypts without checking the certificate (like libpq); verify-full checks it.
+        const t = tls.connect({ socket: sock, servername: net.isIP(o.host) ? undefined : o.host, rejectUnauthorized: o.ssl === 'verify-full' || o.ssl === 'verify-ca' }, () => resolve(t));
+        t.once('error', reject);
+      });
+    }
+    this.attach(sock);
+    const params = Buffer.concat([cstr('user'), cstr(o.user), cstr('database'), cstr(o.database), cstr('client_encoding'), cstr('UTF8'), Buffer.from([0])]);
+    sock.write(Buffer.concat([int32(params.length + 8), int32(196608), params]));
+    let scram = null;
+    for (;;) {
+      const m = await this.readMessage();
+      if (m.type === 'E') { this.drop(); throw new PgError(PgClient.fields(m.body)); }
+      if (m.type === 'Z') return;
+      if (m.type !== 'R') continue; // ParameterStatus, BackendKeyData, notices
+      const kind = m.body.readInt32BE(0);
+      if (kind === 0) continue;
+      if (kind === 3) sock.write(msg('p', cstr(o.password)));
+      else if (kind === 5) {
+        const md5 = (b) => crypto.createHash('md5').update(b).digest('hex');
+        sock.write(msg('p', cstr('md5' + md5(Buffer.concat([Buffer.from(md5(o.password + o.user)), m.body.subarray(4, 8)])))));
+      } else if (kind === 10) {
+        if (!m.body.toString('utf8', 4).split('\0').includes('SCRAM-SHA-256')) throw new Error('PostgreSQL asked for a sign-in method Cluub does not support.');
+        const nonce = crypto.randomBytes(18).toString('base64');
+        scram = { clientFirstBare: `n=,r=${nonce}`, nonce };
+        const first = Buffer.from(`n,,${scram.clientFirstBare}`);
+        sock.write(msg('p', cstr('SCRAM-SHA-256'), int32(first.length), first));
+      } else if (kind === 11) {
+        const serverFirst = m.body.toString('utf8', 4);
+        const r = /(?:^|,)r=([^,]+)/.exec(serverFirst)?.[1] || '';
+        if (!r.startsWith(scram.nonce)) throw new Error('PostgreSQL sign-in failed (bad server nonce).');
+        scram.clientFinalNoProof = `c=biws,r=${r}`;
+        const { proof, serverSignature } = scramProof({ password: o.password, clientFirstBare: scram.clientFirstBare, serverFirst, clientFinalNoProof: scram.clientFinalNoProof });
+        scram.serverSignature = serverSignature;
+        sock.write(msg('p', Buffer.from(`${scram.clientFinalNoProof},p=${proof}`)));
+      } else if (kind === 12) {
+        const v = /(?:^|,)v=([^,]+)/.exec(m.body.toString('utf8', 4))?.[1];
+        if (v !== scram?.serverSignature) { this.drop(); throw new Error('PostgreSQL sign-in failed: the server could not prove it knows the password.'); }
+      } else throw new Error(`PostgreSQL asked for sign-in method ${kind}, which Cluub does not support. Use SCRAM-SHA-256 or md5.`);
+    }
+  }
+
+  // ----- queries -----
+  // Reads until ReadyForQuery. Returns { rows: [{column: text}], count } of the last statement.
+  async collect() {
+    let cols = [], rows = [], count = 0, error = null;
+    for (;;) {
+      const m = await this.readMessage();
+      if (m.type === 'T') {
+        const n = m.body.readInt16BE(0); cols = []; let i = 2;
+        for (let k = 0; k < n; k++) { const end = m.body.indexOf(0, i); cols.push(m.body.toString('utf8', i, end)); i = end + 1 + 18; }
+        rows = [];
+      } else if (m.type === 'D') {
+        const n = m.body.readInt16BE(0); let i = 2; const row = {};
+        for (let k = 0; k < n; k++) { const len = m.body.readInt32BE(i); i += 4; row[cols[k]] = len < 0 ? null : m.body.toString('utf8', i, i + len); if (len > 0) i += len; }
+        rows.push(row);
+      } else if (m.type === 'C') { count = Number(/\d+$/.exec(m.body.toString('utf8', 0, m.body.length - 1))?.[0] || 0); }
+      else if (m.type === 'E') error = new PgError(PgClient.fields(m.body));
+      else if (m.type === 'Z') { if (error) throw error; return { rows, count }; }
+    }
+  }
+  // A statement with $1, $2 ... parameters (sent separately, so values can never change the SQL).
+  query(sql, params = []) {
+    return this.run(() => this.send(sql, params));
+  }
+  send(sql, params = []) {
+    const vals = params.map((v) => (v === null || v === undefined ? int32(-1) : (() => { const b = Buffer.from(String(v), 'utf8'); return Buffer.concat([int32(b.length), b]); })()));
+    this.sock.write(Buffer.concat([
+      msg('P', cstr(''), cstr(sql), int16(0)),
+      msg('B', cstr(''), cstr(''), int16(0), int16(params.length), ...vals, int16(0)),
+      msg('D', Buffer.from('P'), cstr('')),
+      msg('E', cstr(''), int32(0)),
+      msg('S'),
+    ]));
+    return this.collect();
+  }
+  // Several statements in one transaction; rolls back if any fails.
+  transaction(fn) {
+    return this.run(async () => {
+      this.sock.write(msg('Q', cstr('BEGIN'))); await this.collect();
+      try { const out = await fn((sql, params) => this.send(sql, params)); this.sock.write(msg('Q', cstr('COMMIT'))); await this.collect(); return out; }
+      catch (e) { if (this.sock) { this.sock.write(msg('Q', cstr('ROLLBACK'))); await this.collect().catch(() => {}); } throw e; }
+    });
+  }
+}
+
+// ---------- the store ----------
+// A store saved in PostgreSQL: one table per store (id, data as JSONB, seq for insertion order), and
+// upgrade versions in _cluub_versions, like SQLite. Stores with the same address share one connection.
+
+const clients = new Map();
+export function pgClient(url) {
+  if (!clients.has(url)) clients.set(url, new PgClient(url));
+  return clients.get(url);
+}
+export async function closePostgres() { await Promise.all([...clients.values()].map((c) => c.close().catch(() => {}))); clients.clear(); }
+
+export class PgStore extends MemoryStore {
+  constructor(name, M, url, upgrades = []) {
+    super(name, M);
+    if (!url) throw new Error(`Store ${name} is saved in PostgreSQL, but its address is empty. Set DATABASE_URL (for example postgres://user:password@localhost:5432/app).`);
+    this.db = pgClient(String(url));
+    this.t = `"${name.replace(/"/g, '')}"`;
+    this.ready = this.setup(upgrades);
+    this.ready.catch(() => {}); // reported by startServer, or by the first call
+  }
+  async setup(upgrades) {
+    const t = this.t, target = latestVersion(upgrades);
+    await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data JSONB NOT NULL, seq BIGSERIAL)`);
+    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+    const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = $1', [this.name])).rows[0]?.version || 0);
+    if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
+    if (from === target) return;
+    try {
+      await this.db.transaction(async (q) => {
+        const rows = (await q(`SELECT data FROM ${t} ORDER BY seq FOR UPDATE`)).rows.map((r) => JSON.parse(r.data));
+        for (const row of upgradeRows(rows, upgrades, from, this.M)) await q(`UPDATE ${t} SET data = $1 WHERE id = $2`, [JSON.stringify(new this.M(row)), String(row.id)]);
+        await q('INSERT INTO _cluub_versions (store, version) VALUES ($1, $2) ON CONFLICT (store) DO UPDATE SET version = EXCLUDED.version', [this.name, target]);
+      });
+    } catch (e) { throw new Error(`Could not upgrade table ${this.name} from version ${from} to ${target}: ${e.message} Nothing was changed.`); }
+  }
+  async q(sql, params) { await this.ready; return this.db.query(sql, params); }
+  row(r) {
+    try { return new this.M(JSON.parse(r.data)); }
+    catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
+  }
+  async all() { return (await this.q(`SELECT data FROM ${this.t} ORDER BY seq`)).rows.map((r) => this.row(r)); }
+  async find(id) { const r = (await this.q(`SELECT data FROM ${this.t} WHERE id = $1`, [String(id)])).rows[0]; return r ? this.row(r) : null; }
+  async get(id) { const x = await this.find(id); if (!x) throw new NotFound(messages.notFound(this.label(), id)); return x; }
+  async add(item) {
+    const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
+    if (m.id === undefined || m.id === '') {
+      const n = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) + 1 AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n;
+      m.id = String(n);
+    }
+    const r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]);
+    if (!r.count) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+    return new this.M(m.toJSON());
+  }
+  async update(id, changes) {
+    const current = await this.get(id);
+    const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
+    const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
+    await this.q(`UPDATE ${this.t} SET data = $1 WHERE id = $2`, [JSON.stringify(m), m.id]);
+    return new this.M(m.toJSON());
+  }
+  async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); return true; }
+  async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }
+  async clear() { await this.q(`DELETE FROM ${this.t}`); }
+}

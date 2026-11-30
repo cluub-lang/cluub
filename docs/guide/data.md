@@ -69,6 +69,19 @@ store Notes holds Note saved in sqlite "storage/app.db"
 
 Your services don't change: `Notes.add(...)`, `Notes.all()` and the rest work the same. See [SQLite stores](/reference/store#sqlite-stores).
 
+### Saving to PostgreSQL
+
+For a database server, use PostgreSQL with the address in `.env`:
+
+```cluub
+model Note
+  text: text, required
+
+store Notes holds Note saved in postgres env.DATABASE_URL
+```
+
+Set `DATABASE_URL=postgres://user:password@host:5432/app` (add `?sslmode=require` for a database across the internet). Cluub connects on start and creates the table; services don't change. See [PostgreSQL stores](/reference/store#postgresql-stores).
+
 ### Changing a model later
 
 Adding an optional field or a field with a default needs nothing. For a rename, a new required field or a changed type, tell the store how to upgrade the rows it already saved:

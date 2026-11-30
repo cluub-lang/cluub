@@ -536,6 +536,7 @@ page Home at "/"
   'E125: then go to a computed address': ['E125', 'api A at "/a"\n  oauth google at "/g" then go to profile.next\n    return\n'],
   'E125: test signs in with a provider no api offers': ['E125', 'test "t"\n  sign in with github as {id: "1"}\n'],
   'E120: sign in with google outside a test': ['E120', 'service S\n  action a()\n    sign in with google as {id: "1"}\n'],
+  'E401: PostgreSQL password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in postgres "postgres://app:hunter2@db/app"\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -737,6 +738,56 @@ test "npm functions"
         && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && /^cluub_oauth=.+HttpOnly/.test(r.headers.get('set-cookie') || '');
       good ? ok('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production') : bad('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production', JSON.stringify({ refused, status: r.status, loc: String(loc) }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
+  {
+    const { scramProof, PgStore, PgClient, closePostgres } = await import('../runtime/postgres.js');
+    const r = scramProof({ password: 'pencil', clientFirstBare: 'n=user,r=rOprNGfwEbeRWgbNEkqO', serverFirst: 'r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096', clientFinalNoProof: 'c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0' });
+    r.proof === 'dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=' && r.serverSignature === '6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4='
+      ? ok('postgres: SCRAM-SHA-256 proof matches RFC 7677') : bad('postgres: SCRAM-SHA-256 proof matches RFC 7677', JSON.stringify(r));
+    const url = process.env.CLUUB_TEST_POSTGRES_URL;
+    if (!url) ok('postgres store: skipped (set CLUUB_TEST_POSTGRES_URL to run it)');
+    else {
+      const { createBackendR, instantiate } = await import('../runtime/core.js');
+      const res = {};
+      const admin = new PgClient(url);
+      const T = `CluubT${Date.now().toString(36)}`, U = `${T}Up`;
+      try {
+        const src = `model Item\n  title: text, required\n  qty: number = 1\n\nstore ${T} holds Item saved in postgres env.DATABASE_URL\n`;
+        const p = instantiate(compile({ 'main.clb': src }).server, createBackendR({ env: { DATABASE_URL: url } }));
+        const open = () => new PgStore(T, p.models.Item, p.stores[T].file, p.stores[T].upgrades);
+        const a = open();
+        const x = await a.add({ title: 'one' }); await a.add({ title: 'two', qty: 3 });
+        await a.update(x.id, { qty: 5 });
+        let dup = ''; try { await a.add({ id: '1', title: 'again' }); } catch (e) { dup = e.message; }
+        await closePostgres();
+        const b = open();
+        const all = await b.all();
+        const third = await b.add({ title: "it's \"quoted\" $1 --" });
+        await b.remove('2');
+        let missing = ''; try { await b.get('2'); } catch (e) { missing = e.message; }
+        res.crud = all.length === 2 && all[0].qty === 5 && third.id === '3' && (await b.find('3')).title === "it's \"quoted\" $1 --" && (await b.count()) === 2
+          && /already exists/.test(dup) && /not found/.test(missing);
+        // Upgrades on rows saved before the store had any.
+        await admin.query(`CREATE TABLE "${U}" (id TEXT PRIMARY KEY, data JSONB NOT NULL, seq BIGSERIAL)`);
+        await admin.query(`INSERT INTO "${U}" (id, data) VALUES ('1', '{"id":"1","item":"tea","state":"open"}')`);
+        const up = (steps) => { const q = instantiate(compile({ 'main.clb': `model Order\n  item: text, required\n  status: text, required\n  priority: text, required\n\nstore ${U} holds Order saved in postgres env.DATABASE_URL\n${steps}` }).server, createBackendR({ env: { DATABASE_URL: url } })); return new PgStore(U, q.models.Order, q.stores[U].file, q.stores[U].upgrades); };
+        const broken = up('  upgrade 1\n    rename state to status\n');
+        try { await broken.ready; } catch (e) { res.rollback = /fill priority/.test(e.message) && /Nothing was changed/.test(e.message); }
+        res.untouched = (await admin.query(`SELECT data->>'state' AS s FROM "${U}"`)).rows[0].s === 'open';
+        const good = up('  upgrade 1\n    rename state to status\n    fill priority with "normal"\n');
+        const rows = await good.all();
+        res.upgraded = rows.length === 1 && rows[0].status === 'open' && rows[0].priority === 'normal';
+        res.version = (await admin.query('SELECT version FROM _cluub_versions WHERE store = $1', [U])).rows[0]?.version === '1';
+      } catch (e) { res.error = e.message; }
+      finally {
+        await admin.query(`DROP TABLE IF EXISTS "${T}", "${U}"`).catch(() => {});
+        await admin.query('DELETE FROM _cluub_versions WHERE store = $1 OR store = $2', [T, U]).catch(() => {});
+        await admin.close(); await closePostgres();
+      }
+      res.crud && res.rollback && res.untouched && res.upgraded && res.version
+        ? ok('postgres store: CRUD, ids, quoting, restart, upgrades with rollback') : bad('postgres store: CRUD, ids, quoting, restart, upgrades with rollback', JSON.stringify(res));
+    }
   }
   // Store upgrades: old JSON and SQLite rows are upgraded once at startup, with a backup or a transaction.
   {

@@ -66,6 +66,13 @@ It runs, in order:
 
 It exits with code 1 if anything fails. Run it before every pull request.
 
+The PostgreSQL store tests need a database and are skipped without one. CI starts one; locally:
+
+```bash
+docker run -d --rm --name cluub-pg -e POSTGRES_USER=cluub -e POSTGRES_PASSWORD=cluub -p 55432:5432 postgres:18-alpine
+CLUUB_TEST_POSTGRES_URL=postgres://cluub:cluub@localhost:55432/cluub npm test
+```
+
 For a quick manual check of a change, create a scratch project **outside** the repository:
 
 ```bash
@@ -125,7 +132,7 @@ Add a failing case to `tests/regressions.js` first: a small program with a `test
 
 ## Coding conventions
 
-* **Zero dependencies.** No npm packages in the compiler, the runtime, the CLI or the generated code. Only Node built-ins (`node:fs`, `node:path`, `node:http`, `node:url`), and only in `cli/` and `runtime/node.js`.
+* **Zero dependencies.** No npm packages in the compiler, the runtime, the CLI or the generated code. Only Node built-ins (`node:fs`, `node:path`, `node:http`, `node:url`, `node:net`, `node:tls`, `node:crypto`), and only in `cli/`, `runtime/node.js` and `runtime/postgres.js`.
 * **Browser-safe core.** `compiler/*`, `runtime/core.js`, `client.js`, `ai.js`, `errors.js`, `messages.js` and `testing.js` are imported by the docs playground, so they must not import Node modules.
 * **ES modules**, two-space indentation, single quotes, semicolons, and compact functions in the style of the surrounding code.
 * **Precise errors over clever code.** Every user-facing failure gets a code or a plain-English runtime message that names the field, value or file.
