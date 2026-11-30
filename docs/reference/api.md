@@ -46,6 +46,7 @@ api Name at "/base/path"
 | `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. | No | required |
 | `-> type` | Documents the response type. | No | none |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |
+| `oauth google at "/google" [then go to "/path"]` | Sign-in with Google or GitHub (`oauth github`). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
 
 ## Guards: `for signed in`, `for role`
 
@@ -66,6 +67,45 @@ api NoteApi at "/api/notes"
 | `for role EXPR` | a signed-in user whose role is the text, or one of the list | **401** when nobody is signed in, **403** `forbidden`: `You don't have permission to do this.` |
 
 Guards run before the inputs are checked. An api guard and a route guard both apply. Generated tests check that guarded routes answer 401 without a session. Guards are only for your own api routes, not `client` routes. See [Sign-in and roles](/guide/auth).
+
+## Sign-in with Google and GitHub
+
+An `oauth` route signs visitors in with their Google or GitHub account:
+
+```cluub
+model Account
+  email: text
+  name: text
+  googleId: text
+  role: text = "user"
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+
+service AuthService
+  uses Accounts
+  action withGoogle(id: text, email: text, name: text) -> Account
+    let found = Accounts.where(a => a.googleId is id).first
+    if found is not nothing
+      sign in found
+      return found
+    let account = Accounts.add(Account(email: email, name: name, googleId: id))
+    sign in account
+    return account
+
+api AuthApi at "/api/auth"
+  uses AuthService
+  oauth google at "/google" then go to "/account"
+    AuthService.withGoogle(profile.id, profile.email, profile.name)
+```
+
+* **Two addresses.** `GET /api/auth/google` sends the visitor to Google. Google sends them back to `GET /api/auth/google/callback`, which runs the route body with `profile` and then redirects to the `then go to` path (default `/`). Link to the first one from a page: `link "Sign in with Google" to "/api/auth/google"`.
+* **`profile`** has `provider` (`"google"` or `"github"`), `id` (the account id at the provider, as text), `email` (only when the provider has verified it, else `nothing`), `name` and `picture`. Match accounts on `id`; an email address can change hands.
+* **The body decides.** It runs like any route body, so it can look the user up, create an account, refuse with `fail`, and `sign in` the account (through a service). Nobody is signed in unless the body does it.
+* **Setup.** Create an OAuth app in the [Google Cloud console](https://console.cloud.google.com/apis/credentials) or under GitHub **Settings → Developer settings → OAuth Apps**, with the callback address `https://your-site/api/auth/google/callback`. Put its keys in `.env`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`). Set `CLUUB_URL` to your public address, such as `https://shop.example.com`; production refuses to start without it. In development the address comes from the request (`http://localhost:3000`).
+* **Security.** Cluub uses the authorization code flow with PKCE. The state and the PKCE verifier travel in a signed, HttpOnly cookie that lasts 10 minutes and is only sent to the callback address, so a reply that doesn't match the browser that started the sign-in is refused. Tokens from the provider are used once to read the profile and never stored.
+* **When it fails** (the visitor cancels, the state doesn't match, or the provider refuses the code) the visitor is sent to the `then go to` path with `?signin=failed`, and the dev server log says why. Without the client id and secret the first address answers 503 with a message naming the missing variables.
+* **Rules** (**E125**): `google` or `github`, a fixed path without `{parameters}`, an api without a guard, and a fixed `then go to` path.
+* **Tests.** Generated tests skip `oauth` routes. In your own tests, `sign in with google as {id: "g-1", email: "ada@example.com"}` runs the route body with that profile, as if Google had answered.
 
 ## Behaviour
 

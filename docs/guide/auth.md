@@ -81,6 +81,47 @@ test "admins only"
 
 `sign in` in a test makes the rest of the test act as that user. `request` calls keep the session too, so you can test a real register, login and logout flow.
 
+## Sign in with Google or GitHub
+
+Add an `oauth` route to your auth api. The body runs once the provider has confirmed who the visitor is, with their details in `profile`:
+
+```cluub
+model Account
+  email: text
+  name: text
+  googleId: text
+  role: text = "user"
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+
+service AuthService
+  uses Accounts
+  action withGoogle(id: text, email: text, name: text) -> Account
+    let found = Accounts.where(a => a.googleId is id).first
+    if found is not nothing
+      sign in found
+      return found
+    let account = Accounts.add(Account(email: email, name: name, googleId: id))
+    sign in account
+    return account
+
+api AuthApi at "/api/auth"
+  uses AuthService
+  oauth google at "/google" then go to "/account"
+    AuthService.withGoogle(profile.id, profile.email, profile.name)
+```
+
+Then link to it from a page: `link "Sign in with Google" to "/api/auth/google"`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and, in production, `CLUUB_URL` in the environment; see [Sign-in with Google and GitHub](/reference/api#sign-in-with-google-and-github) for setting up the OAuth app. GitHub works the same with `oauth github at "/github"` and `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
+
+Test it without a real provider:
+
+```text
+test "Google sign-in creates one account"
+  sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
+  sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
+  expect Accounts.count() is 1
+```
+
 ## Protecting pages
 
 Put the same guards on a page so visitors who can't use it never see it:
@@ -100,7 +141,7 @@ A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when th
 
 ## Not there yet
 
-* OAuth / single sign-on, password reset emails, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
+* Company single sign-on (Microsoft, Okta, SAML), password reset emails, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
 
 ## See also
 

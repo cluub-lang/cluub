@@ -16,6 +16,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Streaming AI: `stream ai`, `stream Api.route(...) into state` | ✅ |
 | Sign-in: password hashing, signed sessions, `for signed in` / `for role` api guards | ✅ |
 | Limits: `rateLimit`, `aiLimit`, `aiBudget` (429 + Retry-After) | ✅ |
+| Sign-in with Google and GitHub: `oauth google at "/google"` | ✅ |
 | Page guards: `page Admin ... for role "admin" else go to "/login"` | ✅ |
 | Recorded AI replies for deterministic tests (`cluub test --record-ai`) | ✅ |
 | npm packages in clients with typed `extern` functions | ✅ |
@@ -36,7 +37,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 * **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
 * Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
 * Components are stateless by design; page state covers most needs.
-* Auth covers passwords, sessions and role guards on apis and pages; no OAuth / SSO yet. No file uploads or websockets yet.
+* Auth covers passwords, Google and GitHub sign-in, sessions and role guards on apis and pages; no Microsoft / Okta / SAML yet. No file uploads or websockets yet.
 
 ## Road to 1.0 (enterprise-ready)
 
@@ -60,7 +61,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 12. Stable language specification, semantic versioning, deprecation policy and migration tool (`cluub migrate`).
 
 ### Security
-13. **Authentication and authorization**: sessions, passwords and api role guards are done; next OAuth/OIDC (Google, Microsoft, Okta), roles and permissions declared in the language (`page Admin ... for role "admin"`).
+13. **Authentication and authorization**: sessions, passwords, api and page guards, and Google and GitHub sign-in are done; next Microsoft and Okta (OIDC), password reset, and permissions declared in the language.
 14. CSRF tokens for cookie sessions, rate limiting, request size and timeout policies, configurable CORS.
 15. Secrets from cloud vaults (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager); audit logging.
 16. Security hardening: independent security audit, threat model, signed releases and npm provenance, SBOM, dependency-free supply chain kept by policy.

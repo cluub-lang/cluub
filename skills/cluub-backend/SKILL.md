@@ -15,6 +15,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 - When a model changes in a way old saved rows don't fit (rename, new required field, new type), add a new `upgrade N` block to the store (`rename`, `remove`, `fill`, `change`); never edit an upgrade that has already run.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
+- Social sign-in: `oauth google at "/google" then go to "/account"` (or `github`) in the auth api calls a service with `profile.id`, `profile.email`, `profile.name`; the service finds or creates the account and signs it in. Test with `sign in with google as {...}`.
 - Auth: users are your own model + store; hash with `hashPassword`, verify with `checkPassword`, then `sign in account`. Guard routes with `for signed in` / `for role "admin"`; read the current user as `user` (services/apis only).
 - npm packages are imported only in a client (`import x from npm "pkg"` plus typed `extern f(...) -> T`); never in services or pages (E201). Declare only the functions you use, with narrow types, and add the package to `package.json`.
 - Clients wrap outside APIs only; never call `fetch`-like logic from services directly. Handle `NetworkError` in the service (`try ... catch problem`) when a fallback makes sense.

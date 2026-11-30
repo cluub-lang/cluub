@@ -59,6 +59,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     };
     const T = {
       dep: (name) => backend.get(name),
+      oauth: (provider, profile) => backend.runOAuth(provider, profile, session),
       expect(v, src, at) { if (!v) throw new TestFailure(`Expected ${src}, but it was not true.`, at); },
       expectOp(op, l, r, src, at) {
         const ok = { is: () => __eq(l, r), 'is not': () => !__eq(l, r), '<': () => l < r, '>': () => l > r, '<=': () => l <= r, '>=': () => l >= r, has: () => __has(l, r), oneOf: () => __oneOf(l, r) }[op]();

@@ -346,6 +346,17 @@ class Parser {
     d.guard = this.guard();
     const handlers = { about: () => { d.about = this.aboutLine(); }, uses: (u) => { d.uses.push(...this.usesLine(u)); } };
     for (const m of METHODS) handlers[m] = (mt) => { const r = this.routeHead(mt, m); r.body = this.statements(); d.routes.push(r); };
+    // `oauth google at "/google" [then go to "/"]`: sign-in with Google or GitHub. The body runs with
+    // `profile` once the provider confirmed who the visitor is.
+    handlers.oauth = (ot) => {
+      const r = this.node('Route', ot, { method: 'OAUTH', params: [], returns: null, guard: null, redirect: null });
+      const pt = this.peek(); r.provider = this.name('a sign-in provider (google or github)'); r.name = r.provider; r.providerAt = pt;
+      this.word('at', `Write \`oauth ${r.provider} at "/${r.provider}"\`.`);
+      r.path = this.expr(); r.pathText = this.rawPath(r.path, ot);
+      if (this.eat('then')) { this.word('go', 'Write `then go to "/"`.'); this.word('to', 'Write `then go to "/"`.'); const rt = this.peek(); r.redirect = this.expr(); r.redirectAt = rt; }
+      r.body = this.statements();
+      d.routes.push(r);
+    };
     this.members('api', handlers);
     return d;
   }
@@ -446,6 +457,12 @@ class Parser {
         if (!this.isName('in', 1) && !this.isName('out', 1)) break;
         this.next();
         if (this.next().value === 'out') { const s = this.node('SignOut', t, {}); this.endLine(); return s; }
+        // Tests: `sign in with google as {email: "ada@example.com"}` runs the oauth route with that profile.
+        if (this.isName('with') && this.is('name', 1) && this.isName('as', 2)) {
+          this.next(); const pt = this.next(); this.next();
+          const s = this.node('SignInWith', t, { provider: pt.value, providerAt: { line: pt.line, col: pt.col, file: this.file }, profile: this.expr() });
+          this.endLine(); return s;
+        }
         const s = this.node('SignIn', t, { value: this.expr() });
         this.endLine(); return s;
       }

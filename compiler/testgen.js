@@ -132,6 +132,7 @@ function serviceTests(d, models) {
 function apiTests(d, models) {
   let out = '';
   for (const r of d.routes) {
+    if (r.method === 'OAUTH') continue; // needs a real provider; test it with `sign in with google as {...}`
     const ps = r.allParams || routeParams(r, d.baseText);
     const path = (d.baseText.replace(/\/$/, '') + '/' + r.pathText.replace(/^\//, '')).replace(/\/$/, '').replace(/\{(\w+)\}/g, '1') || '/';
     const inputs = ps.filter((p) => p.from !== 'path');

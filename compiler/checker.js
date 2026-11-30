@@ -24,6 +24,7 @@ export const LAYERS = {
 };
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
+export const OAUTH_PROVIDERS = ['google', 'github'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
@@ -69,6 +70,8 @@ export function check(programs, rep, opts = {}) {
 
   const C = new Checker(decls, rep, opts);
   for (const d of all) C.decl(d);
+  for (const s of C.pendingOAuth || []) if (!C.oauthProviders?.has(s.provider))
+    C.err('E125', `No api has an \`oauth ${s.provider}\` route to sign in with.`, `Add one, e.g. \`oauth ${s.provider} at "/${s.provider}"\` in your auth api.`, s.providerAt, s.provider.length);
   C.cycles();
   return { decls };
 }
@@ -260,7 +263,8 @@ class Checker {
       this.camelName(r.name, 'route', r);
       if (names.has(r.name)) this.err('E115', `Route "${r.name}" is defined twice in ${d.name}.`, 'Each route needs its own name.', r);
       names.add(r.name);
-      const sig = `${r.method} ${(base + r.pathText).replace(/\{\w+\}/g, '{}').replace(/\/$/, '')}`;
+      if (r.method === 'OAUTH') this.oauthRoute(d, r, base);
+      const sig = `${r.method === 'OAUTH' ? 'GET' : r.method} ${(base + r.pathText).replace(/\{\w+\}/g, '{}').replace(/\/$/, '')}`;
       (this.sigs ||= new Map());
       if (d.kind !== 'Api') { /* client routes call other servers */ }
       else if (this.sigs.has(sig)) this.err('E115', `${d.name}.${r.name} has the same method and path as ${this.sigs.get(sig)} (${sig}).`, 'Only one route can answer a request; change the path or the method.', r);
@@ -269,6 +273,23 @@ class Checker {
       if (r.guard) this.guardExpr(r.guard, d);
       for (const p of r.params) this.checkType(p.type);
     }
+  }
+
+  oauthRoute(d, r, base) {
+    const plain = (e) => e?.kind === 'Str' && e.parts.every((p) => p.text !== undefined);
+    if (!OAUTH_PROVIDERS.includes(r.provider)) {
+      const s = suggest(r.provider, OAUTH_PROVIDERS);
+      this.err('E125', `Cluub can't sign in with "${r.provider}" yet.`, s ? `Did you mean "${s}"?` : `Providers: ${OAUTH_PROVIDERS.join(', ')}.`, r.providerAt, r.provider.length);
+    }
+    if (pathParams(base + r.pathText).length) this.err('E125', 'An oauth route has a fixed path, without {parameters}.', `Write \`oauth ${r.provider} at "/${r.provider}"\`.`, r);
+    if (r.redirect && !(plain(r.redirect) && r.redirect.parts.map((p) => p.text).join('').startsWith('/'))) this.err('E125', '`then go to` needs a fixed path in this app, like `then go to "/account"`.', 'Sending visitors to a computed address after sign-in would let others redirect them anywhere.', r.redirectAt);
+    if (d.guard) this.err('E125', `${d.name} is guarded, so visitors could never reach its sign-in route.`, 'Put `oauth` routes in an api without `for signed in` / `for role`.', r);
+    (this.oauthProviders ||= new Set()).add(r.provider);
+    // The callback path is taken too.
+    const cb = `GET ${(base + r.pathText).replace(/\/$/, '')}/callback`;
+    (this.sigs ||= new Map());
+    if (this.sigs.has(cb)) this.err('E115', `${d.name}.${r.name} needs ${cb.slice(4)} for the provider's reply, but ${this.sigs.get(cb)} already uses it.`, 'Change one of the paths.', r);
+    else this.sigs.set(cb, `${d.name}.${r.name}`);
   }
 
   dService(d) {
@@ -303,6 +324,7 @@ class Checker {
     this.routes(d, d.routes, d.baseText);
     for (const r of d.routes) {
       const scope = new Map(r.allParams.map((p) => [p.name, { kind: 'local' }]));
+      if (r.method === 'OAUTH') scope.set('profile', { kind: 'local' });
       this.block(r.body, ctx, scope);
     }
     this.unused(d, ctx);
@@ -437,6 +459,11 @@ class Checker {
         else if (!ctx.states.has(s.target)) this.err('E110', `"${s.target}" is not a state of this page.`, `Declare it first: \`state ${s.target} = ""\`.`, s.targetAt, s.target.length);
         else ctx.usedStates.add(s.target);
         this.expr(s.call, ctx, scopes);
+        break;
+      case 'SignInWith':
+        if (ctx.kind !== 'Test') this.err('E120', '`sign in with google as {...}` pretends a provider answered, so it only works in a test.', 'In the app, link to the oauth route instead: `link "Sign in with Google" to "/api/auth/google"`.', s);
+        this.expr(s.profile, ctx, scopes);
+        this.pendingOAuth ||= []; this.pendingOAuth.push(s);
         break;
       case 'SignIn': case 'SignOut':
         if (UI.includes(ctx.kind)) this.err('E205', `\`sign ${s.kind === 'SignIn' ? 'in' : 'out'}\` only works on the server, not in the UI.`, 'Call an api route that signs the user in or out.', s);

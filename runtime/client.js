@@ -192,7 +192,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       touch: schedule,
       key: (k, handler) => (e) => { if (e.key === k) { e.preventDefault?.(); handler(e); } },
       submit: (handler) => (e) => { e.preventDefault?.(); if (handler) handler(e); },
-      link: (href) => (e) => { if (e.metaKey || e.ctrlKey || /^https?:/.test(href)) return; e.preventDefault?.(); go(href); },
+      // Links to a page stay in the app; anything else (another site, an api route such as a sign-in
+      // with Google) is a normal browser visit.
+      link: (href) => (e) => { if (e.metaKey || e.ctrlKey || /^https?:/.test(href) || (!headless && !match(href))) return; e.preventDefault?.(); go(href); },
       go,
     };
   }

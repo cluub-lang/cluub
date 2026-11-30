@@ -53,6 +53,35 @@ api AdminApi at "/api/admin" for role "admin"
     return 1
 `;
 
+const OAUTH_APP = `model Account
+  email: text
+  name: text
+  googleId: text
+  role: text = "user"
+
+store Accounts holds Account
+
+service AuthService
+  uses Accounts
+  action withGoogle(id: text, email: text, name: text) -> Account
+    let found = Accounts.where(a => a.googleId is id).first
+    if found is not nothing
+      sign in found
+      return found
+    let account = Accounts.add(Account(email: email, name: name, googleId: id))
+    sign in account
+    return account
+  action me() -> text
+    return user.id
+
+api AuthApi at "/api/auth"
+  uses AuthService
+  oauth google at "/google" then go to "/account"
+    AuthService.withGoogle(profile.id, profile.email, profile.name)
+  get me at "/me" for signed in
+    return AuthService.me()
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -353,6 +382,16 @@ test "the reply is saved after the last piece"
   ChatApi.plain("x")
   expect Notes.all().last.text has "AI reply to: Plain: x"
 `,
+  'oauth: sign in with google in tests': OAUTH_APP + `
+test "a google profile signs in and is remembered"
+  let before = request get "/api/auth/me"
+  expect before.status is 401
+  sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
+  let me = request get "/api/auth/me"
+  expect me.status is 200
+  sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
+  expect Accounts.count() is 1
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -492,6 +531,11 @@ page Home at "/"
   'E107: stream ai then an unknown action': ['E107', 'service S\n  action a() -> text\n    return stream ai "x" then sav\n  action save(r: text)\n    return\n'],
   'E108: stream ai then an action with the wrong parameters': ['E108', 'service S\n  action a() -> text\n    return stream ai "x" then save\n  action save(q: text, r: text)\n    return\n'],
   'W108: aiLimit that is not N per unit': ['W108', 'app A\n  aiLimit "lots"\n'],
+  'E125: unknown sign-in provider': ['E125', 'api A at "/a"\n  oauth facebook at "/fb"\n    return\n'],
+  'E125: oauth route in a guarded api': ['E125', 'api A at "/a" for signed in\n  oauth google at "/g"\n    return\n'],
+  'E125: then go to a computed address': ['E125', 'api A at "/a"\n  oauth google at "/g" then go to profile.next\n    return\n'],
+  'E125: test signs in with a provider no api offers': ['E125', 'test "t"\n  sign in with github as {id: "1"}\n'],
+  'E120: sign in with google outside a test': ['E120', 'service S\n  action a()\n    sign in with google as {id: "1"}\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -621,6 +665,78 @@ test "npm functions"
     }
     const none = compile({ 'main.clb': 'service S\n  action a() -> text\n    return "x"\n' });
     none.npm === '' ? ok('no npm imports, no npm module') : bad('no npm imports, no npm module', none.npm);
+  }
+  // OAuth: start redirects with PKCE and a signed state cookie; the callback checks it, trades the code,
+  // reads the profile, signs in and redirects; a forged state or a refused token signs nobody in.
+  {
+    const { createBackendR, instantiate, createBackend } = await import('../runtime/core.js');
+    const calls = [];
+    const fetchImpl = async (url, init = {}) => {
+      calls.push({ url: String(url), body: String(init.body || '') });
+      const json = (b, status = 200) => ({ ok: status < 400, status, json: async () => b });
+      if (url === 'https://oauth2.googleapis.com/token') return new URLSearchParams(init.body).get('code') === 'good' ? json({ access_token: 'tok' }) : json({ error: 'invalid_grant' }, 400);
+      if (url === 'https://openidconnect.googleapis.com/v1/userinfo') return json({ sub: 'g-42', email: 'ada@example.com', email_verified: true, name: 'Ada' });
+      if (url === 'https://github.com/login/oauth/access_token') return json({ access_token: 'gh' });
+      if (url === 'https://api.github.com/user') return json({ id: 7, login: 'octo', avatar_url: 'https://x/a.png' });
+      if (url === 'https://api.github.com/user/emails') return json([{ email: 'old@example.com', verified: true }, { email: 'octo@example.com', primary: true, verified: true }]);
+      return json({}, 404);
+    };
+    const env = { CLUUB_SECRET: 's'.repeat(40), CLUUB_URL: 'https://shop.example.com', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GITHUB_CLIENT_ID: 'hid', GITHUB_CLIENT_SECRET: 'hsecret' };
+    const ghApp = OAUTH_APP.replace('api AuthApi at "/api/auth"', 'api GitApi at "/api/git"\n  uses AuthService\n  oauth github at "/github"\n    AuthService.withGoogle(profile.id, profile.email, profile.name)\n\napi AuthApi at "/api/auth"');
+    const R = createBackendR({ env }); const prog = instantiate(compile({ 'main.clb': ghApp }).server, R);
+    const be = createBackend(prog, R, { dev: true, fetchImpl });
+    const res = {};
+    const start = await be.dispatch('GET', '/api/auth/google', null, { session: null });
+    const loc = new URL(start.redirect);
+    const cookie = /^cluub_oauth=([^;]+)/.exec(start.cookies[0])[1];
+    res.start = start.status === 302 && loc.origin + loc.pathname === 'https://accounts.google.com/o/oauth2/v2/auth' && loc.searchParams.get('client_id') === 'gid'
+      && loc.searchParams.get('redirect_uri') === 'https://shop.example.com/api/auth/google/callback' && loc.searchParams.get('code_challenge_method') === 'S256'
+      && /HttpOnly/.test(start.cookies[0]) && /Secure/.test(start.cookies[0]) && /Path=\/api\/auth\/google\/callback/.test(start.cookies[0]);
+    const state = loc.searchParams.get('state');
+    const forged = await be.dispatch('GET', `/api/auth/google/callback?code=good&state=other`, null, { session: null, oauth: cookie });
+    res.forged = forged.redirect === '/account?signin=failed' && forged.session === undefined;
+    const refused = await be.dispatch('GET', `/api/auth/google/callback?code=bad&state=${state}`, null, { session: null, oauth: cookie });
+    res.refused = refused.redirect === '/account?signin=failed' && refused.session === undefined;
+    const ok1 = await be.dispatch('GET', `/api/auth/google/callback?code=good&state=${state}`, null, { session: null, oauth: cookie });
+    const tokenCall = calls.find((c) => c.url.includes('googleapis.com/token') && c.body.includes('code=good'));
+    res.done = ok1.status === 302 && ok1.redirect === '/account' && typeof ok1.session === 'string' && /Max-Age=0/.test(ok1.cookies[0]) && /code_verifier=/.test(tokenCall?.body || '');
+    const acc = (await be.get('Accounts').all())[0];
+    res.account = acc?.googleId === 'g-42' && acc?.email === 'ada@example.com';
+    const me = await be.dispatch('GET', '/api/auth/me', null, { session: ok1.session });
+    res.me = me.status === 200;
+    const gs = await be.dispatch('GET', '/api/git/github', null, { session: null });
+    const gl = new URL(gs.redirect);
+    const gc = /^cluub_oauth=([^;]+)/.exec(gs.cookies[0])[1];
+    const g2 = await be.dispatch('GET', `/api/git/github/callback?code=x&state=${gl.searchParams.get('state')}`, null, { session: null, oauth: gc });
+    const ghAcc = (await be.get('Accounts').all()).find((a) => a.googleId === '7');
+    res.github = g2.redirect === '/' && ghAcc?.email === 'octo@example.com' && ghAcc?.name === 'octo';
+    const R2 = createBackendR({ env: { CLUUB_SECRET: 's'.repeat(40) } }); const p2 = instantiate(compile({ 'main.clb': OAUTH_APP }).server, R2);
+    const unset = await createBackend(p2, R2, { dev: true, fetchImpl }).dispatch('GET', '/api/auth/google', null, { session: null, host: 'localhost:3000' });
+    res.unset = unset.status === 503 && /GOOGLE_CLIENT_ID/.test(unset.body.error.message);
+    const good = Object.values(res).every(Boolean) && Object.keys(res).length === 8;
+    good ? ok('oauth: PKCE start, state check, code exchange, profile, session, GitHub emails') : bad('oauth: PKCE start, state check, code exchange, profile, session, GitHub emails', JSON.stringify(res));
+  }
+  // OAuth over HTTP: 302 to the provider with a cookie; production needs CLUUB_URL.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-oauth-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': OAUTH_APP }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'k'.repeat(40)}\nGOOGLE_CLIENT_ID=gid\nGOOGLE_CLIENT_SECRET=gs\n`);
+    let refused = '';
+    try { await startServer({ root: dir, dist, port: 0, quiet: true }); } catch (e) { refused = e.message; }
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+    try {
+      const port = srv.server.address().port;
+      const r = await httpFetch(`http://127.0.0.1:${port}/api/auth/google`, { redirect: 'manual' });
+      const loc = new URL(r.headers.get('location'));
+      const good = refused.includes('CLUUB_URL') && r.status === 302 && loc.hostname === 'accounts.google.com'
+        && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && /^cluub_oauth=.+HttpOnly/.test(r.headers.get('set-cookie') || '');
+      good ? ok('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production') : bad('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production', JSON.stringify({ refused, status: r.status, loc: String(loc) }));
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // Store upgrades: old JSON and SQLite rows are upgraded once at startup, with a backup or a transaction.
   {

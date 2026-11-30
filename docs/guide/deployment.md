@@ -65,6 +65,10 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_AI` | default provider. It beats the `ai` line in `app.clb`, so you can switch providers per environment |
 | `CLUUB_CLAUDE_MODEL`, `CLUUB_OPENAI_MODEL`, `CLUUB_GEMINI_MODEL`, `CLUUB_OLLAMA_MODEL` | default model per provider |
 | `OLLAMA_HOST` | Ollama address, default `http://localhost:11434` |
+| `CLUUB_SECRET` | signs session cookies; required in production when the app signs users in (32+ random characters) |
+| `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |
+| `CLUUB_TRUST_PROXY` | `1` to read the visitor address from `X-Forwarded-For` (rate limits) and the scheme from `X-Forwarded-Proto` |
 | `NO_COLOR` | plain output for the CLI and the server log |
 | `CLUUB_DEBUG` | print a stack trace when a CLI command fails |
 

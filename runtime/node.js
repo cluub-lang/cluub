@@ -177,7 +177,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
   // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
   // production refuses to start without it when the app signs users in.
-  const usesAuth = prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.signIn\(/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
+  const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
+  // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
+  if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
+  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.signIn\(/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();
@@ -236,15 +239,21 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
           try { body = JSON.parse(raw); } catch { send(res, 400, { error: { code: 'bad_json', message: 'Request body must be valid JSON.' } }); return; }
         }
       }
-      const r = await backend.dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip });
+      const proto = req.socket.encrypted ? 'https' : trustProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+      const r = await backend.dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip, host: req.headers.host, proto });
       if (r.status === 429 && r.body?.error?.retryAfter) res.setHeader('retry-after', String(r.body.error.retryAfter));
+      const cookies = [...(r.cookies || [])];
       if (r.session !== undefined) {
         const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-        res.setHeader('set-cookie', r.session
+        cookies.push(r.session
           ? `cluub_session=${r.session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`
           : `cluub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
       }
-      if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
+      if (cookies.length) res.setHeader('set-cookie', cookies);
+      if (r.redirect) {
+        if (r.error && !quiet) console.log(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
+        res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
+      } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
       else send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;

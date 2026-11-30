@@ -76,11 +76,11 @@ A store saved to JSON writes a temporary file and renames it over the real one, 
 
 Here is what Cluub 0.1 does **not** do, and what to do instead.
 
-### No single sign-on yet
+### No company single sign-on yet
 
-Cluub has password sign-in, signed session cookies and role guards on apis and pages ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no OAuth / SSO and no password reset flow yet.
+Cluub has password sign-in, sign-in with Google and GitHub, signed session cookies and role guards on apis and pages ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no Microsoft, Okta or SAML sign-in and no password reset flow yet.
 
-**Mitigation:** guard every api route that returns private data. For SSO, put a proxy such as oauth2-proxy or Cloudflare Access in front of the app. Rate-limit the login route in your proxy.
+**Mitigation:** guard every api route that returns private data. For company SSO, put a proxy such as oauth2-proxy or Cloudflare Access in front of the app. Rate-limit the login route in your proxy.
 
 ### Rate limits are per process
 

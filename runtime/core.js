@@ -49,10 +49,11 @@ export const requestContext = () => ctxProvider.get();
 // Also reads the signed session cookie (verified later, in dispatch).
 export function ctxFromHeaders(headers = {}) {
   const session = /(?:^|;\s*)cluub_session=([^;]+)/.exec(headers.cookie || '')?.[1] || null;
+  const oauth = /(?:^|;\s*)cluub_oauth=([^;]+)/.exec(headers.cookie || '')?.[1] || null;
   const key = headers['x-cluub-ai-key'];
   const provider = String(headers['x-cluub-ai-provider'] || '').toLowerCase();
-  if (!key || typeof key !== 'string' || key.length > 400 || !USER_KEY_PROVIDERS.includes(provider)) return { aiKey: null, session };
-  return { aiKey: { provider, key: key.trim() }, session };
+  if (!key || typeof key !== 'string' || key.length > 400 || !USER_KEY_PROVIDERS.includes(provider)) return { aiKey: null, session, oauth };
+  return { aiKey: { provider, key: key.trim() }, session, oauth };
 }
 
 // ---------- auth: passwords and signed sessions (WebCrypto, so this stays browser-safe) ----------
@@ -89,6 +90,59 @@ function sameText(a, b) {
   return diff === 0;
 }
 export const SESSION_DAYS = 7;
+// ---------- sign-in with Google / GitHub (OAuth 2 authorization code flow with PKCE) ----------
+export const OAUTH = {
+  google: { name: 'Google', env: 'GOOGLE', auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', scope: 'openid email profile' },
+  github: { name: 'GitHub', env: 'GITHUB', auth: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', scope: 'read:user user:email' },
+};
+const randomText = () => b64u(crypto.getRandomValues(new Uint8Array(32)));
+function oauthKeys(provider, env) {
+  const p = OAUTH[provider], id = env[`${p.env}_CLIENT_ID`], secret = env[`${p.env}_CLIENT_SECRET`];
+  if (!id || !secret) throw new CluubRuntimeError(`Sign-in with ${p.name} isn't set up yet. Set ${p.env}_CLIENT_ID and ${p.env}_CLIENT_SECRET in .env (from the ${p.name} developer console).`, 503, { code: 'oauth_setup' });
+  return { id, secret };
+}
+// Where to send the visitor, and a signed cookie holding the state and PKCE verifier for the callback.
+export async function oauthStart(provider, { env, secret, redirectUri }) {
+  const p = OAUTH[provider], { id } = oauthKeys(provider, env);
+  const state = randomText(), verifier = randomText();
+  const body = b64u(enc.encode(JSON.stringify({ p: provider, s: state, v: verifier, exp: Date.now() + 10 * 60000 })));
+  const challenge = b64u(await crypto.subtle.digest('SHA-256', enc.encode(verifier)));
+  const q = new URLSearchParams({ client_id: id, redirect_uri: redirectUri, response_type: 'code', scope: p.scope, state, code_challenge: challenge, code_challenge_method: 'S256' });
+  return { location: `${p.auth}?${q}`, cookie: `${body}.${await hmac(secret, body)}` };
+}
+// Checks the provider's answer against the cookie, trades the code for a token and reads the profile:
+// { provider, id, email (verified only, else null), name, picture }.
+export async function oauthFinish(provider, { env, secret, redirectUri, query, cookie, fetchImpl }) {
+  const p = OAUTH[provider];
+  const expired = () => new CluubRuntimeError('This sign-in expired or was started in another browser. Please try again.', 400, { code: 'oauth_state' });
+  if (query.get('error')) throw new CluubRuntimeError(`Sign-in with ${p.name} was cancelled.`, 400, { code: 'oauth_cancelled' });
+  const [body, sig] = String(cookie || '').split('.');
+  if (!body || !sig || !sameText(await hmac(secret, body), sig)) throw expired();
+  let saved = null;
+  try { saved = JSON.parse(new TextDecoder().decode(unb64u(body))); } catch { /* treated as expired */ }
+  if (!saved || saved.p !== provider || !(saved.exp > Date.now()) || !sameText(String(query.get('state') || ''), String(saved.s))) throw expired();
+  const code = query.get('code');
+  if (!code) throw expired();
+  const keys = oauthKeys(provider, env);
+  const failed = (why) => new CluubRuntimeError(`${p.name} did not confirm the sign-in${why ? ` (${why})` : ''}.`, 502, { code: 'oauth' });
+  const tokenRes = await fetchImpl(p.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    body: new URLSearchParams({ client_id: keys.id, client_secret: keys.secret, code, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: saved.v }).toString() });
+  const tok = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tok.access_token) throw failed(typeof tok.error === 'string' ? tok.error : '');
+  const headers = { authorization: `Bearer ${tok.access_token}`, accept: 'application/json', 'user-agent': 'cluub' };
+  const getJson = async (url) => { const r = await fetchImpl(url, { headers }); if (!r.ok) throw failed(`profile ${r.status}`); return r.json(); };
+  if (provider === 'google') {
+    const u = await getJson('https://openidconnect.googleapis.com/v1/userinfo');
+    if (!u.sub) throw failed('no account id');
+    return { provider, id: String(u.sub), email: u.email && u.email_verified ? String(u.email) : null, name: u.name || null, picture: u.picture || null };
+  }
+  const u = await getJson('https://api.github.com/user');
+  if (!u.id) throw failed('no account id');
+  const emails = await getJson('https://api.github.com/user/emails').catch(() => []);
+  const e = Array.isArray(emails) ? emails.find((x) => x.primary && x.verified) || emails.find((x) => x.verified) : null;
+  return { provider, id: String(u.id), email: e ? String(e.email) : null, name: u.name || u.login || null, picture: u.avatar_url || null };
+}
+
 export async function signSession(user, secret) {
   const body = b64u(enc.encode(JSON.stringify({ id: user.id, role: user.role, exp: Date.now() + SESSION_DAYS * 86400000 })));
   return `${body}.${await hmac(secret, body)}`;
@@ -482,7 +536,10 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
   };
   // Static path segments win over {params}: /todos/stats is matched before /todos/{id}.
   const score = (p) => p.split('/').map((seg) => (seg.startsWith('{') ? '1' : '0')).join('');
-  const routes = prog.apis.flatMap((api) => api.routes.map((r) => ({ ...r, api, re: pathRegex(r.path) })))
+  // An oauth route answers at its path (start) and at path/callback (the provider's reply).
+  const routes = prog.apis.flatMap((api) => api.routes.flatMap((r) => r.method !== 'OAUTH' ? [{ ...r, api, re: pathRegex(r.path) }]
+    : [{ ...r, api, method: 'GET', oauth: 'start', re: pathRegex(r.path.replace(/\/$/, '') || '/') },
+      { ...r, api, method: 'GET', oauth: 'callback', path: `${r.path.replace(/\/$/, '')}/callback`, re: pathRegex(`${r.path.replace(/\/$/, '')}/callback`) }]))
     .sort((a, b) => a.path.split('/').length - b.path.split('/').length || score(a.path).localeCompare(score(b.path)));
 
   async function dispatch(method, rawUrl, body, ctx = null) {
@@ -499,6 +556,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const m = path.match(r.re);
       if (!m) continue;
       if (r.method !== method) { allowed.add(r.method); continue; }
+      if (r.oauth) return oauthRoute(r, url, ctx);
       try {
         if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
         checkGuard(r.api.guard, ctx?.user || null);
@@ -528,7 +586,46 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     return { status: 404, body: { error: { code: 'not_found', message: `No api route matches ${method} ${path}` } } };
   }
 
-  return { get, dispatch, routes };
+  async function oauthRoute(r, url, ctx) {
+    const origin = String(R.env.CLUUB_URL || `${ctx?.proto || 'http'}://${ctx?.host || 'localhost'}`).replace(/\/+$/, '');
+    const callback = r.oauth === 'callback' ? r.path : `${r.path.replace(/\/$/, '')}/callback`;
+    const opts = { env: R.env, secret: R.authSecret, redirectUri: origin + callback };
+    const flags = `; Path=${callback}; HttpOnly; SameSite=Lax${origin.startsWith('https:') ? '; Secure' : ''}`;
+    try {
+      if (!R.authSecret) throw new CluubRuntimeError('Sign-in needs CLUUB_SECRET to be set.', 500);
+      if (r.oauth === 'start') {
+        const s = await oauthStart(r.provider, opts);
+        return { status: 302, redirect: s.location, cookies: [`cluub_oauth=${s.cookie}; Max-Age=600${flags}`] };
+      }
+      const profile = await oauthFinish(r.provider, { ...opts, query: url.searchParams, cookie: ctx?.oauth, fetchImpl: fetchImpl || globalThis.fetch });
+      const d = {};
+      for (const u of r.api.uses) d[u] = get(u);
+      if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
+      await ctxProvider.run(ctx, () => r.handler(d, { profile }));
+      const out = { status: 302, redirect: r.redirect || '/', cookies: [`cluub_oauth=; Max-Age=0${flags}`] };
+      if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
+      return out;
+    } catch (e) {
+      const er = errorResponse(e, `${r.api.name}.${r.name}`, dev, onError);
+      if (r.oauth === 'start') return er;
+      // The visitor arrives here from the provider, so send them back into the app instead of showing JSON.
+      const to = r.redirect || '/';
+      return { status: 302, redirect: `${to}${to.includes('?') ? '&' : '?'}signin=failed`, cookies: [`cluub_oauth=; Max-Age=0${flags}`], error: er.body?.error };
+    }
+  }
+
+  // Tests: `sign in with google as {...}` runs the oauth route's body with that profile.
+  async function runOAuth(provider, profile, ctx) {
+    const r = routes.find((x) => x.oauth === 'callback' && x.provider === provider);
+    if (!r) throw new CluubRuntimeError(`No api has an oauth ${provider} route.`);
+    const d = {};
+    for (const u of r.api.uses) d[u] = get(u);
+    const p = { provider, id: '1', email: null, name: null, picture: null, ...(profile || {}) };
+    p.id = String(p.id);
+    await ctxProvider.run(ctx, () => r.handler(d, { profile: p }));
+  }
+
+  return { get, dispatch, routes, runOAuth };
 }
 
 export function errorResponse(e, where, dev, onError) {

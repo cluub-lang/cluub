@@ -134,6 +134,10 @@ sign in account                  # session cookie (signed with CLUUB_SECRET); `s
 user.id, user.role               # the signed-in user or nothing (services and apis only, E205 in the UI)
 api AdminApi at "/api/admin" for role "admin"      # 401 without a session, 403 with another role
   get mine at "/mine" for signed in
+api AuthApi at "/api/auth"
+  oauth google at "/google" then go to "/account"  # also github; GET /api/auth/google starts, /callback finishes
+    AuthService.withGoogle(profile.id, profile.email, profile.name)   # profile: provider, id, email (verified), name, picture
+# tests: sign in with google as {id: "g-1", email: "ada@example.com"}
 page Admin at "/admin" for role "admin"            # browser check only; also guard the api (E123 unless the role is fixed text)
 page Account at "/account" for signed in else go to "/login"
 ```

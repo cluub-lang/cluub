@@ -147,6 +147,7 @@ class Gen {
       case 'Require': return `${pad}if (!(${E(s.cond)})) throw new R.ValidationError(${E(s.message)});\n`;
       case 'StreamInto': return `${pad}s.${s.target} = ''; $.touch();\n${pad}for await (const __piece of R.pieces(${E(s.call)})) { s.${s.target} += __piece; $.touch(); }\n`;
       case 'SignIn': return `${pad}R.signIn(${E(s.value)});\n`;
+      case 'SignInWith': return `${pad}await T.oauth(${S(s.provider)}, ${E(s.profile)});\n`;
       case 'SignOut': return `${pad}R.signOut();\n`;
       case 'Fail': return `${pad}throw new R.Fail(${E(s.message)}, ${s.status ? E(s.status) : 400});\n`;
       case 'If': {
@@ -250,6 +251,7 @@ class Gen {
   api(d) {
     const cx = { mode: 'api' };
     const routes = d.routes.map((r) => {
+      if (r.method === 'OAUTH') return `  {method:"OAUTH", name:${S(r.name)}, provider:${S(r.provider)}, path:${S(joinPath(d.baseText, r.pathText))}, params:[], guard:null, redirect:${r.redirect ? this.expr(r.redirect, cx) : '"/"'},\n   handler: async (d, {profile}) => {\n${this.block(r.body, cx, 3)}   }}`;
       const ps = r.allParams || routeParams(r, d.baseText);
       return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
     });
@@ -268,7 +270,7 @@ class Gen {
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
       if (d.kind === 'Api') {
-        const routes = d.routes.map((r) => `${S(r.name)}: {method:${S(r.method)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${S((r.allParams || routeParams(r, d.baseText)).map((p) => ({ name: p.name, from: p.from })))}}`);
+        const routes = d.routes.filter((r) => r.method !== 'OAUTH').map((r) => `${S(r.name)}: {method:${S(r.method)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${S((r.allParams || routeParams(r, d.baseText)).map((p) => ({ name: p.name, from: p.from })))}}`);
         out += `apiSpec.${d.name} = {${routes.join(', ')}};\n`;
       }
       if (d.kind === 'Component') out += this.component(d);
