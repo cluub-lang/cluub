@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-01
+
+A documentation release, so the npm pages match the docs site and GitHub.
+
 ### Changed
 - The roadmap lists only work that is not done or only partly done (with what works today and what is left); shipped work is in this changelog and in [What you get in the box](/guide/introduction#what-you-get-in-the-box).
 

@@ -166,6 +166,6 @@ export default defineConfig({
     editLink: { pattern: 'https://github.com/cluub-lang/cluub/edit/main/docs/:path', text: 'Edit this page on GitHub' },
     search: { provider: 'local' },
     outline: { level: [2, 3] },
-    footer: { message: 'MIT licensed · zero dependencies · bring your own AI key', copyright: 'Cluub 0.1.0-beta.3' },
+    footer: { message: 'MIT licensed · zero dependencies · bring your own AI key', copyright: 'Cluub 0.1.0-beta.4' },
   },
 });
