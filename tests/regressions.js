@@ -1087,7 +1087,7 @@ page Home at "/"
   'E127: seed line that is not the stored model': ['E127', 'model A\n  x: text\n\nmodel B\n  y: text\n\nstore As holds A\n  seed\n    B(y: "1")\n'],
   'E013: slot in a page': ['E013', 'page P at "/"\n  view\n    slot\n'],
   'E128: inner page path outside its parent': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/b" inside A\n  view\n    text "x"\n'],
-  'E128: pages nested two levels deep': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/a/b" inside A\n  view\n    slot\n\npage C at "/a/b/c" inside B\n  view\n    text "x"\n'],
+  'E128: pages inside each other in a loop': ['E128', 'page A at "/a" inside C\n  view\n    slot\n\npage B at "/a/b" inside A\n  view\n    slot\n\npage C at "/a/b/c" inside B\n  view\n    slot\n'],
   'E128: parent page without a slot': ['E128', 'page A at "/a"\n  view\n    text "x"\n\npage B at "/a/b" inside A\n  view\n    text "x"\n'],
   'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
   'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],
@@ -1728,8 +1728,71 @@ test "npm functions"
     await fe.settle();
     const text = textOf(fe.tree);
     const good = !r.clientShell.includes('Billing: {') && !/Profile form/.test(r.clientShell) && /Profile form/.test(r.pageModules.Profile)
-      && loaded.join() === 'Billing,Settings' && text.includes('Billing: x') && text.includes('Settings (opened 1)');
+      && loaded.join() === 'Settings,Billing' && text.includes('Billing: x') && text.includes('Settings (opened 1)');
     good ? ok('code splitting: pages load from their own modules') : bad('code splitting: pages load from their own modules', JSON.stringify({ loaded, text }));
+  }
+  // Pages nested three levels: each outer page stays open while its path still matches, the outermost
+  // page's layout wraps everything and the nearest guard applies.
+  {
+    const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
+    const r = compile({ 'main.clb': `layout Shell
+  view
+    text "shell"
+    slot
+
+page Account at "/account"
+  layout Shell
+  state opened = 0
+  when loaded
+    opened = opened + 1
+  view
+    text "account {opened}"
+    slot
+
+page Settings at "/account/settings" inside Account
+  state opened = 0
+  when loaded
+    opened = opened + 1
+  view
+    text "settings {opened}"
+    slot
+
+page Profile at "/account/settings/profile" inside Settings
+  view
+    text "profile"
+
+page Billing at "/account/settings/billing" inside Settings
+  view
+    text "billing"
+
+page Orders at "/account/orders" inside Account
+  view
+    text "orders"
+
+page Admin at "/account/admin" inside Account for role "admin"
+  view
+    slot
+
+page Keys at "/account/admin/keys" inside Admin
+  view
+    text "keys"
+` });
+    const res = { ok: r.ok, diags: r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message) };
+    if (r.ok) {
+      const prog = instantiate(r.client, makeR({ h }));
+      const fe = createFrontend(prog, { request: async () => ({ status: 200, body: null }), headless: true });
+      const at = async (to) => { if (to) fe.go(to); await fe.settle(); return textOf(fe.tree); };
+      fe.start('/account/settings/profile');
+      res.a = await at();
+      res.b = await at('/account/settings/billing');
+      res.c = await at('/account/orders');
+      res.d = await at('/account/settings/profile');
+      res.e = await at('/account/admin/keys');
+    }
+    const good = res.ok && /shell.*account 1.*settings 1.*profile/s.test(res.a) && /shell.*account 1.*settings 1.*billing/s.test(res.b)
+      && /account 1/.test(res.c) && !/settings/.test(res.c) && /orders/.test(res.c) && /account 1.*settings 1.*profile/s.test(res.d)
+      && /Please sign in/.test(res.e) && !/keys/.test(res.e);
+    good ? ok('pages nested three levels keep outer pages open; nearest guard applies') : bad('pages nested three levels keep outer pages open; nearest guard applies', JSON.stringify(res));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

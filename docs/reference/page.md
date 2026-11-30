@@ -115,7 +115,8 @@ page Billing at "/settings/billing" inside Settings
 
 * **The outer page stays.** Moving between `/settings/profile` and `/settings/billing` keeps `Settings` open: its state is kept and its `when loaded` doesn't run again. Going to a page outside `Settings` closes it.
 * **Paths.** An inner page's path starts with the outer page's path (**E128** otherwise), and the outer page's view has a `slot` (**E128**). Both pages can use the path's `{parameters}`.
-* **Shared parts.** The outer page's layout and guard apply to its inner pages; the inner page's title is used.
+* **Shared parts.** The outermost page's layout wraps everything. A page's own guard applies; without one, the guard of the nearest outer page that has one applies. The inner page's title is used.
+* **More levels.** An inner page can have pages inside it too (`Profile` inside `Settings` inside `Account`). Each outer page stays open while the visitor moves between pages inside it, and closes when they leave it; going from `/account/settings/profile` to `/account/orders` keeps `Account` and closes `Settings`. A page can't end up inside itself (**E128**).
 
 ## Query strings
 
@@ -311,7 +312,7 @@ page OrderDetail at "/orders/{id}"
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
 * **Query strings are not matched.** `?tab=x` doesn't choose between pages; read it with [`query`](#query-strings) in the page.
 * **Page order matters** when two paths could match the same URL (for example `/orders/new` and `/orders/{id}`): the first declared page wins. Across files, the order depends on the order the compiler reads them, so avoid overlapping paths or keep such pages in one file.
-* **One level of nesting.** A page can be `inside` another page, but an inner page can't have pages inside it. Pages load lazily only in `cluub build` ([Code splitting](#code-splitting)).
+* **Nesting.** Pages can be `inside` pages to any depth; an inner page's own `layout` is ignored (the outermost page's layout is used). Pages load lazily only in `cluub build` ([Code splitting](#code-splitting)).
 * **`title` sets the tab title in the browser only**; it is not rendered on the page.
 * **Concurrent actions are not cancelled.** Clicking twice runs the action twice; use a `saving` state and `disabled` as in Example 2.
 * **State types are not enforced** at runtime.

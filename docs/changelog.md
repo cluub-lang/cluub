@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Pages nested to any depth**: a page `inside` another can have pages inside it too; each outer page stays open while its path matches, the outermost page's layout and the nearest guard apply. E128 now only refuses a page that ends up inside itself.
 - **Scoped component styles**: a `css """..."""` block in a component holds CSS that applies only to that component's elements (also inside `@media`), written to `/_cluub/themes.css`. New error **E130**.
 - **Named slots**: a component's view can have `slot actions` places, filled by the caller with `slot actions` and indented lines.
 - **Form builder**: `fields draft, type Signup` draws one labelled input per model field (checkbox for `bool`, select for `one of`), keeps the values in the state and shows the server's error under each input.

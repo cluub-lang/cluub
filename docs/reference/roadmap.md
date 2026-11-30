@@ -57,7 +57,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 1. **Cluub UI kit**: `table` (sort, search, pages), `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `upload`, `field` with server errors and `fields` (a whole form from a model) are done; next more chart types and a combo box with its own listbox.
 2. ~~**Component state** and slots for custom components~~ ✅ done (`state` and `action` in components, `slot` and named slots).
 3. ~~**Styling options**~~ ✅ done: design tokens, multiple themes (`theme Brand`, `use theme "Night"`), utility classes and scoped component styles (`css """..."""`).
-4. ~~Routing extras~~ ✅ done: pages inside pages (`inside Settings`), `query` in pages, code splitting in builds, and route guards.
+4. ~~Routing extras~~ ✅ done: pages inside pages to any depth (`inside Settings`), `query` in pages, code splitting in builds, and route guards.
 
 ### Data
 5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding and backups are done; next sorting and paging in SQL.

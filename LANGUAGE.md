@@ -185,7 +185,7 @@ theme Brand
 ### pages inside pages, query strings
 ```
 page Settings at "/settings"              # its view has a `slot` for the inner page
-page Billing at "/settings/billing" inside Settings
+page Billing at "/settings/billing" inside Settings   # inner pages can have pages inside them too
   state tab = query.tab or "overview"     # query: the address's ?tab=... (pages only)
 ```
 

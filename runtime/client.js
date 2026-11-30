@@ -316,7 +316,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       if (strict) crash = crash || e;
     }
     // A validation error about one field also shows under that `field`.
-    if (e?.field && page?.$?.errors) { page.$.errors[e.field] = e.message; if (page.parent?.$?.errors) page.parent.$.errors[e.field] = e.message; }
+    if (e?.field && page?.$?.errors) { page.$.errors[e.field] = e.message; for (const o of page.parents || []) if (o.$?.errors) o.$.errors[e.field] = e.message; }
     const t = toast = { message: known ? e.message : `Something went wrong: ${e.message}`, at: Date.now() };
     if (!known) clbAt(e).then((at) => { if (at && toast === t) { t.message += ` (at ${at})`; console.error(`Cluub: the error above happened at ${at}`); schedule(); } });
     if (!headless) setTimeout(() => { if (toast && Date.now() - toast.at >= 4900) { toast = null; schedule(); } }, 5000);
@@ -406,7 +406,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (!m) { page = { notFound: true }; render(); return; }
     // A guarded page asks the server who is signed in before it draws anything. This is for the
     // visitor's convenience; the api guards are what actually protect the data.
-    const guard = m.p.guard || (m.p.parent && byName[m.p.parent]?.guard) || null;
+    // The nearest guard: the page's own, else the closest outer page's.
+    const guard = [m.p, ...outerPages(m.p).reverse()].find((d) => d.guard)?.guard || null;
     if (guard) {
       page = { checking: true }; render();
       run(async () => {
@@ -428,7 +429,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   const liveTimers = {};
   function onLive(name) {
     const p = page;
-    const handlers = { ...(p?.parent?.inst?.changed || {}), ...(p?.inst?.changed || {}) };
+    const handlers = Object.assign({}, ...(p?.parents || []).map((o) => o.inst.changed || {}), p?.inst?.changed || {});
     for (const n of name === '*' ? Object.keys(handlers) : [name]) {
       if (!handlers[n]) continue;
       if (headless) { run(() => handlers[n]()); continue; }
@@ -438,11 +439,17 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   const byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
+  // The pages a page is `inside`, outermost first (Settings, then Account, for a page inside Account inside Settings).
+  function outerPages(d) {
+    const out = [];
+    for (let p = d.parent ? byName[d.parent] : null; p && !out.includes(p); p = p.parent ? byName[p.parent] : null) out.unshift(p);
+    return out;
+  }
   function open(m, replace = true) {
     const mine = visit;
-    const parentDef = m.p.parent ? byName[m.p.parent] : null;
+    const chain = outerPages(m.p);
     // Pages built into their own files (cluub build) are loaded on the first visit.
-    const missing = [m.p, parentDef].filter((d) => d && !d.create);
+    const missing = [...chain, m.p].filter((d) => !d.create);
     if (missing.length) {
       page = { checking: true }; render();
       run(async () => {
@@ -451,19 +458,23 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       });
       return;
     }
-    // A page `inside` another: the outer page stays (with its state) while moving between its inner pages.
-    let parent = null;
-    if (parentDef) {
-      const old = page?.parent;
-      const same = old && old.def === parentDef && parentDef.params.every((k) => old.$.params[k] === m.params[k]);
-      parent = same ? { ...old, fresh: false } : (() => { const $p = makeDollar(m.params, m.query); return { def: parentDef, $: $p, inst: parentDef.create($p), fresh: true }; })();
-    }
+    // Pages `inside` other pages: each outer page stays (with its state) while the visitor moves between the
+    // pages inside it, as long as every page further out stayed too and its path parameters are the same.
+    const old = page?.parents || [];
+    let keep = true;
+    const parents = chain.map((def, i) => {
+      const o = old[i];
+      keep = keep && !!o && o.def === def && def.params.every((k) => o.$.params[k] === m.params[k]);
+      if (keep) return { ...o, fresh: false };
+      const $p = makeDollar(m.params, m.query);
+      return { def, $: $p, inst: def.create($p), fresh: true };
+    });
     const $ = makeDollar(m.params, m.query);
-    page = { def: m.p, $, inst: m.p.create($), parent };
-    if (live && !liveOff && Object.keys({ ...(page.inst.changed || {}), ...(parent?.inst.changed || {}) }).length) liveOff = live(onLive);
+    page = { def: m.p, $, inst: m.p.create($), parents, parent: parents[parents.length - 1] || null };
+    if (live && !liveOff && [page, ...parents].some((x) => Object.keys(x.inst.changed || {}).length)) liveOff = live(onLive);
     render();
     if (!replace && !headless) queueMicrotask(() => { const main = root?.querySelector('main'); if (main) { main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: false }); } });
-    if (parent?.fresh) run(() => parent.inst.load());
+    for (const o of parents) if (o.fresh) run(() => o.inst.load());
     run(() => page.inst.load());
   }
 
@@ -476,8 +487,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (page.notFound) return [h('main', { class: 'cluub-page' }, [h('h1', {}, ['Page not found']), h('p', {}, [`Nothing lives at ${path}.`]), h('a', { href: '/', onclick: makeDollar({}).link('/') }, ['Go home'])])];
     let out;
     try {
-      const body = page.parent ? page.parent.inst.view(page.inst.view()) : page.inst.view();
-      const outer = page.parent?.def || page.def;
+      // Drawn from the inside out: each outer page shows the one inside it in its `slot`.
+      let body = page.inst.view();
+      for (const o of [...(page.parents || [])].reverse()) body = o.inst.view(body);
+      const outer = page.parents?.[0]?.def || page.def;
       const L = outer.layout && prog.layouts[outer.layout];
       out = L ? L([h('main', { class: 'cluub-page' }, [body])], page.$) : [h('main', { class: 'cluub-page' }, [body])];
     } catch (e) {
