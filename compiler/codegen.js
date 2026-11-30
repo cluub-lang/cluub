@@ -278,7 +278,9 @@ class Gen {
   page(d) {
     const cx = { mode: 'page' };
     const vcx = { mode: 'page', safe: true };
-    let out = `pages.push({name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'},\n create($) {\n`;
+    const fixed = (e) => e.kind === 'List' ? e.items.map(fixed) : e.parts.map((p) => p.text).join('');
+    const guard = d.guard ? S({ role: d.guard.role ? [fixed(d.guard.role)].flat() : null, redirect: d.guard.redirect ? fixed(d.guard.redirect) : null }) : 'null';
+    let out = `pages.push({name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C;\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
     for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  };\n`;
     out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    view: () => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;

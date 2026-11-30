@@ -102,6 +102,13 @@ export async function verifySession(token, secret) {
     return s.exp > Date.now() && s.id ? { id: String(s.id), role: String(s.role || 'user') } : null;
   } catch { return null; }
 }
+export const ME_PATH = '/_cluub/me';
+// A page guard ({role: [texts] | null}) against the signed-in user: 'ok', 'signin' or 'forbidden'.
+export function pageAccess(guard, user) {
+  if (!guard) return 'ok';
+  if (!user) return 'signin';
+  return !guard.role || guard.role.includes(user.role) ? 'ok' : 'forbidden';
+}
 // `for signed in` / `for role "admin"` on an api or a route. guard: { role: () => text | list | null }
 function checkGuard(guard, user) {
   if (!guard) return;
@@ -414,6 +421,12 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
   async function dispatch(method, rawUrl, body, ctx = null) {
     const url = new URL(rawUrl, 'http://cluub.local');
     const path = url.pathname.replace(/\/+$/, '') || '/';
+    // Page guards ask who is signed in: only the id and role, never the session itself.
+    if (path === ME_PATH && method === 'GET') {
+      if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
+      const u = ctx?.user || null;
+      return { status: 200, body: { user: u ? { id: u.id, role: u.role } : null } };
+    }
     const allowed = new Set();
     for (const r of routes) {
       const m = path.match(r.re);

@@ -159,6 +159,9 @@ function apiTests(d, models) {
 
 function pageTests(d, decls) {
   if (pathParams(d.pathText).length || !d.view) return '';
+  // A guarded page shows a sign-in message (or redirects) to a visitor who isn't signed in.
+  if (d.guard) return d.guard.redirect ? `test "${d.name} page: sends visitors to sign in"\n  render ${d.name}\n  expect screen is not nothing\n\n`
+    : `test "${d.name} page: asks visitors to sign in"\n  render ${d.name}\n  expect screen has "Please sign in"\n\n`;
   const texts = [], buttons = [], inputs = [];
   const walk = (nodes) => {
     for (const n of nodes) {

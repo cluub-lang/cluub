@@ -15,6 +15,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | AI tools: `ask ai ... with tools Service.action` | ✅ |
 | Streaming AI: `stream ai`, `stream Api.route(...) into state` | ✅ |
 | Sign-in: password hashing, signed sessions, `for signed in` / `for role` api guards | ✅ |
+| Page guards: `page Admin ... for role "admin" else go to "/login"` | ✅ |
 | Recorded AI replies for deterministic tests (`cluub test --record-ai`) | ✅ |
 | npm packages in clients with typed `extern` functions | ✅ |
 | `cluub ci` (GitHub Actions, GitLab CI) | ✅ |
@@ -32,7 +33,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 * **Browser errors** point to the generated `app.client.js` (each statement is marked with its `.clb` line); server and test errors already name the `.clb` line. Full browser source maps are planned.
 * Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
 * Components are stateless by design; page state covers most needs.
-* Auth covers passwords, sessions and role guards on apis; no OAuth / SSO or page guards yet. No file uploads or websockets yet.
+* Auth covers passwords, sessions and role guards on apis and pages; no OAuth / SSO yet. No file uploads or websockets yet.
 
 ## Road to 1.0 (enterprise-ready)
 

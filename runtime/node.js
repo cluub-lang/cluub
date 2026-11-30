@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -170,7 +170,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     catch { send(res, 400, { error: { code: 'bad_url', message: 'The request address is not valid.' } }); return; }
     const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (backend.routes.some((r) => r.re.test(cleanPath))) {
+    if (cleanPath === ME_PATH || backend.routes.some((r) => r.re.test(cleanPath))) {
       let body = null;
       if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) {
         const chunks = []; let size = 0;

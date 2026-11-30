@@ -317,6 +317,41 @@ test "passwords"
   expect checkPassword("s3cret", hash)
   expect not checkPassword("other", hash)
 `,
+  'page guards: sign-in message, redirect and roles': AUTH_APP + `
+page Login at "/login"
+  view
+    heading "Log in here"
+
+page Admin at "/admin" for role "admin"
+  view
+    heading "Admin area"
+
+page Profile at "/account" for signed in else go to "/login"
+  view
+    heading "Your account"
+
+page Staff at "/staff" for role ["admin", "staff"]
+  view
+    heading "Staff room"
+
+test "page guards follow the session"
+  render Admin
+  expect screen has "Please sign in"
+  render Profile
+  expect screen has "Log in here"
+  let ada = Accounts.add(Account(email: "ada@example.com"))
+  sign in ada
+  render Profile
+  expect screen has "Your account"
+  render Admin
+  expect screen has "Not allowed"
+  let boss = Accounts.add(Account(email: "boss@example.com", role: "admin"))
+  sign in boss
+  render Admin
+  expect screen has "Admin area"
+  render Staff
+  expect screen has "Staff room"
+`,
   'stream ai: api streams, page fills state piece by piece': `service ChatService
   action reply(question: text) -> text
     return stream ai "Answer briefly: {question}"
@@ -391,6 +426,8 @@ page Home at "/"
   'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
   'E205: sign in on a page': ['E205', 'page Home at "/"\n  action go()\n    sign out\n  view\n    text "x"\n'],
   'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
+  'E123: page guard with a computed role': ['E123', 'page P at "/p" for role currentRole()\n  view\n    text "x"\n'],
+  'E123: page guard that redirects to itself': ['E123', 'page P at "/p" for signed in else go to "/p"\n  view\n    text "x"\n'],
   'E122: AI tool that is a store': ['E122', 'model Item\n  name: text\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a() -> text\n    return ask ai "x" with tools Items.all\n'],
   'E106: AI tool service not in uses': ['E106', 'service T\n  action b() -> text\n    return "b"\n\nservice S\n  action a() -> text\n    return ask ai "x" with tools T.b\n'],
   'E204: stream ai in a page': ['E204', 'page Home at "/"\n  action a()\n    let x = stream ai "hi"\n  view\n    text "x"\n'],
@@ -563,13 +600,16 @@ test "npm functions"
       const setCookie = reg.headers.get('set-cookie') || '';
       const cookie = setCookie.split(';')[0];
       const me = await fetch(`${base}/api/auth/me`, { headers: { cookie } });
+      const who = await (await fetch(`${base}/_cluub/me`, { headers: { cookie } })).json();
+      const nobody = await (await fetch(`${base}/_cluub/me`)).json();
+      const meOk = who.user?.id === '1' && who.user?.role === 'user' && Object.keys(who.user).length === 2 && nobody.user === null;
       const [body, sig] = cookie.slice('cluub_session='.length).split('.');
       const forged = Buffer.from(JSON.stringify({ id: '1', role: 'admin', exp: Date.now() + 1e9 })).toString('base64url');
       const tampered = await fetch(`${base}/api/admin`, { headers: { cookie: `cluub_session=${forged}.${sig}` } });
       const out = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
-      const good = refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
+      const good = meOk && refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
         && tampered.status === 401 && /Max-Age=0/.test(out.headers.get('set-cookie') || '');
-      good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required', JSON.stringify({ refused, setCookie, me: me.status, tampered: tampered.status }));
+      good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me', JSON.stringify({ who, nobody, refused, setCookie, me: me.status, tampered: tampered.status }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.

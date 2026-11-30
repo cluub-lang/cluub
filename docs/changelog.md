@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Page guards**: `page Admin at "/admin" for role "admin"` and `for signed in else go to "/login"` turn away visitors who aren't signed in or lack the role, using `GET /_cluub/me` (id and role only). New error **E123** for a role or redirect that isn't fixed text.
 - **Typed AI**: `ask ai "..." -> Model` and `-> list of Model` return validated models. Cluub sends the exact JSON shape with each field's rules, validates the reply with the model, and retries up to 2 times with the error fed back. New compiler errors **E118** (`->` target is not a model) and **E119** (more than one result form).
 - **Deterministic AI tests**: `cluub test --record-ai` saves real AI replies in `tests/ai-replies.json`; `cluub test` replays them offline.
 - **npm packages**: a `client` can `import name from npm "package"` and expose typed `extern` functions to services; arguments and results are validated. Importing anywhere else is **E201**; new error **E121** for a client with no address or import. `cluub build` writes real ES imports in `dist/npm.mjs`; Cluub itself still has no dependencies.

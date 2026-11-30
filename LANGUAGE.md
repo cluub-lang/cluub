@@ -125,6 +125,8 @@ sign in account                  # session cookie (signed with CLUUB_SECRET); `s
 user.id, user.role               # the signed-in user or nothing (services and apis only, E205 in the UI)
 api AdminApi at "/api/admin" for role "admin"      # 401 without a session, 403 with another role
   get mine at "/mine" for signed in
+page Admin at "/admin" for role "admin"            # browser check only; also guard the api (E123 unless the role is fixed text)
+page Account at "/account" for signed in else go to "/login"
 ```
 
 ### page (UI)

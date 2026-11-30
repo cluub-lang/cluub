@@ -44,6 +44,7 @@ export function explain(decls, role = 'all', testFiles = {}) {
     for (const p of by('Page')) {
       out.push(`### ${p.name} screen (\`${p.pathText}\`)`);
       if (p.about) out.push(text(p.about));
+      if (p.guard) out.push(p.guard.role ? 'Only users with the right role can open it.' : 'Only signed-in users can open it.');
       const acts = p.actions.map((a) => `- ${a.about ? text(a.about) : humanize(a.name)}`);
       if (acts.length) out.push('Users can:\n' + acts.join('\n'));
       out.push('');

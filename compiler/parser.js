@@ -328,6 +328,12 @@ class Parser {
     this.word('at', 'Pages look like `page Home at "/"`.');
     d.path = this.expr();
     d.pathText = this.rawPath(d.path, t);
+    // `for signed in` / `for role "admin"`, optionally `else go to "/signin"`.
+    d.guard = this.guard();
+    if (d.guard && this.eat('else')) {
+      this.word('go', 'Write `else go to "/signin"`.'); this.word('to', 'Write `else go to "/signin"`.');
+      const pt = this.peek(); d.guard.redirect = this.expr(); d.guard.redirectAt = pt;
+    }
     this.members('page', {
       about: () => { d.about = this.aboutLine(); },
       uses: (u) => { d.uses.push(...this.usesLine(u)); },

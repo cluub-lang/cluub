@@ -213,6 +213,17 @@ class Checker {
     }
   }
 
+  // A page guard runs in the browser, so the role is fixed text and the redirect a fixed path.
+  pageGuard(d) {
+    const g = d.guard, plain = (e) => e?.kind === 'Str' && e.parts.every((p) => p.text !== undefined);
+    if (g.role && !(plain(g.role) || (g.role.kind === 'List' && g.role.items.length && g.role.items.every(plain))))
+      this.err('E123', 'A page guard needs a fixed role, like `for role "admin"` or `for role ["admin", "staff"]`.', 'Check roles that depend on data in the api route instead.', g.role);
+    if (g.redirect) {
+      const to = plain(g.redirect) ? g.redirect.parts.map((p) => p.text).join('') : null;
+      if (to === null || !to.startsWith('/')) this.err('E123', '`else go to` needs a fixed path, like `else go to "/signin"`.', undefined, g.redirectAt);
+      else if (to.split('?')[0] === d.pathText) this.err('E123', `Page ${d.name} would send visitors back to itself.`, 'Point `else go to` at your sign-in page.', g.redirectAt);
+    }
+  }
   guardExpr(g, d) { if (g?.role) this.expr(g.role, this.ctx(d, d.kind)); }
 
   routes(d, routes, base) {
@@ -272,6 +283,7 @@ class Checker {
   dPage(d) {
     this.usesCheck(d);
     const ctx = this.ctx(d, 'Page');
+    if (d.guard) this.pageGuard(d);
     for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
     if (d.layout) {
       const l = this.decls.get(d.layout.name);

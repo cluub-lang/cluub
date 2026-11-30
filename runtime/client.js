@@ -1,6 +1,6 @@
 // Cluub UI runtime: a ~250 line virtual DOM, router, typed api client and
 // global error handling. Runs in the browser, or headless for tests.
-import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore } from './core.js';
+import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess } from './core.js';
 
 // ---------- the end user's own AI key ----------
 // Kept only in this browser: sessionStorage by default (gone when the tab closes),
@@ -186,13 +186,33 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     };
   }
 
+  let visit = 0;
   function go(to, replace = false) {
     path = to;
     const m = match(to);
     if (!headless && globalThis.history && !onNavigate) { if (replace) history.replaceState({}, '', to); else history.pushState({}, '', to); }
     onNavigate?.(to);
     toast = null;
+    const mine = ++visit;
     if (!m) { page = { notFound: true }; render(); return; }
+    // A guarded page asks the server who is signed in before it draws anything. This is for the
+    // visitor's convenience; the api guards are what actually protect the data.
+    if (m.p.guard) {
+      page = { checking: true }; render();
+      run(async () => {
+        const res = await request('GET', ME_PATH, null, {});
+        if (mine !== visit) return; // the visitor already went somewhere else
+        const access = pageAccess(m.p.guard, res.status < 400 ? res.body?.user : null);
+        if (access === 'ok') return open(m);
+        if (access === 'signin' && m.p.guard.redirect) return go(m.p.guard.redirect, true);
+        page = { blocked: access }; render();
+      });
+      return;
+    }
+    open(m, replace);
+  }
+
+  function open(m, replace = true) {
     const $ = makeDollar(m.params);
     page = { def: m.p, $, inst: m.p.create($) };
     render();
@@ -202,6 +222,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
 
   function view() {
     if (!page) return [];
+    if (page.checking) return [h('main', { class: 'cluub-page', 'aria-busy': 'true' }, [])];
+    if (page.blocked) return [h('main', { class: 'cluub-page' }, page.blocked === 'signin'
+      ? [h('h1', {}, ['Please sign in']), h('p', {}, ['You need to sign in to see this page.'])]
+      : [h('h1', {}, ['Not allowed']), h('p', {}, ["Your account doesn't have access to this page."]), h('a', { href: '/', onclick: makeDollar({}).link('/') }, ['Go home'])])];
     if (page.notFound) return [h('main', { class: 'cluub-page' }, [h('h1', {}, ['Page not found']), h('p', {}, [`Nothing lives at ${path}.`]), h('a', { href: '/', onclick: makeDollar({}).link('/') }, ['Go home'])])];
     let out;
     try {

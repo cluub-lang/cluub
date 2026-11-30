@@ -56,6 +56,7 @@ Members can appear in any order.
 | Member | What it does | Required? | Default |
 |---|---|---|---|
 | `at "/path"` | The URL. `{name}` segments become path parameters, readable by name anywhere in the page (as text). | Yes | none |
+| `for signed in` / `for role "admin"` | After `at`: only signed-in users (or users with that role, or one of a list of roles) see the page. Add `else go to "/signin"` to send other visitors to a page instead of showing a message. See [Guards](#guards). | No | open to everyone |
 | `about "text"` | Describes the page (W104 if missing). | No (suggested) | none |
 | `title <expr>` | Browser tab title. An expression, so `"Order {id}"` or state can be used. | No | the page name |
 | `layout Name` | Wraps the page in a [layout](/reference/layout). | No | no layout |
@@ -64,6 +65,28 @@ Members can appear in any order.
 | `when loaded` | Statements run every time the page opens. | No | none |
 | `action name(...)` | An async function the view's events call. Same syntax as service actions. | No | none |
 | `view` | The elements on screen. See [View elements](/reference/view-elements) and [Properties & events](/reference/properties-events). | No, but W106 without it | blank page |
+
+## Guards
+
+```cluub
+page Admin at "/admin" for role "admin"
+  view
+    heading "Admin"
+
+page Account at "/account" for signed in else go to "/signin"
+  view
+    heading "Your account"
+```
+
+Before a guarded page opens, the browser asks the server who is signed in (`GET /_cluub/me`, which returns only the user's id and role). Then:
+
+* **Allowed**: the page opens as usual.
+* **Not signed in**: the visitor goes to the `else go to` page, or sees "Please sign in" without one.
+* **Signed in with another role**: the visitor sees "Not allowed".
+
+The role is fixed text or a list of texts (`for role ["admin", "staff"]`), and `else go to` takes a fixed path to another page; anything else is **E123**. A page guard only decides what the browser shows. The data is protected by the guards on the [api routes](/reference/api#guards-for-signed-in-for-role) the page calls, so guard those too.
+
+Generated tests for a guarded page check that a visitor who isn't signed in is turned away. To test the signed-in view, use `sign in` in a test before `render`.
 
 ## Behaviour
 

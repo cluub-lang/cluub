@@ -81,9 +81,25 @@ test "admins only"
 
 `sign in` in a test makes the rest of the test act as that user. `request` calls keep the session too, so you can test a real register, login and logout flow.
 
+## Protecting pages
+
+Put the same guards on a page so visitors who can't use it never see it:
+
+```cluub
+page Admin at "/admin" for role "admin"
+  uses AdminApi
+  view
+    heading "Admin"
+
+page Account at "/account" for signed in else go to "/login"
+  view
+    heading "Your account"
+```
+
+A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when there is no `else go to`); a signed-in user with another role sees "Not allowed". The page guard is for convenience: the api guard is what protects the data, so keep both. See [page guards](/reference/page#guards).
+
 ## Not there yet
 
-* Page guards (`page Admin ... for role "admin"`): protect the api the page calls; the page shows the 401 or 403 message as a toast.
 * OAuth / single sign-on, password reset emails, and sign-in rate limiting (put rate limiting on `/api/auth/login` in your proxy).
 
 ## See also
