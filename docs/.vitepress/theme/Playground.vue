@@ -192,20 +192,22 @@ onMounted(() => {
 .pg-status { font-size: 13px; color: var(--vp-c-green-1); font-weight: 600; }
 .pg-status.bad { color: var(--vp-c-danger-1); }
 .pg-dim { color: var(--vp-c-text-2); font-weight: 400; }
-.pg-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: 640px; }
+.pg-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 640px; }
+/* Both columns stay inside the playground; the editor, the panels and the preview scroll inside themselves. */
+.pg-main > * { min-height: 0; }
 .pg-editor { display: flex; border-right: 1px solid var(--vp-c-divider); background: #0f0f14; min-width: 0; }
 .pg-gutter { margin: 0; padding: 12px 8px; color: #8B8B94; font: 13px/20px var(--vp-font-family-mono); text-align: right; user-select: none; overflow: hidden; min-width: 40px; background: #0b0b0f; }
 .pg-gutter span { display: block; }
 .pg-gutter span.err { color: #D55E00; font-weight: 700; }
 .pg-editor textarea { flex: 1; resize: none; border: 0; outline: none; padding: 12px; background: transparent; color: #e5e7eb; font: 13px/20px var(--vp-font-family-mono); white-space: pre; overflow: auto; tab-size: 2; }
-.pg-out { display: flex; flex-direction: column; min-width: 0; }
+.pg-out { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .pg-tabs { display: flex; border-bottom: 1px solid var(--vp-c-divider); overflow-x: auto; }
 .pg-tabs button, .pg-roles button { padding: 8px 12px; font-size: 13px; color: var(--vp-c-text-2); border-bottom: 2px solid transparent; white-space: nowrap; }
 .pg-tabs button.on, .pg-roles button.on { color: var(--vp-c-brand-1); border-bottom-color: var(--vp-c-brand-1); font-weight: 600; }
 .pg-preview { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .pg-url { font: 12px var(--vp-font-family-mono); padding: 4px 10px; color: var(--vp-c-text-2); background: var(--vp-c-bg-soft); border-bottom: 1px solid var(--vp-c-divider); }
-.pg-preview iframe { flex: 1; width: 100%; border: 0; background: #fff; }
-.pg-panel { flex: 1; overflow: auto; padding: 12px 14px; font-size: 14px; }
+.pg-preview iframe { flex: 1 1 0; min-height: 0; width: 100%; border: 0; background: #fff; }
+.pg-panel { flex: 1 1 0; min-height: 0; overflow: auto; padding: 12px 14px; font-size: 14px; }
 .pg-panel pre { white-space: pre-wrap; font-size: 12px; background: var(--vp-c-bg-soft); padding: 10px; border-radius: 8px; overflow: auto; }
 .pg-code { white-space: pre !important; }
 .pg-md { font-family: var(--vp-font-family-base) !important; font-size: 13px !important; }
