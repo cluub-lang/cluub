@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-11-30
+
+The second beta: sign-in, databases, the UI kit and much more. Everything below is new since 0.1.0-beta.1.
+
 ### Added
 - **MySQL and MongoDB stores**: `saved in mysql env.DATABASE_URL` (MySQL 8, `caching_sha2_password` and `mysql_native_password`, prepared statements, transactions) and `saved in mongo env.DATABASE_URL` (OP_MSG and BSON, SCRAM-SHA-256, indexes and `unique on`; no transactions yet), both with no dependencies. `where` and `list` run in the database as with PostgreSQL; `cluub backup` / `restore` move data between all of them.
 - **Sorting and paging in the database**: `Orders.list(where: o => ..., sortBy: o => o.total, descending: yes, skip: 20, take: 10)`, all named and optional. SQLite and PostgreSQL stores turn it into `ORDER BY` and `LIMIT` / `OFFSET` when that gives the same answer as the app; nothing sorts last.
@@ -72,10 +76,6 @@ First public beta.
 - New error response `401 ai_key_required` when a feature needs the end user's key.
 - Docs: [Your own AI keys](/guide/ai-keys), [Brand & logo](/brand), a larger FAQ and publishing instructions.
 - The project lives at [github.com/cluub-lang/cluub](https://github.com/cluub-lang/cluub) and the docs are published by GitHub Pages at [cluub-lang.github.io](https://cluub-lang.github.io/) on every push to `main`.
-
-## [Unreleased]
-
-Planned work is tracked on the [roadmap](/reference/roadmap): a language server and VS Code extension, full static types, database stores, auth, AI agents and streaming, a native compiler, `cluub fmt` and more deploy targets.
 
 ## [0.1.0] - 2026-11-23
 
