@@ -99,7 +99,7 @@ Knowing what happens on each request and each click explains these numbers.
 
 ## Tips
 
-**Return what the page needs from one call.** Instead of `TodoApi.add(...)` followed by `TodoApi.list()`, have the service return the updated list, as the `ai-chat` template's `ChatService.send` does. That halves the round trips:
+**Return what the page needs from one call.** Instead of `TodoApi.add(...)` followed by `TodoApi.list()`, have the service return the updated list, as the `ai-chat` template's page does by reloading `history()` once after a reply. That halves the round trips:
 
 ```cluub
 service TodoService

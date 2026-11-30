@@ -2,3 +2,4 @@ app {{AppName}}
   about "An AI chat assistant"
   port 3000
   ai "claude"
+  aiLimit "30 per hour"

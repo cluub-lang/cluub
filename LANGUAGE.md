@@ -232,6 +232,7 @@ let n = ask ai "How many? {text}" as number                             # plain 
 let kind = ask ai "Bug or feature? {report}" as one of ["bug", "feature"]
 let fr = ask ai "Translate to French: {t}" using "openai" with system "You are a translator"
 return stream ai "Answer: {q}"                 # streamed text from a service/api; a page uses: stream ChatApi.reply(q) into answer
+return stream ai "Answer: {q}" then saveTurn(q)   # after the last piece: saveTurn(q, fullReply) (E108 if it takes other parameters)
 let reply = ask ai "Help: {message}" with tools OrderService.find, OrderService.cancel   # AI may call these (E122 if not service actions)
 ```
 Providers: Claude (`ANTHROPIC_API_KEY`), OpenAI (`OPENAI_API_KEY`), Gemini (`GEMINI_API_KEY`), Ollama (local, no key).

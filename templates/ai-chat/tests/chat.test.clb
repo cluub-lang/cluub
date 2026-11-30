@@ -1,14 +1,18 @@
-test "sending a message gets an AI reply"
-  let messages = ChatService.send("Hello")
+test "a reply is streamed, then both messages are saved"
+  let reply = ChatApi.reply("Hello")
+  expect reply has "AI reply"
+  let messages = ChatService.history()
   expect messages.count is 2
   expect messages.last.role is "assistant"
+  expect messages.last.content is reply
 
-test "the chat page shows my message"
+test "the chat page shows my message and the reply"
   render Chat
   type "Hello there" into "Type a message"
   click "Send"
   expect screen has "Hello there"
+  expect screen has "AI reply"
 
 test "a failed send does not leave half a conversation"
-  expect ChatService.send("") fails with "Type a message first"
+  expect ChatService.reply("") fails with "Type a message first"
   expect ChatService.history().count is 0

@@ -323,6 +323,36 @@ test "passwords"
   expect checkPassword("s3cret", hash)
   expect not checkPassword("other", hash)
 `,
+  'stream ai ... then saves the full reply once it is sent': `model Note
+  text: text
+
+store Notes holds Note
+
+service ChatService
+  uses Notes
+  action reply(q: text) -> text
+    return stream ai "Answer: {q}" then save(q)
+  action plain(q: text) -> text
+    return stream ai "Plain: {q}" then keep
+  action save(q: text, reply: text)
+    Notes.add(Note(text: "{q} => {reply}"))
+  action keep(reply: text)
+    Notes.add(Note(text: reply))
+
+api ChatApi at "/api/chat"
+  uses ChatService
+  post reply at "/" with q: text
+    return ChatService.reply(q)
+  post plain at "/plain" with q: text
+    return ChatService.plain(q)
+
+test "the reply is saved after the last piece"
+  let r = ChatApi.reply("hi")
+  expect Notes.count() is 1
+  expect Notes.all().first.text is "hi => {r}"
+  ChatApi.plain("x")
+  expect Notes.all().last.text has "AI reply to: Plain: x"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -459,6 +489,8 @@ page Home at "/"
   'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
   'E205: sign in on a page': ['E205', 'page Home at "/"\n  action go()\n    sign out\n  view\n    text "x"\n'],
   'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
+  'E107: stream ai then an unknown action': ['E107', 'service S\n  action a() -> text\n    return stream ai "x" then sav\n  action save(r: text)\n    return\n'],
+  'E108: stream ai then an action with the wrong parameters': ['E108', 'service S\n  action a() -> text\n    return stream ai "x" then save\n  action save(q: text, r: text)\n    return\n'],
   'W108: aiLimit that is not N per unit': ['W108', 'app A\n  aiLimit "lots"\n'],
   'E123: page guard with a computed role': ['E123', 'page P at "/p" for role currentRole()\n  view\n    text "x"\n'],
   'E123: page guard that redirects to itself': ['E123', 'page P at "/p" for signed in else go to "/p"\n  view\n    text "x"\n'],

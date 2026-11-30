@@ -722,9 +722,15 @@ class Parser {
         case 'stream':
           if (this.isName('ai', 1)) {
             this.next(); this.next();
-            const n = this.node('StreamAi', t, { prompt: this.add(), using: null, system: null });
+            const n = this.node('StreamAi', t, { prompt: this.add(), using: null, system: null, then: null });
             for (;;) {
               if (this.eat('using')) n.using = this.add();
+              else if (!n.then && this.eat('then')) {
+                // `then saveReply` or `then saveTurn(question)`: the full reply is passed as the last argument.
+                const at = this.peek();
+                n.then = { name: this.name('an action of this service'), args: [], line: at.line, col: at.col, file: this.file };
+                if (this.eat('(')) { if (!this.isOp(')')) do n.then.args.push(this.expr()); while (this.eat(',')); this.op(')', 'Close the call with `)`.'); }
+              }
               else if (this.isName('with') && this.isName('system', 1)) { this.p += 2; n.system = this.add(); }
               else if (this.isName('as') || this.isOp('->') || (this.isName('with') && this.isName('tools', 1)))
                 this.fail('`stream ai` streams plain text, so it takes only `using` and `with system`.', 'Use `ask ai ... -> Model` for typed answers or tools.');

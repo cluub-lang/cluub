@@ -5,23 +5,27 @@ page Chat at "/"
   uses ChatApi
   state draft = ""
   state messages = []
-  state thinking = false
+  state asked = ""
+  state answer = ""
 
   when loaded
     messages = ChatApi.history()
 
   action send()
-    about "Send the message"
+    about "Send the message and show the reply as it is written"
     let text = draft
     draft = ""
-    thinking = true
+    asked = text
     try
-      messages = ChatApi.send(text: text)
+      stream ChatApi.reply(text: text) into answer
     catch problem
-      thinking = false
+      asked = ""
+      answer = ""
       draft = text
       fail problem.message
-    thinking = false
+    messages = ChatApi.history()
+    asked = ""
+    answer = ""
 
   action clear()
     about "Start over"
@@ -32,9 +36,17 @@ page Chat at "/"
     heading "Ask me anything"
     for message in messages
       Bubble message: message
-    if thinking
-      spinner
+    if asked is not empty
+      card, class "user"
+        badge "user"
+        text asked
+      card, class "assistant"
+        badge "assistant"
+        if answer is empty
+          spinner
+        else
+          text answer
     row
       input draft, placeholder "Type a message", on enter send
-      button "Send", on click send, style primary, disabled draft is empty
+      button "Send", on click send, style primary, disabled draft is empty or asked is not empty
       button "New chat", on click clear, style ghost

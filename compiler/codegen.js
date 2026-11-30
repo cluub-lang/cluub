@@ -72,7 +72,8 @@ class Gen {
         }
         return `(await R.ai.ask(${this.expr(e.prompt, cx)}, {${o.join(', ')}}))`;
       }
-      case 'StreamAi': return `R.ai.stream(${this.expr(e.prompt, cx)}, {${[e.using ? `using: ${this.expr(e.using, cx)}` : '', e.system ? `system: ${this.expr(e.system, cx)}` : ''].filter(Boolean).join(', ')}})`;
+      case 'StreamAi': return `R.ai.stream(${this.expr(e.prompt, cx)}, {${[e.using ? `using: ${this.expr(e.using, cx)}` : '', e.system ? `system: ${this.expr(e.system, cx)}` : '',
+        e.then ? `done: (__reply) => this.${e.then.name}(${[...e.then.args.map((a) => this.expr(a, cx)), '__reply'].join(', ')})` : ''].filter(Boolean).join(', ')}})`;
       case 'Request': return `(await T.request(${S(e.method)}, ${this.expr(e.path, cx)}, ${e.body ? this.expr(e.body, cx) : 'null'}))`;
       case 'Call': return this.call(e, cx);
     }

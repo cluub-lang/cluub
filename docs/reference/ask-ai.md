@@ -98,7 +98,7 @@ The compiler checks the target, so mistakes are caught before the app runs:
 
 ## Streaming: `stream ai`
 
-`stream ai PROMPT [using SPEC] [with system TEXT]` asks the same way as `ask ai`, but the reply arrives in pieces as the model writes it. Return it from a service and an api, and fill page state with `stream ... into`:
+`stream ai PROMPT [using SPEC] [with system TEXT] [then ACTION[(args)]]` asks the same way as `ask ai`, but the reply arrives in pieces as the model writes it. Return it from a service and an api, and fill page state with `stream ... into`:
 
 ```cluub
 service ChatService
@@ -126,6 +126,17 @@ page Chat at "/chat"
 * **Page.** `stream ChatApi.reply(question) into answer` empties `answer`, then appends each piece and redraws. It only works in a page, into a `state` (**E201**, **E110**). It also accepts an api that returns plain JSON, which arrives as one piece.
 * **Providers.** Claude, OpenAI, Gemini and Ollama streams are all supported, with the same keys and provider rules as `ask ai`.
 * **Plain text only.** `stream ai` takes no `as`, `->` or `with tools`; use `ask ai` for typed answers.
+* **Saving the reply: `then`.** `then saveTurn(question)` runs an action of the same service once the last piece has been sent, passing your arguments and then the full reply. A reply that fails or is cut off part-way is not saved, so a conversation never keeps half an answer. The action runs as the same signed-in user. It must take one parameter more than you pass (**E108**), and `then` only works in a service (**E201**).
+
+```cluub
+service ChatService
+  uses Messages
+  action reply(question: text) -> text
+    return stream ai "Answer: {question}" then saveTurn(question)
+  action saveTurn(question: text, reply: text)
+    Messages.add(Message(role: "user", content: question))
+    Messages.add(Message(role: "assistant", content: reply))
+```
 * **Tests.** Calling the api directly (`ChatApi.reply("hi")`) or with `request` gives the whole text. The fake AI and recorded replies are replayed word by word, so `stream ... into` runs in page tests too; recording saves the full reply.
 
 ## Tools: `with tools`

@@ -536,7 +536,19 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
     }
   };
   R.ai = { ask: (p, o) => { allowAI(); return ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models); } };
-  R.ai.stream = (p, o) => { allowAI(); return ai.stream(p, o); };
+  // `stream ai ... then save`: once every piece was sent, run the action with the full reply, as the
+  // same signed-in user. A reply that fails or is cut off part-way is not saved.
+  R.ai.stream = (p, o) => {
+    allowAI();
+    const s = ai.stream(p, o);
+    if (!o?.done) return s;
+    const ctx = requestContext();
+    return { cluubStream: true, async *[Symbol.asyncIterator]() {
+      let full = '';
+      for await (const piece of s) { full += piece; yield piece; }
+      await (ctx ? ctxProvider.run(ctx, () => o.done(full)) : o.done(full));
+    } };
+  };
   R.authSecret = env.CLUUB_SECRET || null;
   R.user = () => requestContext()?.user || null;
   R.signIn = (who) => {

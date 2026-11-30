@@ -467,6 +467,13 @@ class Checker {
         this.expr(e.prompt, ctx, scopes);
         if (e.using) this.expr(e.using, ctx, scopes);
         if (e.system) this.expr(e.system, ctx, scopes);
+        if (e.then) {
+          for (const a of e.then.args) this.expr(a, ctx, scopes);
+          const act = ctx.kind === 'Service' ? ctx.actions.get(e.then.name) : null;
+          if (ctx.kind !== 'Service') this.err('E201', '`stream ai ... then` saves the reply with an action of the same service, so it only works in a service.', 'Move the `stream ai` into a service action.', e.then);
+          else if (!act) { const s = suggest(e.then.name, [...ctx.actions.keys()]); this.err('E107', `${ctx.owner.name} has no action "${e.then.name}".`, s ? `Did you mean "${s}"?` : 'Add an action that takes the reply as its last parameter.', e.then, e.then.name.length); }
+          else if (act.params.length !== e.then.args.length + 1) this.err('E108', `${e.then.name} must take ${e.then.args.length + 1} parameter${e.then.args.length ? 's' : ''}: ${e.then.args.length ? 'the arguments you pass, then ' : ''}the full reply.`, `For example \`action ${e.then.name}(${e.then.args.length ? '..., ' : ''}reply: text)\`.`, e.then, e.then.name.length);
+        }
         return;
       case 'AskAi':
         if (UI.includes(ctx.kind)) this.err('E204', 'AI can only be called from a service, not from the UI.',

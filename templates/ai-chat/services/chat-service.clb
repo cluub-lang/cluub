@@ -5,22 +5,25 @@ service ChatService
   action history() -> list of Message
     return Messages.all()
 
-  action send(text: text) -> list of Message
-    about "Send a message and get the AI's reply"
+  action reply(text: text) -> text
+    about "Stream the AI's reply to a message, then save both"
     require text is not empty, "Type a message first"
     require text.count <= 4000, "Messages can be at most 4000 characters"
     let transcript = Messages.all().map(m => "{m.role}: {m.content}")
     transcript.add("user: {text}")
-    let reply = ask ai """
+    # The reply reaches the page piece by piece; saveTurn runs once it is complete,
+    # so a failed or cut-off reply leaves no half-finished turn.
+    return stream ai """
       You are a friendly, concise assistant.
       Conversation so far:
       {transcript}
       Reply to the last user message.
-      """
-    # Save both only after the AI answered, so a failed call leaves no half-finished turn
+      """ then saveTurn(text)
+
+  action saveTurn(text: text, reply: text)
+    about "Keep one finished exchange"
     Messages.add(Message(role: "user", content: text))
     Messages.add(Message(role: "assistant", content: reply))
-    return Messages.all()
 
   action mood(text: text) -> Sentiment
     about "Detect the mood of a message with structured AI output"

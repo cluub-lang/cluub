@@ -212,10 +212,10 @@ test "a starter question can be sent with one click"
 
 ## Variations and pitfalls
 
-* **One shared conversation.** This store holds a single conversation for everyone using the app. Cluub has no sessions or login yet, so per-user chats need a conversation id that the page keeps (for example `page Chat at "/chat/{conversationId}"`) and a `conversationId` field on `Message` to filter by. Anyone with the URL can read that chat.
+* **One shared conversation.** This store holds a single conversation for everyone using the app. For per-user chats, [sign users in](/guide/auth) and store `user.id` on each message, or use a conversation id that the page keeps (for example `page Chat at "/chat/{conversationId}"`) and a `conversationId` field on `Message` to filter by. Without sign-in, anyone with that URL can read the chat.
 * **Memory resets on restart.** Add `saved in "storage/messages.json"` to keep chats; see [Persisting data to a JSON file](/cookbook/json-file-store).
-* **No streaming yet.** The reply appears when it's complete; the spinner covers the wait.
-* **Give Pip facts, not hopes.** To answer "where is my order?", look the order up in a service and put the facts into the prompt. Letting the AI call your services itself (agents and tools) is on the [roadmap](/reference/roadmap).
+* **Streaming.** To show the reply as it is written, return `stream ai ... then saveTurn(text)` from the service and use `stream ChatApi.reply(text: text) into answer` in the page. `saveTurn` stores both messages once the reply is complete. The `ai-chat` template works this way; see [Streaming](/reference/ask-ai#streaming-stream-ai).
+* **Give Pip facts, not hopes.** To answer "where is my order?", look the order up in a service and put the facts into the prompt. Or let the AI call your service actions itself with [`with tools`](/reference/ask-ai#tools-with-tools).
 * **Keep the window small.** Ten messages is a good default. For long chats, ask the AI for a short summary of older messages and send that instead of the full text.
 
 ## See also
