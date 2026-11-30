@@ -132,4 +132,4 @@ Values are checked when a model is created, when an api receives parameters and 
 * [Project structure & layers](/guide/structure)
 * [AI](/guide/ai)
 * [Error codes](/reference/errors)
-* [Status & roadmap](/reference/roadmap)
+* [Roadmap](/reference/roadmap)

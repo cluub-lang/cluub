@@ -320,4 +320,4 @@ Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status":
 * [Performance](/guide/performance)
 * [Troubleshooting](/guide/troubleshooting)
 * [Models & data](/guide/data)
-* [Status & roadmap](/reference/roadmap)
+* [Roadmap](/reference/roadmap)

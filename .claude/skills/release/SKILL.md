@@ -9,9 +9,13 @@ Prepare everything; the publish steps need the maintainer's npm account and expl
 
 1. Clean `main`, up to date; `npm test` prints "All good"; CI green (`gh run list -R cluub-lang/cluub`).
 2. Choose the version (SemVer): fix → patch, feature → minor, breaking language change → major.
-3. Update `package.json` and `packages/create-cluub/package.json` (version and its `cluub` dependency range).
-4. Move `[Unreleased]` in `docs/changelog.md` under the new version with today's date.
-5. Commit `chore(release): vX.Y.Z`, tag `vX.Y.Z`.
+3. Update `package.json` and `packages/create-cluub/package.json` (version and its `cluub` dependency range), and the version in `docs/.vitepress/config.mjs` (footer), `docs/faq.md` and `docs/tutorial/index.md` (`git grep` the old version).
+4. Move `[Unreleased]` in `docs/changelog.md` under the new version with today's date. Check `docs/reference/roadmap.md`: anything this release finishes leaves the page (or its done part moves to "Works today").
+5. Commit `chore(release): vX.Y.Z`, tag `vX.Y.Z` (both signed).
 6. Dry run: `npm pack` in both folders, install the tarballs in an empty folder, run `npx create-cluub demo` and `npm test` there.
-7. With approval: `npm publish` (root, first), then `cd packages/create-cluub && npm publish`; `git push --follow-tags`; `gh release create vX.Y.Z --notes-from-tag` or with the changelog section.
-8. The docs site republishes automatically on push to `main`.
+7. With approval: `npm publish --access public --tag latest` (root, first), then `cd packages/create-cluub && npm publish --tag latest`. npm asks for the maintainer's 2FA, so the maintainer runs these. A version can take a minute or two to show on the registry.
+8. Then `git push origin main --follow-tags` and `gh release create vX.Y.Z --prerelease` (while in beta) with the changelog section.
+9. Rebuild the docs site at once: `gh workflow run pages.yml -R cluub-lang/cluub-lang.github.io` (it also rebuilds every 30 minutes). Check `https://cluub-lang.github.io/build-sha.txt` shows the release commit.
+10. Verify: npm `latest` is the new version for both packages, commits and tag show as verified on GitHub, CI is green, and `npm create cluub@latest` installs the new version.
+
+Keep the three in sync: a change to `README.md` or `packages/create-cluub/README.md` only reaches npmjs.com with a new version.

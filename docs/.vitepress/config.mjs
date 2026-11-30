@@ -114,7 +114,7 @@ export default defineConfig({
         ] },
         { text: 'Tools', items: [
           { text: 'CLI', link: '/reference/cli' },
-          { text: 'Status & roadmap', link: '/reference/roadmap' },
+          { text: 'Roadmap', link: '/reference/roadmap' },
         ] },
       ],
       '/': [

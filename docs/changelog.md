@@ -4,6 +4,9 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+- The roadmap lists only work that is not done or only partly done (with what works today and what is left); shipped work is in this changelog and in [What you get in the box](/guide/introduction#what-you-get-in-the-box).
+
 ## [0.1.0-beta.3] - 2026-12-01
 
 A bug-fix release: 21 fixes from a review of the compiler, runtime, browser client and CLI.
@@ -202,6 +205,6 @@ Regression tests for each of these live in `tests/regressions.js`.
 
 ## See also
 
-* [Status & roadmap](/reference/roadmap)
+* [Roadmap](/reference/roadmap)
 * [Contributing](/contributing)
 * [FAQ](/faq)

@@ -13,6 +13,6 @@ Pipeline: `compiler/lexer.js` → `parser.js` → `checker.js` (names, layers, d
 4. **Keywords**: new elements, properties, built-ins or types must be added to the TextMate grammar (`editors/cluub.tmLanguage.json`), `LANGUAGE.md`, and the matching reference page (the coverage check in `tests/run.js` enforces this).
 5. **Docs**: update the reference page and any guide that mentions the behaviour; every ```cluub sample is compiled by the self-test.
 6. **Verify**: `npm test` must print "All good" (templates, playground examples, docs samples, tutorial project, coverage, regressions, theme).
-7. **Changelog**: add a line under `[Unreleased]` in `docs/changelog.md`.
+7. **Changelog and roadmap**: add a line under `[Unreleased]` in `docs/changelog.md`; if the change finishes (part of) a roadmap item, update `docs/reference/roadmap.md`, which lists only work that is not done or partly done.
 
 Use Node 18+ (`nvm use 22`); Node 14 fails with syntax errors.

@@ -123,7 +123,7 @@ A service then `uses Weather` and calls `Weather.forecast(52.5, 13.4)`. Calls ti
 
 ### Can I deploy the frontend and backend separately?
 
-Not in 0.1. `cluub start` (or `node dist/start.mjs`) serves both from one Node process, and the server doesn't send CORS headers. Separate static and serverless targets are on the roadmap. See [Deployment](/guide/deployment).
+Not in 0.1. `cluub start` (or `node dist/start.mjs`) serves both from one Node process, and the server doesn't send CORS headers. Separate static and serverless targets are on the [roadmap](/reference/roadmap). See [Deployment](/guide/deployment).
 
 ## AI
 
@@ -172,11 +172,11 @@ It's compiled before anything is written. Files are only written if the whole pr
 * **Generated code:** read `dist/server.js` and `dist/public/_cluub/app.client.js`. They're readable JavaScript, but errors name your `.clb` file and line (server log, toasts in `cluub dev`, failed tests), and the browser's dev tools show the `.clb` files through a source map.
 * **CLI failures:** `CLUUB_DEBUG=1 cluub build` prints the stack trace.
 
-There is no step debugger integration yet.
+There is no step debugger integration yet (it is on the [roadmap](/reference/roadmap)).
 
 ### Is there editor support?
 
-Syntax highlighting through the TextMate grammar in `editors/cluub.tmLanguage.json`. A language server with inline errors and completion is the first item on the roadmap. Until it lands, keep `cluub dev` running: it re-checks on every save.
+Syntax highlighting through the TextMate grammar in `editors/cluub.tmLanguage.json`. A language server with inline errors and completion is on the [roadmap](/reference/roadmap). Until it lands, keep `cluub dev` running: it re-checks on every save.
 
 ### Can I eject to plain JavaScript?
 
@@ -228,4 +228,4 @@ See [Contributing](/contributing). The compiler and runtime are dependency-free 
 * [Why Cluub](/guide/introduction)
 * [Troubleshooting](/guide/troubleshooting)
 * [Glossary](/glossary)
-* [Status & roadmap](/reference/roadmap)
+* [Roadmap](/reference/roadmap)

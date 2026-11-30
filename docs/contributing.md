@@ -209,6 +209,6 @@ The output in `docs/.vitepress/dist` is plain static files, so a copy can be hos
 ## See also
 
 * [Changelog](/changelog)
-* [Status & roadmap](/reference/roadmap)
+* [Roadmap](/reference/roadmap)
 * [Error codes](/reference/errors)
 * [Glossary](/glossary)
