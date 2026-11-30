@@ -41,6 +41,7 @@ dist/
     ├── index.html
     └── _cluub/
         ├── app.client.js     # your pages and components as plain JavaScript
+        ├── app.client.js.map # source map back to the .clb files (lines only after `cluub build`)
         ├── theme.css
         └── runtime/…         # the ~1,000-line Cluub runtime (no third-party code)
 ```

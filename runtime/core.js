@@ -386,6 +386,24 @@ export async function* pieces(v) {
   else if (v !== null && v !== undefined) yield __t(v);
 }
 
+// "ui/pages/chat.clb:12" for a 1-based line and column of the generated file, from a v3 source map.
+export function sourceMapLocation(map, line, col) {
+  const D = {}; 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.split('').forEach((c, i) => { D[c] = i; });
+  const decode = (s) => { const out = []; let v = 0, shift = 0; for (const ch of s) { const d = D[ch]; v += (d & 31) << shift; if (d & 32) shift += 5; else { out.push(v & 1 ? -(v >>> 1) : v >>> 1); v = 0; shift = 0; } } return out; };
+  let src = 0, srcLine = 0, found = null;
+  const rows = String(map?.mappings || '').split(';');
+  for (let i = 0; i < rows.length && i < line; i++) {
+    let genCol = 0;
+    for (const seg of rows[i] ? rows[i].split(',') : []) {
+      const f = decode(seg);
+      genCol += f[0];
+      if (f.length >= 4) { src += f[1]; srcLine += f[2]; }
+      if (i === line - 1 && genCol <= col - 1) found = `${map.sources[src]}:${srcLine + 1}`;
+    }
+  }
+  return found;
+}
+
 // "services/order-service.clb:12" for an error thrown by generated code, or null.
 export function clbLocation(e) {
   for (const m of String(e?.stack || '').matchAll(/(cluub-program-\d+\.js):(\d+):\d+/g)) {

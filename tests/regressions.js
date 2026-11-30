@@ -619,6 +619,23 @@ test "npm functions"
     const none = compile({ 'main.clb': 'service S\n  action a() -> text\n    return "x"\n' });
     none.npm === '' ? ok('no npm imports, no npm module') : bad('no npm imports, no npm module', none.npm);
   }
+  // Source maps: the browser bundle maps statements and view elements back to their .clb lines.
+  {
+    const { sourceMap } = await import('../compiler/index.js');
+    const { vlq } = await import('../compiler/sourcemap.js');
+    const { sourceMapLocation } = await import('../runtime/core.js');
+    const files = { 'ui/pages/home.clb': 'page Home at "/"\n  state n = 0\n  action go()\n    n = n + 1\n    n = n * 2\n  view\n    heading "Hi"\n    button "Go", on click go\n' };
+    const r = compile(files);
+    const map = sourceMap(r.client, { file: 'app.client.js', lineOffset: 1, sources: files });
+    const lines = r.client.split('\n');
+    const where = (needle) => { const i = lines.findIndex((l) => l.includes(needle)); return sourceMapLocation(map, i + 2, lines[i].indexOf(needle) + 1); };
+    const at = { plus: where('s.n + 1'), times: where('s.n * 2'), heading: where('"Hi"'), button: where('"Go"') };
+    const good = vlq(0) === 'A' && vlq(1) === 'C' && vlq(-1) === 'D' && vlq(16) === 'gB' && map.version === 3
+      && map.sources.join() === 'ui/pages/home.clb' && map.sourcesContent[0] === files['ui/pages/home.clb']
+      && at.plus === 'ui/pages/home.clb:4' && at.times === 'ui/pages/home.clb:5' && at.heading === 'ui/pages/home.clb:7' && at.button === 'ui/pages/home.clb:8'
+      && !sourceMap(r.client, { sources: null }).sourcesContent;
+    good ? ok('source maps: statements and view elements map to their .clb lines') : bad('source maps: statements and view elements map to their .clb lines', JSON.stringify({ at, sources: map.sources }));
+  }
   // cluub build --docker: multi-stage, non-root Dockerfile and a hardened compose file; user files are kept.
   {
     const { dockerFiles, writeDockerFiles, DOCKER_MARK } = await import('../cli/docker.js');

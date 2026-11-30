@@ -291,7 +291,8 @@ class Gen {
   // ---------- views ----------
   view(nodes, cx, ind) {
     const pad = '  '.repeat(ind);
-    const items = nodes.filter((n) => n.kind !== 'On').map((n) => this.vnode(n, cx, ind + 1));
+    // Each element carries its .clb line, for source maps and error locations.
+    const items = nodes.filter((n) => n.kind !== 'On').map((n) => (n.file && n.line ? `/*@${String(n.file).replace(/\*\//g, '')}:${n.line}*/ ` : '') + this.vnode(n, cx, ind + 1));
     return items.length ? `[\n${items.map((i) => pad + '  ' + i).join(',\n')}\n${pad}]` : '[]';
   }
 

@@ -24,6 +24,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Generated tests for models, services, apis, pages and buttons | ✅ |
 | Headless full-stack UI tests | ✅ |
 | `cluub explain` for PO / BA / QA / dev | ✅ |
+| Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
 | `cluub make` (AI writes code, compiler-checked repair loop) | ✅ (built; needs an AI key to run) |
 | CLI: new, dev (live reload), check, test, build, start, errors | ✅ |
 | Docs with playground | ✅ |
@@ -31,7 +32,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 ## Known limits
 
 * **Type checking is partial.** Names, dependencies, fields in model construction, call arguments and layers are checked at compile time; values are checked at runtime boundaries (models, apis). Full type inference is next.
-* **Browser errors** point to the generated `app.client.js` (each statement is marked with its `.clb` line); server and test errors already name the `.clb` line. Full browser source maps are planned.
+* **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
 * Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
 * Components are stateless by design; page state covers most needs.
 * Auth covers passwords, sessions and role guards on apis and pages; no OAuth / SSO yet. No file uploads or websockets yet.
@@ -51,7 +52,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 
 ### Robustness
 7. **Full static type checker** with inference: wrong field access, wrong return types and nothing-safety caught at compile time.
-8. **Source maps**: server and test errors name the `.clb` line (done); next, full source maps for the browser.
+8. **Source maps**: server and test errors name the `.clb` line, and the browser bundle has a source map (done).
 9. **Formatter** (`cluub fmt`), plus a **language server** and **VS Code extension** with inline errors, completion, hover docs and rename.
 10. **Auto-correct**: `cluub fix` applies safe fixes for diagnostics (spelling suggestions, missing `uses`, naming, layer moves); `cluub dev --fix` and **fix on save** in the editor extension; a "auto-fix on save" choice when creating an app.
 11. Fuzz and property tests for the compiler, a conformance test suite, mutation testing of generated tests, coverage reports.

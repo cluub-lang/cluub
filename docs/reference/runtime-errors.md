@@ -93,6 +93,12 @@ The server terminal logs each api request as `METHOD /path STATUS 12ms` (coloure
 
 Errors raised on the server and in tests name the `.clb` file and line of the statement that was running, not a line of generated JavaScript. The compiler marks each generated statement with its source line (`/*@services/todo-service.clb:14*/`) and the runtime maps the error's stack back to the nearest mark. You see it in `cluub dev` error messages, in the server log, and as the `at` line of a failed test. Errors below 500 are not logged as failures.
 
+**In the browser** the same marks (also on each view element) become a standard source map, `/_cluub/app.client.js.map`:
+
+* **Dev tools** list your `.clb` files under Sources, so you can read them and set breakpoints on `.clb` lines, and the console links stack frames to them.
+* **`cluub dev`** also adds the location to the error toast and the crash box (`Something went wrong: Cannot read properties of null (reading 'name') (at ui/pages/broken.clb:8)`) and logs `Cluub: the error above happened at ...` in the console.
+* **`cluub build`** writes the map with file names and lines only, without the `.clb` text, so error reporting tools can still name the line. The map only covers pages, components, layouts and models: service and api code never reaches the browser.
+
 ## Routing errors
 
 The server treats a request as an api request when its path matches the path of any api route, whatever the api's base path (`/api/...`, `/v1/...`, ...). A trailing slash is ignored (`/api/todos/1/` matches `/api/todos/{id}`). Static path segments are matched before `{param}` segments, so `get stats at "/stats"` wins over `get one at "/{id}"` for `/api/todos/stats`.

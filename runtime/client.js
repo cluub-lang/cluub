@@ -1,6 +1,6 @@
 // Cluub UI runtime: a ~250 line virtual DOM, router, typed api client and
 // global error handling. Runs in the browser, or headless for tests.
-import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess } from './core.js';
+import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation } from './core.js';
 
 // ---------- the end user's own AI key ----------
 // Kept only in this browser: sessionStorage by default (gone when the tab closes),
@@ -91,7 +91,7 @@ export function findNode(nodes, pred) {
 }
 
 // ---------- the app ----------
-export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate } = {}) {
+export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map' } = {}) {
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
@@ -130,13 +130,24 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     queueMicrotask(() => { renderQueued = false; render(); });
   }
 
+  // Development: find the .clb line of a program error through the source map, for the toast and console.
+  let mapPromise = null;
+  async function clbAt(e) {
+    const m = /app\.client\.js(?:\?[^:]*)?:(\d+):(\d+)/.exec(String(e?.stack || ''));
+    if (!dev || headless || !m) return null;
+    mapPromise ||= fetch(sourceMapUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const map = await mapPromise;
+    return map ? sourceMapLocation(map, Number(m[1]), Number(m[2])) : null;
+  }
+
   function showError(e) {
     const known = e instanceof CluubRuntimeError;
     if (!known) {
       console.error(e);
       if (strict) crash = crash || e;
     }
-    toast = { message: known ? e.message : `Something went wrong: ${e.message}`, at: Date.now() };
+    const t = toast = { message: known ? e.message : `Something went wrong: ${e.message}`, at: Date.now() };
+    if (!known) clbAt(e).then((at) => { if (at && toast === t) { t.message += ` (at ${at})`; console.error(`Cluub: the error above happened at ${at}`); schedule(); } });
     if (!headless) setTimeout(() => { if (toast && Date.now() - toast.at >= 4900) { toast = null; schedule(); } }, 5000);
   }
 
@@ -234,8 +245,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       out = L ? L([h('main', { class: 'cluub-page' }, [body])], page.$) : [h('main', { class: 'cluub-page' }, [body])];
     } catch (e) {
       if (strict) crash = crash || e;
-      console.error(e);
-      out = [h('main', { class: 'cluub-page' }, [h('div', { class: 'cluub-crash', role: 'alert' }, [`This page hit an error while drawing: ${e.message}`])])];
+      if (page.drawError !== e.message) { page.drawError = e.message; console.error(e); clbAt(e).then((at) => { if (at && page?.drawError === e.message) { page.drawAt = at; console.error(`Cluub: the error above happened at ${at}`); schedule(); } }); }
+      out = [h('main', { class: 'cluub-page' }, [h('div', { class: 'cluub-crash', role: 'alert' }, [`This page hit an error while drawing: ${e.message}${page.drawAt ? ` (at ${page.drawAt})` : ''}`])])];
     }
     if (toast) out = [...norm([out]), h('div', { class: 'cluub-toast', role: 'alert', onclick: () => { toast = null; schedule(); } }, [toast.message])];
     return norm([out]);

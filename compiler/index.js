@@ -7,6 +7,7 @@ import { Reporter, CluubError, formatDiagnostic, CODES } from './diagnostics.js'
 export { formatDiagnostic, CODES };
 export { generateTests } from './testgen.js';
 export { explain } from './explain.js';
+export { sourceMap } from './sourcemap.js';
 
 // files: { "models/todo.clb": "model Todo ...", ... }
 export function compile(files, opts = {}) {

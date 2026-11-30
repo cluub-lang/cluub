@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Browser source maps**: `dist/public/_cluub/app.client.js.map` maps every statement and view element to its `.clb` line, so dev tools show your `.clb` files. In `cluub dev` the error toast and crash box end with `(at ui/pages/x.clb:12)`. Builds write the map without the `.clb` text.
 - **Saving streamed replies**: `stream ai "..." then saveTurn(question)` runs a service action with the full reply after the last piece is sent; a failed or cut-off reply is not saved.
 - **`ai-chat` template** streams replies: the page shows the answer as it is written, and the service saves the exchange when it is complete. It also sets `aiLimit "30 per hour"`.
 - **Limits**: app settings `rateLimit "100 per minute"` (api requests per visitor), `aiLimit "20 per hour"` (AI calls per user) and `aiBudget "2000 per day"` (AI calls for the whole app, not counting end users' own keys). Over a limit the server answers 429 with `Retry-After`. `CLUUB_TRUST_PROXY=1` reads the visitor address from `X-Forwarded-For`.

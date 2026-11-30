@@ -140,7 +140,7 @@ page Profile at "/users/{id}"
       heading user.name
 ```
 
-Runtime errors point to generated JavaScript, not to your `.clb` line (source maps are on the [roadmap](/reference/roadmap)). Look at the browser console for the full error. `dist/public/_cluub/app.client.js` is readable if you need to see the generated code.
+In `cluub dev` the error toast and the crash box end with the `.clb` line that failed, for example `(at ui/pages/profile.clb:12)`, and the browser console shows the full error. The browser's dev tools list your `.clb` files under Sources through a source map, so you can set a breakpoint on that line. See [Source locations](/reference/runtime-errors#source-locations).
 
 ## A toast says "Something went wrong"
 
