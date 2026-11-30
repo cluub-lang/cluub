@@ -79,14 +79,18 @@ Messages you wrote yourself are meant for users and are always sent as written, 
 
 | Error | `cluub dev`, `cluub test` | `cluub start` (production) |
 |---|---|---|
-| Program error (code `internal`) | `Unexpected error in TodoApi.one: Cannot read properties of null (reading 'title')` | `Something went wrong on the server.` |
+| Program error (code `internal`) | `Unexpected error in TodoApi.one: Cannot read properties of null (reading 'title') (at services/todo-service.clb:14)` | `Something went wrong on the server.` |
 | AI error (code `ai`) | the full AI error message | `The AI service is not available right now. Please try again.` |
 | Network error (code `network`) | the full client error message | `An outside service is not available right now. Please try again.` |
 | `fail ... status 5xx` (code `failed`) | your message | your message (unchanged) |
 
 The status and `code` are the same in both modes; for the three replaced kinds only `message` changes. To give users a specific message for an AI or network failure in production, catch it in a service and `fail` with your own text, for example `fail "Translation is busy, try again in a minute" status 503`.
 
-The server terminal logs each api request as `METHOD /path STATUS 12ms` (coloured unless `NO_COLOR` is set or the output is not a terminal). Errors with status 500 or above, and program errors, are also logged as `✗ TodoApi.one: <message>`; in development, program errors include three lines of stack trace. Errors below 500 are not logged as failures.
+The server terminal logs each api request as `METHOD /path STATUS 12ms` (coloured unless `NO_COLOR` is set or the output is not a terminal). Errors with status 500 or above, and program errors, are also logged as `✗ TodoApi.one: <message> (at services/todo-service.clb:14)`; in development, program errors include three lines of stack trace.
+
+### Source locations
+
+Errors raised on the server and in tests name the `.clb` file and line of the statement that was running, not a line of generated JavaScript. The compiler marks each generated statement with its source line (`/*@services/todo-service.clb:14*/`) and the runtime maps the error's stack back to the nearest mark. You see it in `cluub dev` error messages, in the server log, and as the `at` line of a failed test. Errors below 500 are not logged as failures.
 
 ## Routing errors
 
@@ -200,7 +204,7 @@ If drawing the view itself throws, the page content is replaced with `This page 
 ## Errors in tests
 
 * `expect X fails with "text"` passes for any Cluub error whose message contains the text (ignoring case). A program error fails the expectation: `It failed, but with an unexpected program error instead of a Cluub error: ...`.
-* An error not caught by the test fails it with `Unexpected error: <message>`.
+* An error not caught by the test fails it with `Unexpected error: <message>`, and the `at` line names the `.clb` statement that threw (for example `services/order-service.clb:4`), not the test line.
 * Pages rendered in tests are strict: a program error in a handler, in `when loaded` or while drawing fails the test with `The page crashed: <message>`. Cluub errors only show a toast, which `screen` includes, so `expect screen has "title is required"` works.
 * `request` returns error responses as values (`{status, body}`), it does not throw.
 
@@ -209,7 +213,8 @@ If drawing the view itself throws, the page content is replaced with `This page 
 * `fail` accepts any status, including 2xx and 3xx; the response is still an error body. Its message is shown in production at any status, so never put secrets in it.
 * A `fail` with status 401 gets code `failed`; only 403 and 404 have dedicated codes.
 * Nested model errors name the inner field (`city is required`), not the path (`home.city`).
-* Program error messages in development come from JavaScript (`Cannot read properties of null (reading 'title')`).
+* Program error messages in development come from JavaScript (`Cannot read properties of null (reading 'title')`); the location after them is the `.clb` line.
+* Errors in the browser point to `/_cluub/app.client.js`; each statement there carries its `/*@file:line*/` mark, so the browser's developer tools show the `.clb` line next to it.
 
 ## See also
 

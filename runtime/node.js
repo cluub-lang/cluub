@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -143,7 +143,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     dev,
     fetchImpl: globalThis.fetch,
     storeFactory: (name, M, file, engine) => (engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite) : file ? new FileStore(name, M, file, root) : new MemoryStore(name, M)),
-    onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
+    onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message
   // instead of failing every request later.

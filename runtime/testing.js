@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -46,7 +46,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     };
     const settle = async (at) => {
       await fe.settle();
-      if (fe.crash) throw new TestFailure(`The page crashed: ${fe.crash.message}`, at);
+      if (fe.crash) throw new TestFailure(`The page crashed: ${fe.crash.message}`, clbLocation(fe.crash) || at);
     };
     const T = {
       dep: (name) => backend.get(name),
@@ -105,7 +105,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     let error = null;
     try { await t.run(T); } catch (e) { error = e; }
     const r = { name: t.name, file: t.file, line: t.line, generated: t.generated, ok: !error, ms: Date.now() - t0,
-      error: error ? { message: error instanceof TestFailure ? error.message : `Unexpected error: ${error.message}`, at: error.at || `${t.file}:${t.line}` } : null };
+      error: error ? { message: error instanceof TestFailure ? error.message : `Unexpected error: ${error.message}`, at: error.at || clbLocation(error) || `${t.file}:${t.line}` } : null };
     results.push(r);
     onResult?.(r);
   }

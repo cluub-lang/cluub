@@ -432,6 +432,13 @@ test "npm functions"
     f.Dockerfile.includes('HEALTHCHECK') && f.Dockerfile.includes('/health') ? ok('docker files: health check') : bad('docker files: health check', f.Dockerfile);
     kept ? ok('docker files: a hand-written Dockerfile is kept') : bad('docker files: a hand-written Dockerfile is kept', JSON.stringify(w));
   }
+  // Source locations: a runtime error points at the .clb line that threw, not at generated JavaScript.
+  {
+    const r = compile({ 'services/order-service.clb': 'service OrderService\n  action total() -> number\n    let items = [1, 2]\n    fail "boom"\n', 'tests/order.test.clb': 'test "total"\n  OrderService.total()\n' });
+    const res = await runTests({ serverCode: r.server });
+    const at = res.results[0]?.error?.at;
+    at === 'services/order-service.clb:4' ? ok('runtime errors name the .clb line') : bad('runtime errors name the .clb line', `at=${at}`);
+  }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');

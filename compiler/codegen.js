@@ -118,7 +118,16 @@ class Gen {
   // ---------- statements ----------
   block(stmts, cx, ind) { return stmts.map((s) => this.stmt(s, cx, ind)).join(''); }
 
+  // Each statement starts with a /*@file:line*/ marker, so runtime errors can name the .clb line
+  // (see clbLocation in runtime/core.js).
   stmt(s, cx, ind) {
+    const code = this.stmtCode(s, cx, ind);
+    const pad = '  '.repeat(ind);
+    if (!code || !s.file || !s.line || !code.startsWith(pad)) return code;
+    return `${pad}/*@${String(s.file).replace(/\*\//g, '')}:${s.line}*/ ${code.slice(pad.length)}`;
+  }
+
+  stmtCode(s, cx, ind) {
     const pad = '  '.repeat(ind);
     const E = (x) => this.expr(x, cx);
     switch (s.kind) {

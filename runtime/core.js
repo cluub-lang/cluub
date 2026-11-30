@@ -270,11 +270,31 @@ export function makeR(extra = {}) {
   return R;
 }
 
+// Generated programs get a sourceURL, so stack frames name them; clbLocation() maps a frame back to
+// the nearest /*@file:line*/ statement marker written by codegen.
+const programs = new Map();
+let programCount = 0;
 export function instantiate(code, R) {
+  const name = `cluub-program-${++programCount}.js`;
+  programs.set(name, code.split('\n'));
+  if (programs.size > 20) programs.delete(programs.keys().next().value);
   // eslint-disable-next-line no-new-func
-  const prog = new Function('R', code)(R);
+  const prog = new Function('R', `${code}\n//# sourceURL=${name}`)(R);
   R.models = prog.models;
   return prog;
+}
+
+// "services/order-service.clb:12" for an error thrown by generated code, or null.
+export function clbLocation(e) {
+  for (const m of String(e?.stack || '').matchAll(/(cluub-program-\d+\.js):(\d+):\d+/g)) {
+    const lines = programs.get(m[1]);
+    if (!lines) continue;
+    for (let i = Number(m[2]) - 3; i >= 0 && i < lines.length; i--) {
+      const marks = [...lines[i].matchAll(/\/\*@(.+?:\d+)\*\//g)];
+      if (marks.length) return marks[marks.length - 1][1];
+    }
+  }
+  return null;
 }
 
 // ---------- backend: container + api dispatcher ----------
@@ -363,7 +383,7 @@ export function errorResponse(e, where, dev, onError) {
     return { status: e.status, body: { error: { code: e.code, message: safe } } };
   }
   onError?.(e, where);
-  return { status: 500, body: { error: { code: 'internal', message: dev ? `Unexpected error in ${where}: ${e.message}` : 'Something went wrong on the server.' } } };
+  return { status: 500, body: { error: { code: 'internal', message: dev ? `Unexpected error in ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}` : 'Something went wrong on the server.' } } };
 }
 
 export function pathRegex(path) {
