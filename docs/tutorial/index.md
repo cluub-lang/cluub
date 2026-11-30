@@ -47,7 +47,7 @@ Bad input never slips through. Try to submit a ticket with the email `nope` and 
 You need:
 
 - **Node.js 18 or newer.**
-- **The `cluub` command.** See [Install & first app](/guide/install). Check it with `cluub version`, which prints the version, for example `cluub 0.1.0-beta.2`.
+- **The `cluub` command.** See [Install & first app](/guide/install). Check it with `cluub version`, which prints the version, for example `cluub 0.1.0-beta.3`.
 - **A terminal and a text editor.** Syntax highlighting for `.clb` files is in `editors/cluub.tmLanguage.json`.
 - **Optional: an AI key** for chapter 6, such as an `ANTHROPIC_API_KEY` for Claude. Everything else, including all the tests, works without one.
 

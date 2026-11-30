@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-01
+
+A bug-fix release: 21 fixes from a review of the compiler, runtime, browser client and CLI.
+
 ### Fixed
 - A model field that is not `required`, has no default and is left out no longer fails its own `min` rule: `tags: list of text, min 2` left out is `[]` and `score: number, min 1` left out is `0`, as the docs promise for optional fields. An empty list given for such a field is allowed too; values that are given and not empty are still checked.
 - Blank text sent for a list field (from a form or a query string) becomes `[]` instead of staying text.
