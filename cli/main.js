@@ -14,13 +14,13 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['no-generate', 'help', 'record-ai', 'docker'];
+  const BOOLEAN = ['no-generate', 'help', 'record-ai', 'docker', 'gitlab'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
 
 const commands = {
-  help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, make, errors: errorsCmd, ai: aiCmd,
+  help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -49,6 +49,7 @@ ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)
   cluub ai remove <provider>                        Delete a key from .env
 
 ${bold('Ship')}
+  cluub ci [--gitlab]                               Write a CI pipeline (GitHub Actions or GitLab CI)
   cluub build [--docker]                            Compile to dist/ (--docker: add Dockerfile + compose)
   cluub start [--port 3000]                         Run the built app
   cluub errors [CODE]                               Look up an error code
@@ -281,6 +282,17 @@ async function test() {
     console.log(`${green('✓')} Saved ${recorded.length} AI repl${recorded.length === 1 ? 'y' : 'ies'} in tests/ai-replies.json. Plain \`cluub test\` now replays them.`);
   } else if (aiReplies) console.log(dim(`Replayed recorded AI replies from tests/ai-replies.json.`));
   if (res.failed) process.exit(1);
+}
+
+// `cluub ci`: a pipeline that runs check, test and build (and the Docker build when there is a Dockerfile).
+async function ciCmd() {
+  const root = findRoot();
+  const { writeCiFiles } = await import('./ci.js');
+  const docker = fs.existsSync(path.join(root, 'Dockerfile'));
+  const { written, kept } = writeCiFiles(root, { provider: flags.gitlab ? 'gitlab' : 'github', docker });
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(check, test, build${docker ? ', Docker image' : ''})`)}. Commit it and push.`);
+  if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete it to regenerate.`));
+  if (!fs.existsSync(path.join(root, 'package.json'))) console.log(yellow('! The pipeline installs Cluub from package.json. Run `npm init -y` and `npm install -D @cluub-lang/cluub`.'));
 }
 
 function check() {

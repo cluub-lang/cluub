@@ -14,6 +14,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | `ask ai`, typed `-> Model` with validated retries, `as one of`; Claude, OpenAI, Gemini, Ollama | ✅ (verified offline with the fake AI; live provider calls not yet tested end to end) |
 | Recorded AI replies for deterministic tests (`cluub test --record-ai`) | ✅ |
 | npm packages in clients with typed `extern` functions | ✅ |
+| `cluub ci` (GitHub Actions, GitLab CI) | ✅ |
 | `cluub build --docker` (two-stage, non-root image, Compose file), `/health` route | ✅ |
 | Generated tests for models, services, apis, pages and buttons | ✅ |
 | Headless full-stack UI tests | ✅ |

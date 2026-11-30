@@ -6,6 +6,7 @@
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
 | `cluub check` | Errors, warnings and suggestions without running anything |
 | `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |
+| `cluub ci [--gitlab]` | Write a CI pipeline that runs `cluub check`, `cluub test` and `cluub build` on every push to `main` and every pull request: `.github/workflows/cluub.yml`, or `.gitlab-ci.yml` with `--gitlab`. With a `Dockerfile` it also builds the image. Files you edited (without the generated comment) are kept |
 | `cluub build --docker` | Build, then write a `Dockerfile`, `docker-compose.yml` and `.dockerignore` in the project root ([Docker](/guide/deployment#docker)) |
 | `cluub test --record-ai` | Run the tests against the real AI provider and save every reply in `tests/ai-replies.json` ([recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)) |
 | `cluub explain [--for po\|ba\|qa\|dev] [--out file]` | Plain-English overview of the project |

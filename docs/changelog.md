@@ -9,6 +9,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - **Deterministic AI tests**: `cluub test --record-ai` saves real AI replies in `tests/ai-replies.json`; `cluub test` replays them offline.
 - **npm packages**: a `client` can `import name from npm "package"` and expose typed `extern` functions to services; arguments and results are validated. Importing anywhere else is **E201**; new error **E121** for a client with no address or import. `cluub build` writes real ES imports in `dist/npm.mjs`; Cluub itself still has no dependencies.
 - **Docker**: `cluub build --docker` writes a two-stage `Dockerfile` (tests and builds in the first stage, runs as the non-root `node` user with only `dist/` and production packages), a hardened `docker-compose.yml` (read-only file system, no capabilities, a storage volume, optional `.env`) and a `.dockerignore`. Files you wrote yourself are never overwritten.
+- `cluub ci` writes a GitHub Actions workflow (or `.gitlab-ci.yml` with `--gitlab`) that runs `check`, `test` and `build`, plus the Docker build when there is a `Dockerfile`.
 - `GET /health` on every server (`{"status": "ok"}`), and a `HEALTHCHECK` in the generated Dockerfile. An api route at `/health` takes precedence.
 - Docs: a **Speed** section on the roadmap (automatic data preloading, server rendering, compiled reactivity, automatic caching, fast AI and public benchmarks).
 

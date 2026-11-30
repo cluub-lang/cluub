@@ -432,6 +432,16 @@ test "npm functions"
     f.Dockerfile.includes('HEALTHCHECK') && f.Dockerfile.includes('/health') ? ok('docker files: health check') : bad('docker files: health check', f.Dockerfile);
     kept ? ok('docker files: a hand-written Dockerfile is kept') : bad('docker files: a hand-written Dockerfile is kept', JSON.stringify(w));
   }
+  // cluub ci: GitHub Actions by default, GitLab on request, a Docker job only with a Dockerfile.
+  {
+    const { ciFiles } = await import('../cli/ci.js');
+    const gh = ciFiles({})['.github/workflows/cluub.yml'];
+    const ghd = ciFiles({ docker: true })['.github/workflows/cluub.yml'];
+    const gl = ciFiles({ provider: 'gitlab', docker: true })['.gitlab-ci.yml'];
+    const good = ['npx cluub check', 'npx cluub test', 'npx cluub build', 'contents: read'].every((x) => gh.includes(x)) && !gh.includes('docker build')
+      && ghd.includes('needs: test') && ghd.includes('docker build') && gl.includes('npx cluub test') && gl.includes('docker build');
+    good ? ok('cluub ci: github and gitlab pipelines') : bad('cluub ci: github and gitlab pipelines', gh + ghd + gl);
+  }
   // The server answers GET /health unless an api route claims it.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
