@@ -33,7 +33,7 @@ function norm(children, out = []) {
   for (const c of children || []) {
     if (c === null || c === undefined || c === false || c === true) continue;
     if (Array.isArray(c)) norm(c, out);
-    else if (typeof c === 'object') out.push(c);
+    else if (typeof c === 'object' && !c.tab) out.push(c); // a `tab` only means something inside `tabs`
     else out.push({ text: String(c) });
   }
   return out;
@@ -47,32 +47,36 @@ function setProps(el, old, neu) {
     if (k.startsWith('on')) el[k] = null; else if (k === 'class') el.className = ''; else el.removeAttribute(k);
   }
   for (const [k, v] of Object.entries(neu)) {
+    if (v === null || v === undefined) { if (old[k] !== undefined && old[k] !== null && !k.startsWith('on')) el.removeAttribute(k); continue; }
     if (k.startsWith('on')) el[k] = v;
     else if (k === 'value') { if (el.value !== v) el.value = v ?? ''; }
     else if (k === 'checked' || k === 'disabled') el[k] = !!v;
-    else if (k === 'class') { if (el.className !== v) el.className = v || ''; }
+    else if (k === 'class') { if (el.namespaceURI === SVG_NS) el.setAttribute('class', v || ''); else if (el.className !== v) el.className = v || ''; }
     else if (old[k] !== v) el.setAttribute(k, k === 'href' || k === 'src' ? SAFE_URL(v) : v);
   }
 }
-function create(doc, v) {
+// Charts draw SVG, whose elements live in their own namespace.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function create(doc, v, svg = false) {
   if (v.text !== undefined) return doc.createTextNode(v.text);
-  const el = doc.createElement(v.tag);
+  const inSvg = svg || v.tag === 'svg';
+  const el = inSvg ? doc.createElementNS(SVG_NS, v.tag) : doc.createElement(v.tag);
   setProps(el, {}, v.props);
-  for (const c of v.children) el.appendChild(create(doc, c));
+  for (const c of v.children) el.appendChild(create(doc, c, inSvg));
   return el;
 }
 function patchChildren(doc, el, oldK, newK) {
   const n = Math.max(oldK.length, newK.length);
   for (let i = 0; i < n; i++) {
     const o = oldK[i], v = newK[i];
-    if (!o) el.appendChild(create(doc, v));
+    if (!o) el.appendChild(create(doc, v, el.namespaceURI === SVG_NS));
     else if (v) patchNode(doc, el, el.childNodes[i], o, v);
   }
   for (let i = oldK.length - 1; i >= newK.length; i--) el.removeChild(el.childNodes[i]);
 }
 function patchNode(doc, parent, dom, o, v) {
   if (o.text !== undefined && v.text !== undefined) { if (o.text !== v.text) dom.nodeValue = v.text; return; }
-  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { parent.replaceChild(create(doc, v), dom); return; }
+  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { parent.replaceChild(create(doc, v, parent.namespaceURI === SVG_NS), dom); return; }
   setProps(dom, o.props, v.props);
   patchChildren(doc, dom, o.children, v.children);
 }
@@ -88,6 +92,134 @@ export function findNode(nodes, pred) {
     if (f) return f;
   }
   return null;
+}
+
+
+// ---------- UI kit: table, chart, date, autocomplete, field, modal, drawer, tabs, menu ----------
+// Each element draws plain, accessible HTML styled by the theme tokens. Elements with their own
+// state (sorting, the open tab) keep it per place on the page through $.local, like component state.
+const humanize = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+const cellText = (v) => (v === null || v === undefined ? '' : typeof v === 'object' ? (v.name ?? v.title ?? JSON.stringify(v)) : String(v));
+let kitIds = 0;
+
+export function uiKit($, { headless, focus }) {
+  const cls = (base, o) => [base, o.class].filter(Boolean).join(' ');
+  return {
+    // table rows, columns ["item", "total"], pageSize 10, search
+    table(rows, o) {
+      const st = $.local(o.key, () => ({ sort: null, dir: 1, page: 0, q: '' }));
+      let list = Array.isArray(rows) ? rows : [];
+      const cols = (Array.isArray(o.columns) && o.columns.length ? o.columns : Object.keys(list[0] || {}).filter((k) => k !== 'id')).map(String);
+      if (st.q) { const q = st.q.toLowerCase(); list = list.filter((r) => cols.some((c) => cellText(r?.[c]).toLowerCase().includes(q))); }
+      if (st.sort) {
+        const c = st.sort;
+        list = [...list].sort((a, b) => { const x = a?.[c], y = b?.[c]; return (typeof x === 'number' && typeof y === 'number' ? x - y : cellText(x).localeCompare(cellText(y), undefined, { numeric: true })) * st.dir; });
+      }
+      const size = Number(o.pageSize) > 0 ? Number(o.pageSize) : 0;
+      const pages = size ? Math.max(1, Math.ceil(list.length / size)) : 1;
+      const page = Math.min(st.page, pages - 1);
+      const shown = size ? list.slice(page * size, page * size + size) : list;
+      const head = cols.map((c) => {
+        const sorted = st.sort === c;
+        return h('th', { scope: 'col', 'aria-sort': sorted ? (st.dir > 0 ? 'ascending' : 'descending') : 'none' }, [
+          h('button', { type: 'button', class: 'cluub-sort', onclick: () => { if (st.sort === c) st.dir = -st.dir; else { st.sort = c; st.dir = 1; } st.page = 0; } }, [`${humanize(c)}${sorted ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}`]),
+        ]);
+      });
+      const body = shown.length ? shown.map((r) => h('tr', {}, cols.map((c) => h('td', {}, [cellText(r?.[c])]))))
+        : [h('tr', {}, [h('td', { colspan: String(cols.length || 1), class: 'cluub-empty' }, [st.q ? 'Nothing matches.' : 'Nothing here yet.'])])];
+      return [h('div', { class: cls('cluub-table', o) }, [
+        o.search ? h('input', { type: 'search', placeholder: 'Search', 'aria-label': `Search ${o.label || 'the table'}`, value: st.q, oninput: (e) => { st.q = e.target.value; st.page = 0; } }) : null,
+        h('table', {}, [o.label ? h('caption', {}, [String(o.label)]) : null, h('thead', {}, [h('tr', {}, head)]), h('tbody', {}, body)].filter(Boolean)),
+        pages > 1 ? h('div', { class: 'cluub-pager' }, [
+          h('button', { type: 'button', disabled: page === 0, onclick: () => { st.page = page - 1; } }, ['Previous']),
+          h('span', {}, [`Page ${page + 1} of ${pages}`]),
+          h('button', { type: 'button', disabled: page >= pages - 1, onclick: () => { st.page = page + 1; } }, ['Next']),
+        ]) : null,
+      ].filter(Boolean))];
+    },
+
+    // chart sales, type "line", label "Sales per month": numbers, or {label, value} items
+    chart(data, o) {
+      const items = (Array.isArray(data) ? data : []).map((d, i) => (typeof d === 'object' && d ? { label: String(d.label ?? d.name ?? i + 1), value: Number(d.value ?? d.count ?? d.total) || 0 } : { label: String(i + 1), value: Number(d) || 0 }));
+      const W = 320, H = 160, pad = 20, max = Math.max(1, ...items.map((d) => d.value));
+      const x = (i) => pad + (items.length > 1 ? (i * (W - 2 * pad)) / (items.length - 1) : (W - 2 * pad) / 2);
+      const y = (v) => H - pad - (v / max) * (H - 2 * pad);
+      const summary = `${o.label || 'Chart'}: ${items.map((d) => `${d.label} ${d.value}`).join(', ')}`;
+      const marks = o.type === 'line'
+        ? [h('polyline', { points: items.map((d, i) => `${x(i)},${y(d.value)}`).join(' '), fill: 'none', class: 'cluub-chart-line' }, [])]
+        : items.map((d, i) => { const bw = Math.max(4, (W - 2 * pad) / Math.max(1, items.length) - 6); const bx = pad + i * ((W - 2 * pad) / Math.max(1, items.length)) + 3; return h('rect', { x: String(bx), y: String(y(d.value)), width: String(bw), height: String(H - pad - y(d.value)), class: 'cluub-chart-bar' }, [h('title', {}, [`${d.label}: ${d.value}`])]); });
+      return [h('figure', { class: cls('cluub-chart', o) }, [
+        h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': summary }, marks),
+        o.label ? h('figcaption', {}, [String(o.label)]) : null,
+      ].filter(Boolean))];
+    },
+
+    // date due, min "2026-01-01", max ...
+    date(value, o) {
+      return [h('input', { type: 'date', class: o.class, value: value ? String(value).slice(0, 10) : '', min: o.min, max: o.max, 'aria-label': o.label || 'Date', oninput: (e) => o.set?.(e.target.value || null) }, [])];
+    },
+
+    // autocomplete city, options cities: a text input that suggests from a list
+    autocomplete(value, o) {
+      const st = $.local(o.key, () => ({ id: `cluub-ac-${++kitIds}` }));
+      return [h('input', { type: 'text', class: o.class, value: value ?? '', list: st.id, placeholder: o.placeholder, 'aria-label': o.label || o.placeholder || 'Search', autocomplete: 'off', oninput: (e) => o.set?.(e.target.value) }, []),
+        h('datalist', { id: st.id }, (Array.isArray(o.options) ? o.options : []).map((x) => h('option', { value: cellText(x) }, [])))];
+    },
+
+    // field title, label "Title": label, input and the server's message for this field
+    field(value, o) {
+      const err = $.errors[o.name];
+      const id = `cluub-f-${o.key.replace(/[^\w-]/g, '_')}`;
+      const input = o.type === 'multiline'
+        ? h('textarea', { id, value: value ?? '', 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, oninput: (e) => { delete $.errors[o.name]; o.set?.(e.target.value); } }, [])
+        : h('input', { id, type: o.type || 'text', value: value ?? '', placeholder: o.placeholder, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null,
+          oninput: (e) => { delete $.errors[o.name]; o.set?.(o.type === 'number' ? Number(e.target.value) : e.target.value); } }, []);
+      return [h('div', { class: cls('cluub-field', o) }, [
+        h('label', { for: id }, [String(o.label ?? humanize(o.name))]), input,
+        err ? h('p', { id: `${id}-err`, class: 'cluub-field-error', role: 'alert' }, [err]) : null,
+      ].filter(Boolean))];
+    },
+
+    // modal editing, label "Edit order": shown while the state is true; Escape, the × or the backdrop close it
+    modal(open, o, children) { return this.dialog(open, o, children, 'cluub-modal'); },
+    drawer(open, o, children) { return this.dialog(open, o, children, 'cluub-drawer'); },
+    dialog(open, o, children, kind) {
+      const st = $.local(o.key, () => ({ wasOpen: false }));
+      // Only write state when it changes: every write schedules a redraw.
+      if (!open) { if (st.wasOpen) st.wasOpen = false; return []; }
+      if (!st.wasOpen) { st.wasOpen = true; if (!headless) focus(`.${kind} [data-autofocus]`); }
+      const close = () => o.set?.(false);
+      return [h('div', { class: 'cluub-overlay', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, [
+        h('div', { class: cls(kind, o), role: 'dialog', 'aria-modal': 'true', 'aria-label': String(o.label || 'Dialog'), onkeydown: (e) => { if (e.key === 'Escape') close(); } }, [
+          h('div', { class: 'cluub-dialog-head' }, [o.label ? h('h2', {}, [String(o.label)]) : null, h('button', { type: 'button', class: 'ghost', 'data-autofocus': 'true', onclick: close }, ['Close'])].filter(Boolean)),
+          ...children,
+        ]),
+      ])];
+    },
+
+    // tabs with `tab "Name"` children; arrow keys move between tabs
+    tab(label, o, children) { return [{ tab: true, label: String(label), children }]; },
+    tabs(_, o, children) {
+      const tabs = children.flat(Infinity).filter((c) => c && c.tab);
+      const st = $.local(o.key, () => ({ active: 0, id: `cluub-tabs-${++kitIds}` }));
+      const active = Math.min(st.active, Math.max(0, tabs.length - 1));
+      const pick = (i) => { st.active = (i + tabs.length) % tabs.length; if (!headless) focus(`#${st.id}-t${st.active}`); };
+      return [h('div', { class: cls('cluub-tabs', o) }, [
+        h('div', { role: 'tablist', 'aria-label': o.label ? String(o.label) : null, onkeydown: (e) => { if (e.key === 'ArrowRight') pick(active + 1); if (e.key === 'ArrowLeft') pick(active - 1); } },
+          tabs.map((t, i) => h('button', { type: 'button', role: 'tab', id: `${st.id}-t${i}`, 'aria-selected': i === active ? 'true' : 'false', 'aria-controls': `${st.id}-p`, tabindex: i === active ? '0' : '-1', onclick: () => { st.active = i; } }, [t.label]))),
+        h('div', { role: 'tabpanel', id: `${st.id}-p`, 'aria-labelledby': `${st.id}-t${active}`, class: 'cluub-tabpanel' }, tabs[active]?.children || []),
+      ])];
+    },
+
+    // menu "Actions" with buttons or links as children
+    menu(label, o, children) {
+      const st = $.local(o.key, () => ({ open: false }));
+      return [h('div', { class: cls('cluub-menu', o), onkeydown: (e) => { if (e.key === 'Escape') st.open = false; } }, [
+        h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': st.open ? 'true' : 'false', onclick: () => { st.open = !st.open; } }, [String(label ?? 'Menu')]),
+        st.open ? h('div', { role: 'menu', onclick: () => { st.open = false; } }, children) : null,
+      ].filter(Boolean))];
+    },
+  };
 }
 
 // ---------- the app ----------
@@ -153,6 +285,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       console.error(e);
       if (strict) crash = crash || e;
     }
+    // A validation error about one field also shows under that `field`.
+    if (e?.field && page?.$?.errors) { page.$.errors[e.field] = e.message; if (page.parent?.$?.errors) page.parent.$.errors[e.field] = e.message; }
     const t = toast = { message: known ? e.message : `Something went wrong: ${e.message}`, at: Date.now() };
     if (!known) clbAt(e).then((at) => { if (at && toast === t) { t.message += ` (at ${at})`; console.error(`Cluub: the error above happened at ${at}`); schedule(); } });
     if (!headless) setTimeout(() => { if (toast && Date.now() - toast.at >= 4900) { toast = null; schedule(); } }, 5000);
@@ -168,8 +302,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
 
   function makeDollar(params, query = {}) {
     const localStates = new Map();
-    return {
+    const $d = {
       api, params, query, C: prog.components,
+      errors: {}, // field errors from the last failed api call, shown by `field`
       state(init) {
         return new Proxy(init, { set(t, k, v) { t[k] = v; schedule(); return true; } });
       },
@@ -225,6 +360,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       link: (href) => (e) => { if (e.metaKey || e.ctrlKey || /^https?:/.test(href) || (!headless && !match(href))) return; e.preventDefault?.(); go(href); },
       go,
     };
+    $d.kit = uiKit($d, { headless, focus: (sel) => queueMicrotask(() => root?.querySelector(sel)?.focus?.()) });
+    return $d;
   }
 
   let visit = 0;

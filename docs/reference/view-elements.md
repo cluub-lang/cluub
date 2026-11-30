@@ -51,6 +51,14 @@ These take an optional primary argument, which becomes their text (or value, for
 | `link` | `<a href="...">` | label | Target set with `to`. |
 | `image` | `<img src="...">` | image URL | Use `alt`. Children are ignored. |
 | `upload` | `<input type="file">` | a page state | Uploads the chosen file and keeps it in the state. See [`upload`](#upload). |
+| `table` | `<table>` with sorting, search and pages | a list | See [UI kit](#ui-kit). |
+| `chart` | an SVG bar or line chart | a list of numbers or `{label, value}` | See [UI kit](#ui-kit). |
+| `date` | `<input type="date">` | a state | See [UI kit](#ui-kit). |
+| `autocomplete` | a text input with suggestions | a state | See [UI kit](#ui-kit). |
+| `field` | label + input + the server's error for that field | a state | See [UI kit](#ui-kit). |
+| `modal`, `drawer` | a dialog in the middle or at the side | a yes/no state | Container. See [UI kit](#ui-kit). |
+| `tabs`, `tab` | tabs and their panels | `tab "Name"` | Container. See [UI kit](#ui-kit). |
+| `menu` | a button that opens a list of actions | `menu "Actions"` | Container. See [UI kit](#ui-kit). |
 | `input` | `<input>` or `<textarea>` | bound value | Two-way bound. `multiline` makes a textarea. |
 | `checkbox` | `<input type="checkbox">` | bound value | Two-way bound to a yes/no value. |
 | `select` | `<select>` with `<option>`s | bound value | Choices come from `options`. |
@@ -261,6 +269,77 @@ page Plan at "/plan"
 * Each option's value and label are the entry converted to text. A list of objects shows JSON, so pass a list of text.
 * A number state bound to a select becomes text once the user picks an option.
 * Without `options`, the select is empty.
+
+## UI kit
+
+Ready-made, accessible elements that take their colours and spacing from the [theme](/reference/theme). Elements that remember something of their own (the sort column, the open tab) keep it per place on the page, like [component state](/reference/component#state-and-slots).
+
+```cluub
+model Order
+  item: text, required, max 20
+  total: number = 0
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action all() -> list of Order
+    return Orders.all()
+  action add(item: text) -> Order
+    return Orders.add(Order(item: item))
+
+api OrderApi at "/api/orders"
+  uses OrderService
+  get all at "/"
+    return OrderService.all()
+  post add at "/" with item: text
+    return OrderService.add(item)
+
+page OrderBoard at "/orders"
+  uses OrderApi
+  state orders = []
+  state editing = false
+  state item = ""
+  state due = "2026-12-01"
+  state city = ""
+  state cities = ["Berlin", "Bern", "Boston"]
+  when loaded
+    orders = OrderApi.all()
+  action save()
+    OrderApi.add(item)
+    orders = OrderApi.all()
+    editing = false
+  action edit()
+    editing = true
+  view
+    menu "Actions"
+      button "New order", on click edit
+    table orders, columns ["item", "total"], pageSize 10, search, label "Orders"
+    tabs
+      tab "Chart"
+        chart orders, label "Order totals"
+      tab "Details"
+        date due, label "Due"
+        autocomplete city, options cities, label "City"
+    modal editing, label "New order"
+      field item, label "Item"
+      button "Save", on click save, style primary
+```
+
+| Element | Takes | Properties | What it does |
+|---|---|---|---|
+| `table rows` | a list of items | `columns ["item", "total"]` (default: every field but `id`), `pageSize 10`, `search`, `label` | Clicking a column heading sorts by it (again for the other direction); `search` adds a filter box; `pageSize` adds Previous / Next. Headings announce their sort order (`aria-sort`). |
+| `chart data` | numbers, or items with `label` and `value` (or `count` / `total`) | `type "line"` (default bars), `label` | An SVG chart. Screen readers hear the label and every value. |
+| `date due` | a state holding `"2026-12-01"` text | `min`, `max`, `label` | The browser's date picker; the state gets the chosen date or `nothing`. |
+| `autocomplete city` | a text state | `options list`, `label`, `placeholder` | A text input that suggests the options while typing; any text is allowed. |
+| `field item` | a state (or a field of one, `draft.title`) | `label`, `type "number"` / `"email"` / `"multiline"`, `placeholder` | A labelled input. When an api call fails validation for a parameter with the same name (`Missing required value "item"`), the message shows under this input and the input is marked invalid until the user types. |
+| `modal editing` / `drawer editing` | a yes/no state | `label` | Shows its indented content as a dialog while the state is yes. Escape, the Close button or a click on the backdrop set it to no. Focus moves to the dialog when it opens. |
+| `tabs` with `tab "Name"` lines | | `label` | Tabs; each `tab` holds its content indented under it. Arrow keys move between tabs. |
+| `menu "Actions"` | the button text | | A button that opens its indented items (buttons or links); choosing one or pressing Escape closes it. |
+
+* Bound elements need a state (**E112**); every line inside `tabs` is a `tab` (**E013**).
+* Generated tests don't click inside `menu`, `modal`, `drawer` or `tabs`, because their content only shows after the user opens them; test those flows yourself, as in `click "Actions"` then `click "New order"`.
+* A `form builder` that draws every field of a model by itself isn't part of the kit yet; use one `field` per input.
 
 ## Containers: `row`, `column`, `card`, `box`, `grid`, `list`, `header`, `footer`, `nav`, `section`
 

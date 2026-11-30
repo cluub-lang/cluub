@@ -171,7 +171,8 @@ function pageTests(d, decls) {
       if (typeof s === 'string' && s.trim() && ['heading', 'subheading', 'text', 'label'].includes(n.tag)) texts.push(s);
       if (n.tag === 'button' && typeof s === 'string' && s.trim() && !n.props.some((p) => p.name === 'disabled')) buttons.push(s);
       if (n.tag === 'input') { const ph = evalLit(n.props.find((p) => p.name === 'placeholder')?.value); const ty = evalLit(n.props.find((p) => p.name === 'type')?.value); if (typeof ph === 'string' && ph && ty !== 'number') inputs.push(ph); }
-      walk(n.children);
+      // What is inside a menu, modal, drawer or tabs only shows after the user opens it.
+      if (!['menu', 'modal', 'drawer', 'tabs', 'tab'].includes(n.tag)) walk(n.children);
     }
   };
   walk(d.view);

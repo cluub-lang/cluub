@@ -758,6 +758,14 @@ class Checker {
     switch (n.kind) {
       case 'El': {
         if (n.arg) this.viewExpr(n.arg, ctx, scopes);
+        // UI kit elements that keep what the user picks need a state to keep it in.
+        if (['modal', 'drawer', 'date', 'autocomplete', 'field'].includes(n.tag)) {
+          let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
+          if (!n.arg || root?.kind !== 'Name' || root.ref?.kind !== 'state')
+            this.err('E112', `\`${n.tag}\` must be bound to a state, like \`${n.tag} ${n.tag === 'modal' || n.tag === 'drawer' ? 'editing' : 'due'}\`.`, n.tag === 'modal' || n.tag === 'drawer' ? 'Declare `state editing = false`; the modal shows while it is true.' : 'Declare the state on the page or component.', n.arg || n);
+        }
+        if (n.tag === 'tabs' && n.children.some((c) => c.kind === 'El' && c.tag !== 'tab')) this.err('E013', 'Inside `tabs`, each line is a `tab "Name"` with its content indented under it.', undefined, n);
+        if (n.tag === 'tab' && !n.arg) this.err('E013', 'A tab needs a name: `tab "Billing"`.', undefined, n);
         if (n.tag === 'upload' && !n.arg) this.err('E112', '`upload` must be bound to page state so it can keep the uploaded file.', 'Declare `state photo = nothing` on the page and write `upload photo`.', n);
         if ((n.tag === 'input' || n.tag === 'checkbox' || n.tag === 'select' || n.tag === 'upload') && n.arg) {
           let root = n.arg;

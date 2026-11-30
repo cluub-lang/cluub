@@ -397,8 +397,29 @@ class Gen {
     throw new Error(`codegen: unknown view node ${n.kind}`);
   }
 
+  // UI kit elements (table, modal, tabs, ...): drawn by the runtime ($.kit), with their own state per place.
+  kit(n, cx, ind) {
+    const prop = (name) => n.props.find((p) => p.name === name);
+    const opts = [];
+    for (const k of ['label', 'columns', 'pageSize', 'search', 'min', 'max', 'type', 'placeholder', 'options']) { const p = prop(k); if (p) opts.push(`${k}: ${this.expr(p.value, cx)}`); }
+    const cls = prop('class'); if (cls) opts.push(`class: ${this.expr(cls.value, cx)}`);
+    const site = `${this.siteN = (this.siteN || 0) + 1}`;
+    opts.push(`key: ${cx.mode === 'component' ? 'k + "/"' : '""'} + ${S(`${n.tag}#${site}`)}${(cx.loops || []).map((i) => ` + "." + ${i}`).join('')}`);
+    let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
+    const bound = root?.kind === 'Name' && root.ref?.kind === 'state';
+    if (bound) {
+      opts.push(`set: (v) => { ${this.expr(n.arg, { ...cx, safe: false })} = v; $.touch(); }`);
+      opts.push(`name: ${S(n.arg.kind === 'Member' ? n.arg.prop : n.arg.name)}`);
+    }
+    const kids = n.children.filter((c) => c.kind !== 'On');
+    const children = kids.length ? this.view(kids, cx, ind) : '[]';
+    const arg = n.arg ? this.expr(n.arg, cx) : 'null';
+    return `$.kit.${n.tag}(${arg}, {${opts.join(', ')}}, ${children})`;
+  }
+
   element(n, cx, ind) {
     if (n.tag === 'aikey') return '$.aiKeyForm()';
+    if (['table', 'chart', 'date', 'autocomplete', 'field', 'modal', 'drawer', 'tabs', 'tab', 'menu'].includes(n.tag)) return this.kit(n, cx, ind);
     const P = {};
     const prop = (name) => n.props.find((p) => p.name === name);
     const classes = [];

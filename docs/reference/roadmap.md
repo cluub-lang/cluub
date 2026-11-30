@@ -32,6 +32,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Live updates: `when "Orders" changes`, `notify`, WebSocket | ✅ |
 | Routing: pages `inside` pages, `query`, code splitting in builds | ✅ |
 | Themes: `theme` tokens, `use theme`, utility classes | ✅ |
+| UI kit: `table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `field` | ✅ |
 | Database choice in `npm create cluub` / `cluub new --db` (JSON, SQLite, PostgreSQL) | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | `seed` blocks; `cluub backup` / `cluub restore` | ✅ |
@@ -53,7 +54,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 ### UI and components
 Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) with a small hand-written virtual DOM and **plain CSS** (one theme file with variables, light/dark mode, the brand palette). There is no Tailwind and no component library yet.
-1. **Cluub UI kit**: accessible, themeable ready-made components in the spirit of MUI, Chakra and shadcn/ui: data table (sort, filter, paginate), modal, drawer, tabs, menu, toast, date picker, autocomplete, file upload, charts, form builder with field errors.
+1. **Cluub UI kit**: `table` (sort, search, pages), `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `upload` and `field` with server errors are done; next a form builder that draws a whole model, more chart types, and a combo box with its own listbox.
 2. ~~**Component state** and slots for custom components~~ ✅ done (`state` and `action` in components, `slot`); next named slots.
 3. **Styling options**: design tokens, multiple themes (`theme Brand`, `use theme "Night"`) and utility classes are done; next CSS modules (styles scoped to a component).
 4. ~~Routing extras~~ ✅ done: pages inside pages (`inside Settings`), `query` in pages, code splitting in builds, and route guards.

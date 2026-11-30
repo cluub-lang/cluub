@@ -26,6 +26,10 @@ page Search at "/search"
 | `class` | expression | any | Adds CSS classes. |
 | `alt` | expression | any (useful on `image`) | Sets the `alt` attribute. |
 | `label` | expression | any (useful on `checkbox`, `input`, `select`, `upload`, icon buttons) | Sets the accessible name (`aria-label`) read by screen readers. |
+| `columns` | list of field names | `table` | Which fields are columns, in order. Default: every field but `id`. |
+| `pageSize` | number | `table` | Rows per page; adds Previous / Next. |
+| `search` | (no value) or yes/no | `table` | Adds a filter box above the table. |
+| `min`, `max` | text | `date` | Earliest and latest date, like `"2026-01-01"`. |
 | `accept` | text | `upload` | File types the picker offers, such as `"image/*"` or `".pdf,.docx"`. A hint for the browser, not a check. |
 | `style` | a word, or an expression | any | Adds a class from the theme: `primary`, `danger`, `ghost`, `muted`. |
 | `multiline` | none | `input` | Renders a `<textarea>` instead of `<input>`. |

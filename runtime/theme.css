@@ -59,3 +59,30 @@ img { max-width: 100%; border-radius: var(--radius); }
 .rounded { border-radius: var(--radius); } .shadow { box-shadow: 0 2px 10px rgb(0 0 0 / .08); } .border { border: 1px solid var(--border); }
 @media (max-width: 640px) { .hide-small { display: none !important; } }
 @media (min-width: 641px) { .only-small { display: none !important; } }
+/* UI kit */
+.cluub-table { overflow-x: auto; margin: var(--gap) 0; }
+.cluub-table input[type=search] { margin-bottom: calc(var(--gap) / 2); max-width: 20rem; }
+.cluub-table table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.cluub-table caption { text-align: left; font-weight: 600; padding: calc(var(--gap) / 2) 0; }
+.cluub-table th, .cluub-table td { text-align: left; padding: calc(var(--gap) / 2) var(--gap); border-bottom: 1px solid var(--border); }
+.cluub-sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
+.cluub-empty { color: var(--muted); text-align: center; }
+.cluub-pager { display: flex; gap: var(--gap); align-items: center; justify-content: flex-end; margin-top: calc(var(--gap) / 2); }
+.cluub-chart { margin: var(--gap) 0; } .cluub-chart svg { width: 100%; max-width: 40rem; height: auto; }
+.cluub-chart-bar { fill: var(--primary); } .cluub-chart-line { stroke: var(--primary); stroke-width: 3; }
+.cluub-chart figcaption { color: var(--muted); font-size: .875em; }
+.cluub-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--gap); }
+.cluub-field label { font-weight: 600; } .cluub-field [aria-invalid=true] { border-color: var(--danger); }
+.cluub-field-error { color: var(--danger); margin: 0; font-size: .875em; }
+.cluub-overlay { position: fixed; inset: 0; background: rgb(0 0 0 / .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: var(--gap); }
+.cluub-modal { background: var(--surface); color: var(--text); border-radius: var(--radius); padding: calc(var(--gap) * 1.5); width: min(32rem, 100%); max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgb(0 0 0 / .3); }
+.cluub-drawer { background: var(--surface); color: var(--text); position: fixed; top: 0; right: 0; bottom: 0; width: min(26rem, 90vw); padding: calc(var(--gap) * 1.5); overflow: auto; box-shadow: -10px 0 40px rgb(0 0 0 / .3); }
+.cluub-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: var(--gap); }
+.cluub-dialog-head h2 { margin: 0; font-size: 1.25em; }
+.cluub-tabs [role=tablist] { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.cluub-tabs [role=tab] { background: none; border: 0; border-bottom: 3px solid transparent; padding: calc(var(--gap) / 2) var(--gap); color: var(--muted); font: inherit; cursor: pointer; border-radius: 0; }
+.cluub-tabs [role=tab][aria-selected=true] { color: var(--text); border-bottom-color: var(--primary); font-weight: 600; }
+.cluub-tabpanel { padding: var(--gap) 0; }
+.cluub-menu { position: relative; display: inline-block; }
+.cluub-menu [role=menu] { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 12rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .12); padding: 4px; display: flex; flex-direction: column; }
+.cluub-menu [role=menu] > * { text-align: left; }

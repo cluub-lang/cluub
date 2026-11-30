@@ -156,6 +156,22 @@ page Admin at "/admin" for role "admin"            # browser check only; also gu
 page Account at "/account" for signed in else go to "/login"
 ```
 
+### UI kit (view elements)
+```
+table orders, columns ["item", "total"], pageSize 10, search, label "Orders"   # sort by clicking a heading
+chart totals, type "line", label "Sales"          # numbers or {label, value}; bars by default
+date due, min "2026-01-01"                         # bound to a state
+autocomplete city, options cities                  # suggestions while typing
+field item, label "Item"                           # shows the api's validation error for `item`
+modal editing, label "New order"                   # shown while `editing` is yes; drawer works the same
+  field item, label "Item"
+tabs
+  tab "Chart"
+    chart totals
+menu "Actions"
+  button "New order", on click edit
+```
+
 ### theme (ui/themes)
 ```
 theme Brand

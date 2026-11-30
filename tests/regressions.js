@@ -284,6 +284,61 @@ page Home at "/"
     text "Home"
 `;
 
+const KIT_APP = `model Order
+  item: text, required, max 20
+  total: number = 0
+
+store Orders holds Order
+  seed
+    Order(item: "Tea", total: 5)
+    Order(item: "Cake", total: 12)
+    Order(item: "Bread", total: 3)
+
+service OrderService
+  uses Orders
+  action all() -> list of Order
+    return Orders.all()
+  action add(item: text) -> Order
+    return Orders.add(Order(item: item))
+
+api OrderApi at "/api/orders"
+  uses OrderService
+  get all at "/"
+    return OrderService.all()
+  post add at "/" with item: text
+    return OrderService.add(item)
+
+page OrderBoard at "/orders"
+  uses OrderApi
+  state orders = []
+  state editing = false
+  state item = ""
+  state due = "2026-12-01"
+  state city = ""
+  state cities = ["Berlin", "Bern", "Boston"]
+  when loaded
+    orders = OrderApi.all()
+  action save()
+    OrderApi.add(item)
+    orders = OrderApi.all()
+    editing = false
+  action edit()
+    editing = true
+  view
+    menu "Actions"
+      button "New order", on click edit
+    table orders, columns ["item", "total"], pageSize 2, search, label "Orders"
+    tabs
+      tab "Chart"
+        chart [5, 12, 3], label "Totals"
+      tab "Details"
+        date due, label "Due"
+        autocomplete city, options cities, label "City"
+    modal editing, label "New order"
+      field item, label "Item"
+      button "Save", on click save
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -782,6 +837,29 @@ test "switching themes"
   click "Dark"
   expect screen has "Theme: Night"
 `,
+  'UI kit: table, menu, modal, field errors, tabs, chart, date, autocomplete': KIT_APP + `
+test "the kit works together"
+  render OrderBoard
+  expect screen has "Page 1 of 2"
+  expect screen has "Tea"
+  expect screen has "Bread" is false
+  click "Total"
+  expect screen has "Bread"
+  click "Total ▲"
+  expect screen has "Cake"
+  click "Next"
+  expect screen has "Page 2 of 2"
+  expect screen has "Details"
+  click "Details"
+  expect screen has "Bern"
+  click "Actions"
+  click "New order"
+  expect screen has "Item"
+  click "Save"
+  expect screen has "Missing required value"
+  click "Close"
+  expect screen has "Save" is false
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -945,6 +1023,8 @@ page Home at "/"
   'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],
   'E129: computed token value': ['E129', 'theme Brand\n  primary env.COLOR\n'],
   'E105: use theme that does not exist': ['E105', 'page P at "/"\n  action go()\n    use theme "Nope"\n  view\n    button "Go", on click go\n'],
+  'E112: modal not bound to state': ['E112', 'page P at "/"\n  view\n    modal\n      text "x"\n'],
+  'E013: tabs with a child that is not a tab': ['E013', 'page P at "/"\n  view\n    tabs\n      text "x"\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1520,6 +1600,35 @@ test "npm functions"
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
       ? ok('new projects with sqlite or postgres; compose database service') : bad('new projects with sqlite or postgres; compose database service', JSON.stringify(res));
+  }
+  // UI kit markup: sort state per column, ARIA roles, the chart's text summary, field errors tied to inputs.
+  {
+    const { createFrontend, makeR, instantiate, h, findNode } = await import('../runtime/client.js');
+    const r = compile({ 'main.clb': KIT_APP });
+    const R = makeR({ h });
+    const prog = instantiate(r.client, R);
+    const rows = [{ id: '1', item: 'Tea', total: 5 }, { id: '2', item: 'Cake', total: 12 }, { id: '3', item: 'Bread', total: 3 }];
+    const fe = createFrontend(prog, { headless: true, request: async (m, u) => (m === 'GET' ? { status: 200, body: rows } : { status: 400, body: { error: { code: 'invalid', message: 'Item is too long', field: 'item' } } }) });
+    fe.start('/orders');
+    await fe.settle();
+    const find = (fn) => findNode(fe.tree, fn);
+    const res = {};
+    res.aria = !!find((n) => n.props.role === 'tablist') && !!find((n) => n.props.role === 'tab' && n.props['aria-selected'] === 'true')
+      && find((n) => n.tag === 'svg')?.props['aria-label'] === 'Totals: 1 5, 2 12, 3 3' && find((n) => n.tag === 'th')?.props['aria-sort'] === 'none';
+    find((n) => n.props.role === 'tab' && JSON.stringify(n.children).includes('Details')).props.onclick();
+    await fe.settle();
+    res.details = !!find((n) => n.tag === 'datalist') && find((n) => n.tag === 'input' && n.props.type === 'date')?.props.value === '2026-12-01';
+    find((n) => n.tag === 'button' && n.props['aria-haspopup'] === 'menu').props.onclick();
+    await fe.settle();
+    find((n) => n.tag === 'button' && JSON.stringify(n.children).includes('New order')).props.onclick({});
+    await fe.settle();
+    res.dialog = find((n) => n.props.role === 'dialog')?.props['aria-modal'] === 'true';
+    find((n) => n.tag === 'button' && JSON.stringify(n.children).includes('Save')).props.onclick({});
+    await fe.settle();
+    const input = find((n) => n.tag === 'input' && n.props['aria-invalid'] === 'true');
+    const err = find((n) => n.props.class === 'cluub-field-error');
+    res.fieldError = !!input && !!err && input.props['aria-describedby'] === err.props.id && JSON.stringify(err.children).includes('Item is too long');
+    Object.values(res).every(Boolean) ? ok('UI kit: ARIA roles, chart summary, field errors tied to inputs') : bad('UI kit: ARIA roles, chart summary, field errors tied to inputs', JSON.stringify(res));
   }
   // Code splitting: the build's main bundle has no page code; each page loads from its own module.
   {

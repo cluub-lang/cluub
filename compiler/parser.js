@@ -6,11 +6,12 @@ import { CluubError, suggest } from './diagnostics.js';
 const NPM_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/[\w.~-]+)*$/;
 
 export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'theme', 'test'];
-export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select', 'upload'];
-export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form'];
+export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select', 'upload',
+  'table', 'chart', 'date', 'autocomplete', 'field'];
+export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form', 'modal', 'drawer', 'tabs', 'tab', 'menu'];
 export const VOID_TAGS = ['divider', 'spinner', 'aikey'];
 export const ALL_TAGS = [...CONTENT_TAGS, ...CONTAINER_TAGS, ...VOID_TAGS];
-export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label', 'accept'];
+export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label', 'accept', 'columns', 'pageSize', 'search', 'min', 'max'];
 export const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 export function parse(src, file = 'main.clb') {
@@ -663,7 +664,8 @@ class Parser {
     this.next();
     const el = this.node('El', t, { tag: t.value, arg: null, props: [], children: [] });
     const propWordIsValue = this.is('name') && PROP_KEYS.includes(this.peek().value) && this.peek().value !== 'multiline' && (this.isOp(',', 1) || this.is('newline', 1) || this.is('eof', 1) || this.is('indent', 1));
-    if (CONTENT_TAGS.includes(t.value) && !this.is('newline') && !this.isOp(',') && (propWordIsValue || !(this.is('name') && PROP_KEYS.includes(this.peek().value) && !this.isOp('.', 1)))) {
+    // UI kit containers take a value too: `modal editing`, `tab "Billing"`, `menu "Actions"`.
+    if ((CONTENT_TAGS.includes(t.value) || ['modal', 'drawer', 'tab', 'menu'].includes(t.value)) && !this.is('newline') && !this.isOp(',') && (propWordIsValue || !(this.is('name') && PROP_KEYS.includes(this.peek().value) && !this.isOp('.', 1)))) {
       el.arg = this.expr();
     }
     for (;;) {
@@ -681,7 +683,7 @@ class Parser {
     const t = this.next();
     const p = { name: t.value, line: t.line, col: t.col };
     if (t.value === 'on') { p.event = this.name('an event such as click, change or enter'); p.value = this.expr(); }
-    else if (t.value === 'multiline') p.value = { kind: 'Bool', value: true };
+    else if (t.value === 'multiline' || (t.value === 'search' && (this.is('newline') || this.isOp(',') || this.is('eof')))) p.value = { kind: 'Bool', value: true };
     else if (t.value === 'style' && this.is('name')) { const w = this.next(); p.value = { kind: 'Str', parts: [{ text: w.value }], line: w.line, col: w.col }; }
     else p.value = this.expr();
     return p;
