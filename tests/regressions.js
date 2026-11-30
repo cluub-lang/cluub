@@ -927,6 +927,38 @@ test "npm functions"
     const good = Object.values(res).every(Boolean) && Object.keys(res).length === 8;
     good ? ok('oauth: PKCE start, state check, code exchange, profile, session, GitHub emails') : bad('oauth: PKCE start, state check, code exchange, profile, session, GitHub emails', JSON.stringify(res));
   }
+  // Microsoft and Okta: OpenID Connect addresses from MICROSOFT_TENANT / OKTA_ISSUER, and emails only when
+  // they can be trusted (a specific Microsoft tenant; Okta's email_verified).
+  {
+    const { oauthStart, oauthFinish } = await import('../runtime/core.js');
+    const secret = 's'.repeat(40);
+    const run = async (provider, env, info) => {
+      const calls = [];
+      const fetchImpl = async (url) => { calls.push(String(url)); return /token$/.test(url) ? { ok: true, json: async () => ({ access_token: 't' }) } : { ok: true, json: async () => info }; };
+      const start = await oauthStart(provider, { env, secret, redirectUri: 'https://app.test/cb' });
+      const loc = new URL(start.location);
+      const profile = await oauthFinish(provider, { env, secret, redirectUri: 'https://app.test/cb', cookie: start.cookie, fetchImpl,
+        query: new URLSearchParams({ code: 'c', state: loc.searchParams.get('state') }) });
+      return { auth: loc.origin + loc.pathname, scope: loc.searchParams.get('scope'), calls, profile };
+    };
+    const res = {};
+    const info = { sub: 'abc', email: 'ada@contoso.com', name: 'Ada' };
+    const ms = await run('microsoft', { MICROSOFT_CLIENT_ID: 'm', MICROSOFT_CLIENT_SECRET: 'x' }, info);
+    res.msCommon = ms.auth === 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize' && ms.calls[0] === 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+      && ms.calls[1] === 'https://graph.microsoft.com/oidc/userinfo' && ms.profile.id === 'abc' && ms.profile.email === null && ms.profile.provider === 'microsoft';
+    const ms2 = await run('microsoft', { MICROSOFT_CLIENT_ID: 'm', MICROSOFT_CLIENT_SECRET: 'x', MICROSOFT_TENANT: 'contoso.onmicrosoft.com' }, info);
+    res.msTenant = ms2.auth.includes('/contoso.onmicrosoft.com/') && ms2.profile.email === 'ada@contoso.com';
+    const okEnv = { OKTA_CLIENT_ID: 'o', OKTA_CLIENT_SECRET: 'x', OKTA_ISSUER: 'https://dev-1.okta.com/oauth2/default' };
+    const ok1 = await run('okta', okEnv, { ...info, email_verified: true });
+    res.okta = ok1.auth === 'https://dev-1.okta.com/oauth2/default/v1/authorize' && ok1.calls[1] === 'https://dev-1.okta.com/oauth2/default/v1/userinfo' && ok1.profile.email === 'ada@contoso.com';
+    const ok2 = await run('okta', { ...okEnv, OKTA_ISSUER: 'https://dev-1.okta.com/' }, info);
+    res.oktaOrg = ok2.auth === 'https://dev-1.okta.com/oauth2/v1/authorize' && ok2.profile.email === null;
+    try { await oauthStart('okta', { env: { OKTA_CLIENT_ID: 'o', OKTA_CLIENT_SECRET: 'x' }, secret, redirectUri: 'x' }); } catch (e) { res.oktaSetup = e.status === 503 && /OKTA_ISSUER/.test(e.message); }
+    const r2 = compile({ 'main.clb': 'api A at "/a"\n  oauth microsoft at "/ms"\n    return\n  oauth okta at "/okta"\n    return\n' });
+    res.compiles = r2.ok;
+    Object.values(res).every(Boolean) && Object.keys(res).length === 6
+      ? ok('oauth: Microsoft and Okta addresses, trusted emails only') : bad('oauth: Microsoft and Okta addresses, trusted emails only', JSON.stringify(res));
+  }
   // OAuth over HTTP: 302 to the provider with a cookie; production needs CLUUB_URL.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');

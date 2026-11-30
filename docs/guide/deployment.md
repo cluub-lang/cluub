@@ -78,6 +78,8 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_SECRET` | signs session cookies; required in production when the app signs users in (32+ random characters) |
 | `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | `oauth microsoft` (tenant id or domain; default `common`) |
+| `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET`, `OKTA_ISSUER` | `oauth okta` (for example `https://dev-123.okta.com/oauth2/default`) |
 | `EMAIL_FROM`, `RESEND_API_KEY`, `POSTMARK_TOKEN`, `SMTP_URL`, `CLUUB_EMAIL` | sending email (see [`send email`](/reference/statements#send-email)) |
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`, `S3_PREFIX` | keep uploaded files in S3 or S3-compatible storage (R2, MinIO, ...) instead of `storage/uploads/` |
 | `CLUUB_UPLOADS` | folder for uploaded files when not using S3 (default `storage/uploads`) |

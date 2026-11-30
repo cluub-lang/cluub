@@ -25,7 +25,7 @@ export const LAYERS = {
 };
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
-export const OAUTH_PROVIDERS = ['google', 'github'];
+export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload'];
 export const FOLDERS = {

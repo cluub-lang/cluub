@@ -91,14 +91,40 @@ function sameText(a, b) {
 }
 export const SESSION_DAYS = 7;
 // ---------- sign-in with Google / GitHub (OAuth 2 authorization code flow with PKCE) ----------
+// Each provider: its addresses (some depend on settings in env) and how to read a profile.
+const oauthSetup = (msg) => new CluubRuntimeError(msg, 503, { code: 'oauth_setup' });
+const msTenant = (env) => env.MICROSOFT_TENANT || 'common';
+// Okta: OKTA_ISSUER is an authorization server such as https://dev-123.okta.com/oauth2/default, or the org itself.
+const oktaBase = (env) => {
+  const issuer = String(env.OKTA_ISSUER || '').replace(/\/+$/, '');
+  if (!/^https:\/\/[^/]+/.test(issuer)) throw oauthSetup('Sign-in with Okta needs OKTA_ISSUER, for example https://dev-123.okta.com/oauth2/default.');
+  return issuer.includes('/oauth2/') || issuer.endsWith('/oauth2') ? `${issuer}/v1` : `${issuer}/oauth2/v1`;
+};
+const oidcProfile = (provider, u, trustEmail) => ({ provider, id: String(u.sub), email: u.email && trustEmail(u) ? String(u.email) : null, name: u.name || u.preferred_username || null, picture: u.picture || null });
 export const OAUTH = {
-  google: { name: 'Google', env: 'GOOGLE', auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', scope: 'openid email profile' },
-  github: { name: 'GitHub', env: 'GITHUB', auth: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', scope: 'read:user user:email' },
+  google: { name: 'Google', env: 'GOOGLE', auth: () => 'https://accounts.google.com/o/oauth2/v2/auth', token: () => 'https://oauth2.googleapis.com/token', scope: 'openid email profile',
+    profile: async (get) => oidcProfile('google', await get('https://openidconnect.googleapis.com/v1/userinfo'), (u) => u.email_verified === true) },
+  github: { name: 'GitHub', env: 'GITHUB', auth: () => 'https://github.com/login/oauth/authorize', token: () => 'https://github.com/login/oauth/access_token', scope: 'read:user user:email',
+    profile: async (get) => {
+      const u = await get('https://api.github.com/user');
+      const emails = await get('https://api.github.com/user/emails').catch(() => []);
+      const e = Array.isArray(emails) ? emails.find((x) => x.primary && x.verified) || emails.find((x) => x.verified) : null;
+      return { provider: 'github', id: u.id ? String(u.id) : '', email: e ? String(e.email) : null, name: u.name || u.login || null, picture: u.avatar_url || null };
+    } },
+  // Microsoft: MICROSOFT_TENANT is your directory (tenant id or domain); "common" (the default) allows any
+  // Microsoft account. Emails are only passed on for a specific tenant, whose admins control the addresses.
+  microsoft: { name: 'Microsoft', env: 'MICROSOFT', scope: 'openid email profile',
+    auth: (env) => `https://login.microsoftonline.com/${encodeURIComponent(msTenant(env))}/oauth2/v2.0/authorize`,
+    token: (env) => `https://login.microsoftonline.com/${encodeURIComponent(msTenant(env))}/oauth2/v2.0/token`,
+    profile: async (get, env) => oidcProfile('microsoft', await get('https://graph.microsoft.com/oidc/userinfo'), () => !['common', 'organizations', 'consumers'].includes(msTenant(env))) },
+  okta: { name: 'Okta', env: 'OKTA', scope: 'openid email profile',
+    auth: (env) => `${oktaBase(env)}/authorize`, token: (env) => `${oktaBase(env)}/token`,
+    profile: async (get, env) => oidcProfile('okta', await get(`${oktaBase(env)}/userinfo`), (u) => u.email_verified === true) },
 };
 const randomText = () => b64u(crypto.getRandomValues(new Uint8Array(32)));
 function oauthKeys(provider, env) {
   const p = OAUTH[provider], id = env[`${p.env}_CLIENT_ID`], secret = env[`${p.env}_CLIENT_SECRET`];
-  if (!id || !secret) throw new CluubRuntimeError(`Sign-in with ${p.name} isn't set up yet. Set ${p.env}_CLIENT_ID and ${p.env}_CLIENT_SECRET in .env (from the ${p.name} developer console).`, 503, { code: 'oauth_setup' });
+  if (!id || !secret) throw oauthSetup(`Sign-in with ${p.name} isn't set up yet. Set ${p.env}_CLIENT_ID and ${p.env}_CLIENT_SECRET in .env (from the ${p.name} developer console).`);
   return { id, secret };
 }
 // Where to send the visitor, and a signed cookie holding the state and PKCE verifier for the callback.
@@ -108,7 +134,7 @@ export async function oauthStart(provider, { env, secret, redirectUri }) {
   const body = b64u(enc.encode(JSON.stringify({ p: provider, s: state, v: verifier, exp: Date.now() + 10 * 60000 })));
   const challenge = b64u(await crypto.subtle.digest('SHA-256', enc.encode(verifier)));
   const q = new URLSearchParams({ client_id: id, redirect_uri: redirectUri, response_type: 'code', scope: p.scope, state, code_challenge: challenge, code_challenge_method: 'S256' });
-  return { location: `${p.auth}?${q}`, cookie: `${body}.${await hmac(secret, body)}` };
+  return { location: `${p.auth(env)}?${q}`, cookie: `${body}.${await hmac(secret, body)}` };
 }
 // Checks the provider's answer against the cookie, trades the code for a token and reads the profile:
 // { provider, id, email (verified only, else null), name, picture }.
@@ -125,22 +151,15 @@ export async function oauthFinish(provider, { env, secret, redirectUri, query, c
   if (!code) throw expired();
   const keys = oauthKeys(provider, env);
   const failed = (why) => new CluubRuntimeError(`${p.name} did not confirm the sign-in${why ? ` (${why})` : ''}.`, 502, { code: 'oauth' });
-  const tokenRes = await fetchImpl(p.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+  const tokenRes = await fetchImpl(p.token(env), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams({ client_id: keys.id, client_secret: keys.secret, code, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: saved.v }).toString() });
   const tok = await tokenRes.json().catch(() => ({}));
   if (!tokenRes.ok || !tok.access_token) throw failed(typeof tok.error === 'string' ? tok.error : '');
   const headers = { authorization: `Bearer ${tok.access_token}`, accept: 'application/json', 'user-agent': 'cluub' };
   const getJson = async (url) => { const r = await fetchImpl(url, { headers }); if (!r.ok) throw failed(`profile ${r.status}`); return r.json(); };
-  if (provider === 'google') {
-    const u = await getJson('https://openidconnect.googleapis.com/v1/userinfo');
-    if (!u.sub) throw failed('no account id');
-    return { provider, id: String(u.sub), email: u.email && u.email_verified ? String(u.email) : null, name: u.name || null, picture: u.picture || null };
-  }
-  const u = await getJson('https://api.github.com/user');
-  if (!u.id) throw failed('no account id');
-  const emails = await getJson('https://api.github.com/user/emails').catch(() => []);
-  const e = Array.isArray(emails) ? emails.find((x) => x.primary && x.verified) || emails.find((x) => x.verified) : null;
-  return { provider, id: String(u.id), email: e ? String(e.email) : null, name: u.name || u.login || null, picture: u.avatar_url || null };
+  const profile = await p.profile(getJson, env);
+  if (!profile.id || profile.id === 'undefined') throw failed('no account id');
+  return profile;
 }
 
 // ---------- link tokens (makeToken / checkToken), e.g. for password reset and email confirmation ----------

@@ -111,7 +111,7 @@ api AuthApi at "/api/auth"
     AuthService.withGoogle(profile.id, profile.email, profile.name)
 ```
 
-Then link to it from a page: `link "Sign in with Google" to "/api/auth/google"`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and, in production, `CLUUB_URL` in the environment; see [Sign-in with Google and GitHub](/reference/api#sign-in-with-google-and-github) for setting up the OAuth app. GitHub works the same with `oauth github at "/github"` and `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
+Then link to it from a page: `link "Sign in with Google" to "/api/auth/google"`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and, in production, `CLUUB_URL` in the environment; see [Sign-in with Google and GitHub](/reference/api#sign-in-with-google-and-github) for setting up the OAuth app. GitHub works the same with `oauth github at "/github"` and `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`. For company accounts use `oauth microsoft` (with `MICROSOFT_TENANT` set to your directory) or `oauth okta` (with `OKTA_ISSUER`); see [Microsoft and Okta](/reference/api#microsoft-and-okta).
 
 Test it without a real provider:
 
@@ -168,7 +168,7 @@ A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when th
 
 ## Not there yet
 
-* Company single sign-on (Microsoft, Okta, SAML), and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
+* SAML single sign-on, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
 
 ## See also
 

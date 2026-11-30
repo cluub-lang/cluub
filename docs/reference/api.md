@@ -46,7 +46,7 @@ api Name at "/base/path"
 | `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. | No | required |
 | `-> type` | Documents the response type. | No | none |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |
-| `oauth google at "/google" [then go to "/path"]` | Sign-in with Google or GitHub (`oauth github`). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
+| `oauth google at "/google" [then go to "/path"]` | Sign-in with Google, GitHub, Microsoft or Okta (`oauth github`, `oauth microsoft`, `oauth okta`). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
 
 ## Guards: `for signed in`, `for role`
 
@@ -104,8 +104,18 @@ api AuthApi at "/api/auth"
 * **Setup.** Create an OAuth app in the [Google Cloud console](https://console.cloud.google.com/apis/credentials) or under GitHub **Settings → Developer settings → OAuth Apps**, with the callback address `https://your-site/api/auth/google/callback`. Put its keys in `.env`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`). Set `CLUUB_URL` to your public address, such as `https://shop.example.com`; production refuses to start without it. In development the address comes from the request (`http://localhost:3000`).
 * **Security.** Cluub uses the authorization code flow with PKCE. The state and the PKCE verifier travel in a signed, HttpOnly cookie that lasts 10 minutes and is only sent to the callback address, so a reply that doesn't match the browser that started the sign-in is refused. Tokens from the provider are used once to read the profile and never stored.
 * **When it fails** (the visitor cancels, the state doesn't match, or the provider refuses the code) the visitor is sent to the `then go to` path with `?signin=failed`, and the dev server log says why. Without the client id and secret the first address answers 503 with a message naming the missing variables.
-* **Rules** (**E125**): `google` or `github`, a fixed path without `{parameters}`, an api without a guard, and a fixed `then go to` path.
+* **Microsoft and Okta** work the same way (`oauth microsoft at "/microsoft"`, `oauth okta at "/okta"`); see [Microsoft and Okta](#microsoft-and-okta).
+* **Rules** (**E125**): `google`, `github`, `microsoft` or `okta`, a fixed path without `{parameters}`, an api without a guard, and a fixed `then go to` path.
 * **Tests.** Generated tests skip `oauth` routes. In your own tests, `sign in with google as {id: "g-1", email: "ada@example.com"}` runs the route body with that profile, as if Google had answered.
+
+### Microsoft and Okta
+
+| Provider | Settings | Email in `profile` |
+|---|---|---|
+| `microsoft` | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` (an app registration in Microsoft Entra), and `MICROSOFT_TENANT`: your directory's tenant id or domain, or `common` (the default) for any Microsoft account | only with a specific `MICROSOFT_TENANT`, because then your organization controls the addresses; with `common` it is `nothing` |
+| `okta` | `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` and `OKTA_ISSUER`: your authorization server, such as `https://dev-123.okta.com/oauth2/default` (or the org address, `https://dev-123.okta.com`) | when Okta says it is verified |
+
+Both use OpenID Connect with PKCE, exactly like Google; the callback address is the route's path plus `/callback`. Without `OKTA_ISSUER` the first address answers 503 naming the missing variable.
 
 ## Behaviour
 
