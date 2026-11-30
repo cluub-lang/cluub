@@ -16,7 +16,7 @@ my-app/
 |---|---|
 | `cluub-feature` | Build a full-stack feature in the standard order: model, store, service, api, page, components, tests |
 | `cluub-backend` | Apply backend standards: models, stores, clients, services, apis, validation, errors, AI keys |
-| `cluub-frontend` | Apply frontend standards: pages own state, stateless components, layouts, loading/empty/error states, accessibility |
+| `cluub-frontend` | Apply frontend standards: pages own data, components with UI state only, layouts, loading/empty/error states, accessibility |
 | `cluub-naming` | Name declarations, files, fields, actions, routes, tests, branches and commits consistently |
 | `cluub-tests` | Write service, api and UI tests on top of the generated ones |
 | `cluub-code-review` | Review a change for correctness, layers, validation, security, accessibility, naming and tests |

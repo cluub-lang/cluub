@@ -371,7 +371,10 @@ class Checker {
   dComponent(d) {
     if (d.uses?.length) this.err('E203', 'Components cannot use dependencies.', 'Pass data in with `takes` (pages own data, components display it).', d);
     for (const p of d.takes) { this.camelName(p.name, 'property', p); this.checkType(p.type); }
-    if (d.view) this.view(d.view, this.ctx(d, 'Component'), new Map());
+    const ctx = this.ctx(d, 'Component');
+    for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
+    this.actions(d, d.actions, ctx);
+    if (d.view) this.view(d.view, ctx, new Map());
   }
 
   dLayout(d) {
@@ -727,7 +730,7 @@ class Checker {
           let root = n.arg;
           while (root.kind === 'Member') root = root.obj;
           const hasHandler = n.props.some((p) => p.name === 'on');
-          if (!hasHandler && (root.kind !== 'Name' || !['state', 'local'].includes(root.ref?.kind) || ctx.kind !== 'Page'))
+          if (!hasHandler && (root.kind !== 'Name' || !['state', 'local'].includes(root.ref?.kind) || !['Page', 'Component'].includes(ctx.kind)))
             this.err('E112', `\`${n.tag}\` must be bound to page state so it can store what the user types.`,
               'Declare `state draft = ""` on the page and write `input draft`.', n.arg);
         }
@@ -755,7 +758,7 @@ class Checker {
         if (n.else) for (const c of n.else) this.vnode(c, ctx, scopes);
         return;
       case 'Slot':
-        if (ctx.kind !== 'Layout') this.err('E013', '`slot` only makes sense inside a layout (it marks where the page goes).', undefined, n);
+        if (ctx.kind !== 'Layout' && ctx.kind !== 'Component') this.err('E013', '`slot` only makes sense inside a layout or a component (it marks where the content goes).', undefined, n);
         return;
       case 'Comp': {
         const d = this.decls.get(n.name);
@@ -766,6 +769,7 @@ class Checker {
           return;
         }
         n.decl = d;
+        if (n.children) for (const c of n.children) this.vnode(c, ctx, scopes);
         for (const a of n.args) {
           const p = d.takes.find((t) => t.name === a.name);
           if (!p) { const s = suggest(a.name, d.takes.map((t) => t.name)); this.err('E114', `${d.name} doesn't take "${a.name}".`, s ? `Did you mean "${s}"?` : `It takes: ${d.takes.map((t) => t.name).join(', ') || 'nothing'}.`, a); }

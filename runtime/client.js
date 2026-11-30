@@ -160,6 +160,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function makeDollar(params) {
+    const localStates = new Map();
     return {
       api, params, C: prog.components,
       state(init) {
@@ -190,6 +191,11 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         ])];
       },
       touch: schedule,
+      // Component state, one copy per place on the page (kept until the visitor leaves the page).
+      local(key, init) {
+        if (!localStates.has(key)) localStates.set(key, new Proxy(init(), { set(t, k, v) { t[k] = v; schedule(); return true; } }));
+        return localStates.get(key);
+      },
       // `upload`: sends the chosen file to the server and returns the stored file value.
       async upload(f) {
         const bytes = new Uint8Array(await f.arrayBuffer());

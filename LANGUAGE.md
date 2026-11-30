@@ -156,6 +156,21 @@ page Admin at "/admin" for role "admin"            # browser check only; also gu
 page Account at "/account" for signed in else go to "/login"
 ```
 
+### component state and slots
+```
+component Panel
+  takes title: text
+  state open = false                # one copy per place on the page
+  action toggle()
+    open = not open
+  view
+    button title, on click toggle
+    if open
+      slot                          # the caller's indented lines go here
+# use: Panel title: "Shipping"
+#        text "We ship in two days"
+```
+
 ### page (UI)
 ```
 # live updates: `when "Orders" changes` runs when that store changes or a service runs `notify "Orders"`

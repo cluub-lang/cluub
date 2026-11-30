@@ -9,7 +9,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~6,300 lines) | ✅ |
 | Models with validation, stores (memory, JSON file, SQLite, PostgreSQL), clients | ✅ |
 | Services, typed and validated APIs, dependency injection | ✅ |
-| Pages, components, layouts, reactive state, routing, toasts | ✅ |
+| Pages, components (with their own state and slots), layouts, reactive state, routing, toasts | ✅ |
 | Enforced folder structure, layer rules, naming rules | ✅ |
 | `ask ai`, typed `-> Model` with validated retries, `as one of`; Claude, OpenAI, Gemini, Ollama | ✅ (verified offline with the fake AI; live provider calls not yet tested end to end) |
 | AI tools: `ask ai ... with tools Service.action` | ✅ |
@@ -43,7 +43,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 * **Type checking is partial.** Names, dependencies, fields in model construction, call arguments and layers are checked at compile time; values are checked at runtime boundaries (models, apis). Full type inference is next.
 * **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
 * Stores are memory, JSON files, SQLite or PostgreSQL. JSON and SQLite stores (and rate limits and live updates) assume one server process; MySQL and MongoDB are not supported.
-* Components are stateless by design; page state covers most needs.
+* Component state is kept per position on the page and resets when the visitor leaves the page.
 * Auth covers passwords, Google, GitHub, Microsoft and Okta sign-in, sessions and role guards on apis and pages; no SAML yet. Uploaded files can be opened by anyone with their address.
 
 ## Road to 1.0 (enterprise-ready)
@@ -51,7 +51,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 ### UI and components
 Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) with a small hand-written virtual DOM and **plain CSS** (one theme file with variables, light/dark mode, the brand palette). There is no Tailwind and no component library yet.
 1. **Cluub UI kit**: accessible, themeable ready-made components in the spirit of MUI, Chakra and shadcn/ui: data table (sort, filter, paginate), modal, drawer, tabs, menu, toast, date picker, autocomplete, file upload, charts, form builder with field errors.
-2. **Component state** and slots for custom components.
+2. ~~**Component state** and slots for custom components~~ ✅ done (`state` and `action` in components, `slot`); next named slots.
 3. **Styling options**: design tokens, multiple themes, optional Tailwind-style utility classes, CSS modules.
 4. Routing extras: nested routes, query parameters in pages, code splitting (route guards are done: `page Admin ... for role "admin"`).
 

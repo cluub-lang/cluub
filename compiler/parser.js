@@ -415,10 +415,20 @@ class Parser {
   }
 
   decl_component(t) {
-    const d = this.node('Component', t, { name: this.name('the component name'), takes: [], view: null });
+    const d = this.node('Component', t, { name: this.name('the component name'), takes: [], view: null, states: [], actions: [] });
     this.members('component', {
       about: () => { d.about = this.aboutLine(); },
       takes: () => { d.takes.push(...this.params(false)); this.endLine(); },
+      // Its own state and actions: each use of the component on a page keeps its own copy.
+      state: () => {
+        const s = this.node('State', this.peek(), { name: this.name('a state name'), type: null });
+        if (this.eat(':')) s.type = this.type();
+        this.op('=', 'State needs a starting value, e.g. `state open = false`.');
+        s.init = this.expr();
+        this.endLine();
+        d.states.push(s);
+      },
+      action: (a) => { d.actions.push(this.action(a)); },
       uses: (u) => { (d.uses ||= []).push(...this.usesLine(u)); }, // reported as E203 by the checker
       view: () => { d.view = this.view(); },
     });
@@ -618,7 +628,9 @@ class Parser {
           n.args.push({ name, value: this.expr(), line: at.line, col: at.col });
         } while (this.eat(','));
       }
-      this.endLine();
+      // An indented block is the component's content, shown where its view says `slot`.
+      if (this.hasBlock()) n.children = this.view();
+      else this.endLine();
       return n;
     }
     if (!ALL_TAGS.includes(t.value)) {

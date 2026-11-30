@@ -82,7 +82,7 @@ Warnings (W…) and suggestions never block a build. See [Error codes](/referenc
 
 ### Can I write a component with its own state?
 
-No. Components are stateless by design (`takes` only, no `state`, no `uses`), and pages own the data. A component reports events back through an `action` property, as in `takes onRemove: action`. This keeps components reusable and easy to test. See [Pages & components](/guide/frontend).
+Yes, for UI state: `state open = false` and `action toggle()` in a component, and each use keeps its own copy. Components still can't call apis (`uses` is an error), so data stays with the page; a component reports events back through an `action` property, as in `takes onRemove: action`. Components can also wrap content with `slot`. See [State and slots](/reference/component#state-and-slots).
 
 ## Ecosystem and integration
 

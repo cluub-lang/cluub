@@ -69,7 +69,7 @@ button "Clear"
 
 ## Components
 
-Components display what they're given. They have no state and no dependencies, which keeps them reusable and easy to test.
+Components display what they're given. They can keep a little UI state of their own (an open panel) and wrap content with `slot`, but they have no dependencies, which keeps them reusable and easy to test. See [State and slots](/reference/component#state-and-slots).
 
 ```cluub
 component ProductCard

@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Component state and slots**: components can have `state` and `action` (each use keeps its own copy, also per row of a `for` loop) and wrap the caller's indented content with `slot`.
 - **Seeding**: a `seed` block on a store adds its items when the store is empty, at startup and in every test. New error **E127**.
 - **Backups**: `cluub backup` writes every saved store as JSON (plus uploaded files on disk); `cluub restore <folder> [--replace]` loads it into any kind of store, so it also moves data between JSON, SQLite and PostgreSQL.
 - **Live updates**: `when "Orders" changes` in a page runs whenever that store changes (or a service runs `notify "board"`), over a built-in WebSocket at `/_cluub/live` that carries only the name. Changes inside a transaction are announced after it commits. In tests, `screen` waits for the page to settle.

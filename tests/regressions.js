@@ -674,6 +674,51 @@ test "seeded"
 test "every test starts seeded"
   expect Plans.count() is 2
 `,
+  'component state and slots': `component Panel
+  takes title: text, startOpen: bool = false
+  state open = startOpen
+  state clicks = 0
+  action toggle()
+    open = not open
+    clicks = clicks + 1
+  view
+    card
+      button "{title} ({clicks})", on click toggle
+      if open
+        slot
+
+component Counter
+  takes label: text
+  state n = 0
+  action add()
+    n = n + 1
+  view
+    button "{label}: {n}", on click add
+
+page Faq at "/faq"
+  state items = ["Shipping", "Returns"]
+  view
+    for item in items
+      Panel title: item
+        text "About {item}"
+        Counter label: "Votes for {item}"
+    Panel title: "Open", startOpen: true
+      text "Shown from the start"
+
+test "each panel keeps its own state"
+  render Faq
+  expect screen has "Shown from the start"
+  expect screen has "About Shipping" is false
+  click "Shipping (0)"
+  expect screen has "About Shipping"
+  expect screen has "About Returns" is false
+  click "Votes for Shipping: 0"
+  click "Votes for Shipping: 1"
+  expect screen has "Votes for Shipping: 2"
+  click "Returns (0)"
+  expect screen has "Votes for Returns: 0"
+  expect screen has "Shipping (1)"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -829,6 +874,7 @@ page Home at "/"
   'E120: sampleFile outside a test': ['E120', 'service S\n  action a() -> file\n    return sampleFile("a.txt")\n'],
   'E201: notify from a page': ['E201', 'page P at "/"\n  action go()\n    notify "x"\n  view\n    button "Go", on click go\n'],
   'E127: seed line that is not the stored model': ['E127', 'model A\n  x: text\n\nmodel B\n  y: text\n\nstore As holds A\n  seed\n    B(y: "1")\n'],
+  'E013: slot in a page': ['E013', 'page P at "/"\n  view\n    slot\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],

@@ -1,6 +1,6 @@
 # component
 
-A `component` is a reusable piece of view. It receives everything it shows through `takes` properties, including `action` properties for what should happen when the user clicks. It has no state, no actions of its own and no dependencies. Pages own the data and pass it down; components only display it. This "smart page, simple component" split keeps components easy to reuse and test, and the compiler enforces it.
+A `component` is a reusable piece of view. It receives what it shows through `takes` properties, including `action` properties for what should happen when the user clicks, and content placed where its view says `slot`. It can keep its own UI state (an open panel, a draft) with `state` and `action`, but it has no dependencies: pages own the data and pass it down. This "smart page, simple component" split keeps components easy to reuse and test, and the compiler enforces it.
 
 ## Syntax
 
@@ -20,14 +20,18 @@ The full shape:
 component Name
   [about "description"]
   [takes prop: type [= default], prop2: type?, onSomething: action, ...]...
+  [state name = <starting value>]...
+  [action name(...)
+    statements...]...
   view
-    view elements...
+    view elements...      # `slot` marks where the caller's content goes
 ```
 
 Using it, in a page, a layout or another component's view:
 
 ```text
 Name prop: value, onSomething: pageAction
+  content...              # optional: shown where the component has `slot`
 ```
 
 ## Members / options
@@ -40,7 +44,9 @@ Name prop: value, onSomething: pageAction
 | property `p: type = value` | Optional property with a default, used when the caller leaves it out. | No | |
 | property `p: type?` | Optional property; `nothing` when left out. | No | |
 | property `p: action` | A callback. The caller passes the name of one of its actions. Required unless written `action?`. | | |
-| `view` | What the component draws. See [View elements](/reference/view-elements). | No | draws nothing |
+| `state name = value` | The component's own state. The starting value can use properties (`state open = startOpen`). See [State and slots](#state-and-slots). | No | none |
+| `action name(...)` | Changes the component's state; called by its view's events. It can call `action` properties, but not apis. | No | none |
+| `view` | What the component draws. `slot` in it shows the content the caller indented under the component. See [View elements](/reference/view-elements). | No | draws nothing |
 
 ## Behaviour
 
@@ -58,16 +64,42 @@ Name prop: value, onSomething: pageAction
 * **By name**, `onCancel: cancel`: the arguments come from the component (`onCancel(order.id)` calls `cancel(order.id)`).
 * **As a call**, `onPick: pick(item.id)`: the arguments are fixed by the caller. Nothing runs while drawing; the call runs each time the component fires the callback, and any arguments the component passes are ignored.
 
+## State and slots
+
+```cluub
+component Panel
+  takes title: text, startOpen: bool = false
+  state open = startOpen
+  action toggle()
+    open = not open
+  view
+    card
+      button title, on click toggle
+      if open
+        slot
+
+page Faq at "/faq"
+  view
+    Panel title: "Shipping"
+      text "We ship within two days."
+    Panel title: "Returns", startOpen: true
+      text "Send it back within 30 days."
+```
+
+* **One copy per place.** Each use of a component keeps its own state: the two panels above open and close separately, and so does each row of a `for` loop. The place is the component's position on the page and its position in loops, so if a list is reordered, state stays with the position, not with the item.
+* **Kept while the page is open.** State starts again when the visitor goes to another page and back. Data that must last belongs in the page or behind an api.
+* **Actions** change state and can call the component's `action` properties (to tell the page); they can't call apis, use `go to` or ask AI. Inputs in a component bind to its state (`input draft`).
+* **Slots.** The caller's indented lines are drawn where the component's view says `slot`, and they belong to the caller: they use the caller's state, actions and loop variables.
+
 **What a component cannot do.**
 
 | Not allowed | Error |
 |---|---|
 | `uses` | [E203](/reference/errors#e203) `Components cannot use dependencies.` (hint: ``Pass data in with `takes` (pages own data, components display it).``) |
-| `state`, `action`, `when loaded`, `title`, `layout` | [E012](/reference/errors#e012) |
-| `input`, `checkbox` or `select` without an `on` handler | [E112](/reference/errors#e112), since there is no state to bind to |
+| `when loaded`, `title`, `layout` | [E012](/reference/errors#e012) |
+| `input`, `checkbox` or `select` bound to something that isn't its own state, without an `on` handler | [E112](/reference/errors#e112) |
 | `go to` in an event block | [E201](/reference/errors#e201) |
 | `ask ai`, `env` | [E204](/reference/errors#e204), [E205](/reference/errors#e205) |
-| `slot` | [E013](/reference/errors#e013) |
 
 Components may use other components and models (as property types, or `Model(...)` values in the view).
 
@@ -78,7 +110,7 @@ Components may use other components and models (as property types, or `Model(...
 | Code | Message (example) | Fix |
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `:` but found …`` (hint: ``Pass properties as `order: value`.``) | Name every property when using a component. |
-| [E012](/reference/errors#e012) | `` `state` is not allowed inside a component. `` | Move state to the page and pass it in. |
+| [E012](/reference/errors#e012) | `` `title` is not allowed inside a component. `` | Set the title on the page. |
 | [E103](/reference/errors#e103) | `The property "On_cancel" should be camelCase (…)` | Rename. |
 | [E105](/reference/errors#e105) | `"OrderCrad" is not a component.` / `Unknown type "Ordr".` | Fix the name. |
 | [E112](/reference/errors#e112) | `` `input` must be bound to page state so it can store what the user types. `` | Put inputs in the page, or give the input an `on change` handler that calls an action property. |
@@ -188,9 +220,9 @@ The first card passes `open` by name, so the component's `onOpen(name)` calls `o
 
 ## Edge cases & limits
 
-* **No local state.** A component cannot remember anything (an open/closed toggle, a draft). Keep it in the page and pass it down with an action property to change it.
+* **State follows position.** In a reordered list, a component's state stays at its position, not with its item.
 * **Property types are not checked at runtime.** `takes amount: number` documents intent; passing text is not caught.
-* **No children or slots.** A component cannot wrap content passed by the caller; only layouts have `slot`.
+* **One slot.** All of the caller's content goes to every `slot` in the component; there are no named slots.
 * **Required properties are checked only by name.** Passing `nothing` to a required property is allowed.
 * **A component cannot call apis** directly. It can only ask the page to do so through an action property.
 * **Recursion** (a component that uses itself) is not detected and would loop forever if the data does not end.

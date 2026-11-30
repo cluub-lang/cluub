@@ -9,7 +9,7 @@ description: Review Cluub (.clb) code changes for correctness, architecture, nam
 2. **Run the tools**: `cluub check` and `cluub test`. Report every error and warning with its code.
 3. **Review against the checklist** (cite `file:line`):
    - **Correctness**: rules match the requirement; edge cases (empty, nothing, zero, duplicates, missing ids) handled.
-   - **Architecture**: page → api → service → store/client/ai; apis thin; components stateless; no logic in views.
+   - **Architecture**: page → api → service → store/client/ai; apis thin; components hold UI state only (no data, no apis); no logic in views.
    - **Validation**: rules on model fields; `require` for business rules; typed api parameters.
    - **Errors**: correct statuses; no empty `catch`; user-facing `fail` messages contain no internals.
    - **Security**: no secrets (E401); `env` only on the backend; `ask ai` only in services; `aiKeys` mode intended.

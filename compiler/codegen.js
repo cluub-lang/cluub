@@ -321,10 +321,18 @@ class Gen {
     return out;
   }
 
+  // A component is a function of its properties, its content (slot) and its place on the page (k), which
+  // keeps its own state between redraws.
   component(d) {
     const cx = { mode: 'component', safe: true };
+    const acx = { mode: 'component' };
     const defaults = d.takes.filter((t) => t.default).map((t) => `if (p.${t.name} === undefined) p = {...p, ${t.name}: ${this.expr(t.default, cx)}};`).join(' ');
-    return `components.${d.name} = (p, $) => {\n  const C = $.C; ${defaults}\n  return ${this.view(d.view || [], cx, 2)};\n};\n`;
+    let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}) => {\n  const C = $.C; ${defaults}\n`;
+    if (d.states.length || d.actions.length) {
+      out += `  const s = $.local(k, () => ({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join(', ')}}));\n  const a = {};\n`;
+      for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  };\n`;
+    }
+    return `${out}  return ${this.view(d.view || [], cx, 2)};\n};\n`;
   }
 
   page(d) {
@@ -356,7 +364,11 @@ class Gen {
   vnode(n, cx, ind) {
     switch (n.kind) {
       case 'Slot': return 'slot';
-      case 'VFor': return `__list(${this.expr(n.iter, cx)}).map((${id(n.var)}) => ${this.view(n.children, cx, ind)})`;
+      case 'VFor': {
+        // Loop positions become part of the place of any component inside, so each row keeps its own state.
+        const i = `__i${(cx.loops || []).length}`;
+        return `__list(${this.expr(n.iter, cx)}).map((${id(n.var)}, ${i}) => ${this.view(n.children, { ...cx, loops: [...(cx.loops || []), i] }, ind)})`;
+      }
       case 'VIf': return `((${this.expr(n.cond, cx)}) ? ${this.view(n.then, cx, ind)} : ${n.else ? this.view(n.else, cx, ind) : '[]'})`;
       case 'Comp': {
         const args = n.args.map((a) => {
@@ -367,7 +379,10 @@ class Gen {
           }
           return `${S(a.name)}: ${this.expr(a.value, cx)}`;
         });
-        return `C.${n.name}({${args.join(', ')}}, $)`;
+        const site = `${this.siteN = (this.siteN || 0) + 1}`;
+        const key = `${cx.mode === 'component' ? 'k + "/"' : '""'} + ${S(`${n.name}#${site}`)}${(cx.loops || []).map((i) => ` + "." + ${i}`).join('')}`;
+        const kids = n.children?.length ? this.view(n.children, cx, ind) : '[]';
+        return `C.${n.name}({${args.join(', ')}}, $, ${kids}, ${key})`;
       }
       case 'El': return this.element(n, cx, ind);
     }
