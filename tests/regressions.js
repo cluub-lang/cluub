@@ -429,7 +429,26 @@ test "npm functions"
     const w = writeDockerFiles(dir, {});
     const kept = fsm.readFileSync(pathm.join(dir, 'Dockerfile'), 'utf8') === 'FROM scratch\n' && w.kept.join() === 'Dockerfile' && w.written.includes('docker-compose.yml');
     fsm.rmSync(dir, { recursive: true, force: true });
+    f.Dockerfile.includes('HEALTHCHECK') && f.Dockerfile.includes('/health') ? ok('docker files: health check') : bad('docker files: health check', f.Dockerfile);
     kept ? ok('docker files: a hand-written Dockerfile is kept') : bad('docker files: a hand-written Dockerfile is kept', JSON.stringify(w));
+  }
+  // The server answers GET /health unless an api route claims it.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-health-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const check = async (src) => {
+      fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+      const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+      try { return await (await fetch(`http://127.0.0.1:${srv.server.address().port}/health`)).json(); } finally { await srv.close(); }
+    };
+    const a = await check('service S\n  action a() -> text\n    return "x"\n');
+    const b = await check('service S\n  action a() -> text\n    return "mine"\n\napi H at "/health"\n  uses S\n  get one at "/"\n    return S.a()\n');
+    fsm.rmSync(dir, { recursive: true, force: true });
+    (a.status === 'ok' && b === 'mine') ? ok('/health answers ok; an api route at /health wins') : bad('/health answers ok; an api route at /health wins', JSON.stringify([a, b]));
   }
   // Typed AI: a reply that fails model validation is retried with the errors fed back; it gives up after 3 tries.
   {

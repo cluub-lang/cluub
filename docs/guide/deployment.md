@@ -221,7 +221,7 @@ docker compose up -d --build
 
 | File | What it does |
 |---|---|
-| `Dockerfile` | **Two stages.** The build stage installs your `package.json` (including `@cluub-lang/cluub`), runs `cluub test` and `cluub build`, then drops dev packages. The run stage copies only `dist/` and production packages (the npm packages your clients import) onto `node:24-alpine` and runs `node dist/start.mjs` as the unprivileged **`node`** user. A failing test fails the image build. |
+| `Dockerfile` | **Two stages.** The build stage installs your `package.json` (including `@cluub-lang/cluub`), runs `cluub test` and `cluub build`, then drops dev packages. The run stage copies only `dist/` and production packages (the npm packages your clients import) onto `node:24-alpine` and runs `node dist/start.mjs` as the unprivileged **`node`** user, with a `HEALTHCHECK` on `/health`. A failing test fails the image build. |
 | `docker-compose.yml` | One `app` service: the app's port, `init: true` (fast `docker stop`), `restart: unless-stopped`, a **read-only** file system with all capabilities dropped and `no-new-privileges`, `.env` loaded when present, and a named volume for `storage/` when a store is `saved in` a file. |
 | `.dockerignore` | Keeps `.env`, `node_modules`, `dist`, `storage` and `.git` out of the build context, so secrets never enter an image. |
 
@@ -237,6 +237,10 @@ docker run -d --init -p 3000:3000 -v my-app-data:/app/storage --env-file .env my
 ```
 
 In our test with Docker 29.8 the image was about 240 MB, almost all of it the Node base image, and the running container used about 21 MiB. Data written through the api survived removing and recreating the container.
+
+## Health check
+
+Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status": "ok", "uptime": <seconds>}`, without logging. Point Docker, Kubernetes probes or a load balancer at it. If your app has its own api route at `/health`, that route answers instead.
 
 ## Limits
 

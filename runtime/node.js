@@ -123,6 +123,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
+    // Health check for Docker, Kubernetes and load balancers. An api route at /health wins.
+    if (cleanPath === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+      send(res, 200, { status: 'ok', uptime: Math.round(process.uptime()) });
+      return;
+    }
     if (dev && url.pathname === '/_cluub/reload') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       // Each build has an id; a browser that reconnects and sees a new id reloads.

@@ -11,7 +11,10 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Services, typed and validated APIs, dependency injection | ✅ |
 | Pages, components, layouts, reactive state, routing, toasts | ✅ |
 | Enforced folder structure, layer rules, naming rules | ✅ |
-| `ask ai`, `as Model`, `as one of`; Claude, OpenAI, Gemini, Ollama | ✅ (verified offline with the fake AI; live provider calls not yet tested end to end) |
+| `ask ai`, typed `-> Model` with validated retries, `as one of`; Claude, OpenAI, Gemini, Ollama | ✅ (verified offline with the fake AI; live provider calls not yet tested end to end) |
+| Recorded AI replies for deterministic tests (`cluub test --record-ai`) | ✅ |
+| npm packages in clients with typed `extern` functions | ✅ |
+| `cluub build --docker` (two-stage, non-root image, Compose file), `/health` route | ✅ |
 | Generated tests for models, services, apis, pages and buttons | ✅ |
 | Headless full-stack UI tests | ✅ |
 | `cluub explain` for PO / BA / QA / dev | ✅ |
@@ -55,7 +58,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 16. Security hardening: independent security audit, threat model, signed releases and npm provenance, SBOM, dependency-free supply chain kept by policy.
 
 ### Operations
-17. **Docker**: `cluub build --docker` (multi-stage, non-root image) and generated `docker-compose.yml` with the chosen database.
+17. ~~**Docker**: `cluub build --docker` (multi-stage, non-root image) and generated `docker-compose.yml`~~ ✅ done; next: a Compose service for the chosen database.
 18. **CI/CD**: generated GitHub Actions / GitLab CI / Azure Pipelines that run `cluub check`, `cluub test` and deploy.
 19. **Cloud deploy**: `cluub deploy` targets for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart).
 20. Observability: structured logs, health and readiness routes, metrics (Prometheus/OpenTelemetry), tracing.

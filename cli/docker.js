@@ -30,6 +30,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 ${storage ? 'RUN mkdir -p storage && chown node:node storage\nVOLUME ["/app/storage"]\n' : ''}USER node
 EXPOSE ${port}
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:${port}/health > /dev/null || exit 1
 CMD ["node", "dist/start.mjs"]
 `;
   const compose = `# ${DOCKER_MARK}. Edit freely; once this line is gone, Cluub won't overwrite the file.
