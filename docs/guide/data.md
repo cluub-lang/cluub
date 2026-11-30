@@ -98,6 +98,43 @@ store Accounts holds Account saved in sqlite "storage/app.db"
 
 See [Queries and indexes](/reference/store#queries-and-indexes).
 
+### Uploaded files
+
+A `file` field holds an uploaded file. Pages get one from an `upload` field:
+
+```cluub
+model Profile
+  name: text, required
+  photo: file
+
+store Profiles holds Profile saved in sqlite "storage/app.db"
+
+service ProfileService
+  uses Profiles
+  action save(name: text, photo: file) -> Profile
+    return Profiles.add(Profile(name: name, photo: photo))
+
+api ProfileApi at "/api/profiles"
+  uses ProfileService
+  post save at "/" with name: text, photo: file
+    return ProfileService.save(name, photo)
+
+page EditProfile at "/profile"
+  uses ProfileApi
+  state name = ""
+  state photo = nothing
+  action save()
+    ProfileApi.save(name, photo)
+  view
+    input name, placeholder "Your name"
+    upload photo, label "Photo", accept "image/*"
+    if photo is not nothing
+      image photo.url, alt "Your photo"
+    button "Save", on click save
+```
+
+Files are kept in `storage/uploads/`, or in S3-compatible storage when `S3_BUCKET` is set. See [Files](/guide/deployment#uploaded-files) for storage and [`upload`](/reference/view-elements#upload) for the field.
+
 ### Changes that belong together
 
 Wrap changes that must all happen, or none, in a `transaction` block inside the service:

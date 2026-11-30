@@ -202,6 +202,43 @@ export function createLimiter(now = () => Date.now()) {
 const waitText = (s) => s < 90 ? `${s} second${s === 1 ? '' : 's'}` : s < 5400 ? `${Math.round(s / 60)} minutes` : `${Math.round(s / 3600)} hours`;
 export const tooMany = (what, wait) => new CluubRuntimeError(`${what}. Try again in ${waitText(wait)}.`, 429, { code: 'rate_limited', retryAfter: wait });
 
+// ---------- uploaded files (`file` type, `upload` element) ----------
+export const UPLOAD_PATH = '/_cluub/upload';
+export const FILES_PATH = '/_cluub/files/';
+const FILE_ID = /^[A-Za-z0-9_-]{32}$/;
+// A stored file as the app sees it: {id, name, type, size, url}. Anything else is not a file.
+export function fileRef(v) {
+  if (!v || typeof v !== 'object' || !FILE_ID.test(String(v.id))) return null;
+  return { id: String(v.id), name: String(v.name || 'file'), type: String(v.type || 'application/octet-stream'), size: Number(v.size) || 0, url: FILES_PATH + v.id };
+}
+export const newFileId = () => b64u(crypto.getRandomValues(new Uint8Array(24)));
+export const cleanFileName = (n) => String(n || 'file').replace(/[\u0000-\u001f\u007f/\\]/g, '').replace(/^\.+/, '').slice(0, 200) || 'file';
+export const cleanFileType = (t) => (/^[\w.+-]+\/[\w.+-]+$/.test(String(t || '')) ? String(t).toLowerCase() : 'application/octet-stream');
+export function parseSize(v, fallback) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(KB|MB|GB)\s*$/i.exec(String(v ?? ''));
+  return m ? Math.round(Number(m[1]) * { kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 }[m[2].toLowerCase()]) : fallback;
+}
+// Files kept in memory (tests). node.js swaps in disk or S3 storage with the same three methods.
+export function memoryFiles() {
+  const files = new Map();
+  return {
+    async put(id, bytes, meta) { files.set(id, { bytes, meta }); },
+    async get(id) { return files.get(id) || null; },
+    async remove(id) { files.delete(id); },
+  };
+}
+// Stores an upload ({name, type, bytes}) and returns its file value.
+export async function saveUpload(R, upload, maxBytes) {
+  const bytes = upload?.bytes;
+  if (!(bytes instanceof Uint8Array)) throw new ValidationError('Send the file itself as the request body', 'file');
+  if (!bytes.length) throw new ValidationError('The file is empty', 'file');
+  if (bytes.length > maxBytes) throw new CluubRuntimeError(`The file is larger than ${Math.round(maxBytes / 1024 / 1024 * 10) / 10} MB.`, 413, { code: 'too_large' });
+  const meta = { name: cleanFileName(upload.name), type: cleanFileType(upload.type), size: bytes.length };
+  const id = newFileId();
+  await R.files.put(id, bytes, meta);
+  return fileRef({ id, ...meta });
+}
+
 export const ME_PATH = '/_cluub/me';
 // A page guard ({role: [texts] | null}) against the signed-in user: 'ok', 'signin' or 'forbidden'.
 export function pageAccess(guard, user) {
@@ -256,6 +293,10 @@ export function validateValue(label, f, v, models) {
       break;
     case 'url':
       if (typeof v !== 'string' || !/^https?:\/\/\S+$/.test(v)) throw new ValidationError(msg.url(label), label);
+      break;
+    case 'file':
+      v = fileRef(v);
+      if (!v) throw new ValidationError(`${label} must be an uploaded file`, label);
       break;
     case 'date':
       if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) throw new ValidationError(msg.date(label), label);
@@ -663,6 +704,12 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
   async function dispatch(method, rawUrl, body, ctx = null) {
     const url = new URL(rawUrl, 'http://cluub.local');
     const path = url.pathname.replace(/\/+$/, '') || '/';
+    // An upload: {name, type, bytes}, from the server (raw request body) or the test runner.
+    if (path === UPLOAD_PATH && (method === 'POST' || method === 'UPLOAD')) {
+      if (!prog.app?.files) return { status: 404, body: { error: { code: 'not_found', message: 'This app does not accept uploads.' } } };
+      try { return { status: 201, body: await saveUpload(R, body, parseSize(prog.app.settings?.maxUpload, 10 * 1024 * 1024)) }; }
+      catch (e) { return errorResponse(e, 'upload', dev, onError); }
+    }
     // Page guards ask who is signed in: only the id and role, never the session itself.
     if (path === ME_PATH && method === 'GET') {
       if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
@@ -833,6 +880,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   // The app's public address: CLUUB_URL, else the address of the current request.
   R.appUrl = () => { const ctx = requestContext(); return String(env.CLUUB_URL || (ctx?.host ? `${ctx.proto || 'http'}://${ctx.host}` : 'http://localhost:3000')).replace(/\/+$/, ''); };
   // `send email`: checked here, delivered by R.mailer (node.js sets a real one; tests keep R.outbox).
+  R.files = memoryFiles();
   R.outbox = [];
   R.mailer = async (m) => { R.outbox.push(m); };
   R.email = async ({ to, subject, text }) => {

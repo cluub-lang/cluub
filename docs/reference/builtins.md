@@ -152,6 +152,10 @@ service PasswordService
 
 Tests only (**E120** elsewhere). The emails sent so far in this test, each `{to, subject, text}`; every test starts with none. Tests never send real email. See [`send email`](/reference/statements#send-email).
 
+## `sampleFile`
+
+Tests only (**E120** elsewhere). `sampleFile("cat.png")` stores a small file and returns its `file` value, to pass to services and apis; `sampleFile("notes.txt", "hello")` sets the content. The type comes from the extension. To choose a file in a page, use `upload "cat.png" into "Photo"` in the test.
+
 ## `env`
 
 `env.NAME` reads a configuration value on the server.

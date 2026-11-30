@@ -54,6 +54,15 @@ The server:
 
 Production mode simply means `cluub start` or `node dist/start.mjs` instead of `cluub dev`. `NODE_ENV` isn't used.
 
+## Uploaded files
+
+Apps with `file` values accept uploads at `POST /_cluub/upload` and serve them at `/_cluub/files/<id>`:
+
+* **Where.** By default in `storage/uploads/` (one file plus a small `.json` with its name and type). Keep `storage/` on a volume. With `S3_BUCKET` set they go to S3 instead: set `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, `S3_REGION` (default `us-east-1`), and `S3_ENDPOINT` for S3-compatible storage such as Cloudflare R2 or MinIO. Cluub signs the requests itself (AWS Signature Version 4), so there is nothing to install.
+* **Safety.** Ids are 32 random characters. Common image types (PNG, JPEG, GIF, WebP, AVIF) are shown in the page; every other type is sent as a download, with a sandboxing Content-Security-Policy, so an uploaded HTML or SVG file can't run scripts on your site. File names are cleaned of paths and control characters.
+* **Who can read them.** Anyone who has a file's address can open it, as with most "unlisted" links. Don't use uploads for files that must stay private.
+* **Limits.** `maxUpload` in `app.clb` (default 10 MB) and `rateLimit` apply to uploads. A file that is uploaded but never saved in a store stays in storage; there is no cleanup yet.
+
 ## Environment variables and `.env`
 
 On startup the server reads `.env` from the project root and merges it with the process environment. **Real environment variables win** over `.env` lines with the same name, so a value set by systemd, Docker or your platform always takes effect. Services read these values with `env.NAME`, and the AI providers use them too.
@@ -70,6 +79,8 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |
 | `EMAIL_FROM`, `RESEND_API_KEY`, `POSTMARK_TOKEN`, `SMTP_URL`, `CLUUB_EMAIL` | sending email (see [`send email`](/reference/statements#send-email)) |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`, `S3_PREFIX` | keep uploaded files in S3 or S3-compatible storage (R2, MinIO, ...) instead of `storage/uploads/` |
+| `CLUUB_UPLOADS` | folder for uploaded files when not using S3 (default `storage/uploads`) |
 | `CLUUB_TRUST_PROXY` | `1` to read the visitor address from `X-Forwarded-For` (rate limits) and the scheme from `X-Forwarded-Proto` |
 | `NO_COLOR` | plain output for the CLI and the server log |
 | `CLUUB_DEBUG` | print a stack trace when a CLI command fails |

@@ -50,6 +50,7 @@ These take an optional primary argument, which becomes their text (or value, for
 | `button` | `<button type="button">` | label | `type "submit"` overrides the type. |
 | `link` | `<a href="...">` | label | Target set with `to`. |
 | `image` | `<img src="...">` | image URL | Use `alt`. Children are ignored. |
+| `upload` | `<input type="file">` | a page state | Uploads the chosen file and keeps it in the state. See [`upload`](#upload). |
 | `input` | `<input>` or `<textarea>` | bound value | Two-way bound. `multiline` makes a textarea. |
 | `checkbox` | `<input type="checkbox">` | bound value | Two-way bound to a yes/no value. |
 | `select` | `<select>` with `<option>`s | bound value | Choices come from `options`. |
@@ -182,6 +183,49 @@ Binding rules:
 * `multiline` renders `<textarea>` with the same binding.
 * Every keystroke re-renders the page, for top-level state (`input draft`) and nested fields (`input user.name`, `input todo.title`) alike.
 * If the input also has `on input`, the binding stores the value first and then your handler runs.
+
+## `upload`
+
+```text
+upload photo, label "Photo", accept "image/*"
+```
+
+A file picker bound to a page `state` (**E112** otherwise). As soon as the visitor chooses a file it is sent to the server (`POST /_cluub/upload`), and the state becomes the stored file: `{id, name, type, size, url}`. Pass it to an api route with a `file` parameter, and show images with `image photo.url`.
+
+* `label` names the field for screen readers and for `upload "cat.png" into "Photo"` in tests.
+* `accept` limits what the file picker offers (`"image/*"`, `".pdf"`). It is only a hint to the browser: check `photo.type` in the service if it matters.
+* Files larger than the app's `maxUpload` (default 10 MB) are refused with a toast.
+
+```cluub
+model Profile
+  name: text, required
+  photo: file
+
+store Profiles holds Profile saved in sqlite "storage/app.db"
+
+service ProfileService
+  uses Profiles
+  action save(name: text, photo: file) -> Profile
+    return Profiles.add(Profile(name: name, photo: photo))
+
+api ProfileApi at "/api/profiles"
+  uses ProfileService
+  post save at "/" with name: text, photo: file
+    return ProfileService.save(name, photo)
+
+page EditProfile at "/profile"
+  uses ProfileApi
+  state name = ""
+  state photo = nothing
+  action save()
+    ProfileApi.save(name, photo)
+  view
+    input name, placeholder "Your name"
+    upload photo, label "Photo", accept "image/*"
+    if photo is not nothing
+      image photo.url, alt "Your photo"
+    button "Save", on click save
+```
 
 ## `checkbox`
 

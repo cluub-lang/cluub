@@ -123,7 +123,7 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
-  for (const f of ['node.js', 'postgres.js', 'email.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
+  for (const f of ['node.js', 'postgres.js', 'email.js', 'files.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
@@ -136,7 +136,9 @@ console.log(\`Running at http://localhost:\${srv.port}\`);
   fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from '/_cluub/runtime/client.js';
 import program from '/_cluub/app.client.js';
 const request = async (method, url, body, extra = {}) => {
-  const res = await fetch(url, { method, headers: { ...extra, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const res = method === 'UPLOAD'
+    ? await fetch(url, { method: 'POST', headers: { ...extra, 'content-type': body.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(body.name) }, body: body.bytes })
+    : await fetch(url, { method, headers: { ...extra, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (res.headers.get('x-cluub-stream')) return { status: res.status, stream: (async function* () { const d = new TextDecoder(); for await (const b of res.body) yield d.decode(b, { stream: true }); })() };
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };

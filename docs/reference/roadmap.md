@@ -28,6 +28,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | `where` in SQL, `index on`, `unique on` | ✅ |
 | `transaction` blocks; PostgreSQL connection pool | ✅ |
 | `send email` (Resend, Postmark, SMTP); link tokens and password reset | ✅ |
+| File uploads: `file` type, `upload` element, disk or S3 storage | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
@@ -41,7 +42,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 * **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
 * Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
 * Components are stateless by design; page state covers most needs.
-* Auth covers passwords, Google and GitHub sign-in, sessions and role guards on apis and pages; no Microsoft / Okta / SAML yet. No file uploads or websockets yet.
+* Auth covers passwords, Google and GitHub sign-in, sessions and role guards on apis and pages; no Microsoft / Okta / SAML yet. Uploaded files can be opened by anyone with their address.
 
 ## Road to 1.0 (enterprise-ready)
 

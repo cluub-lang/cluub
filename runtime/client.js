@@ -1,6 +1,6 @@
 // Cluub UI runtime: a ~250 line virtual DOM, router, typed api client and
 // global error handling. Runs in the browser, or headless for tests.
-import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation } from './core.js';
+import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation, UPLOAD_PATH } from './core.js';
 
 // ---------- the end user's own AI key ----------
 // Kept only in this browser: sessionStorage by default (gone when the tab closes),
@@ -190,6 +190,13 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         ])];
       },
       touch: schedule,
+      // `upload`: sends the chosen file to the server and returns the stored file value.
+      async upload(f) {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const res = await request('UPLOAD', UPLOAD_PATH, { name: f.name, type: f.type, bytes }, {});
+        if (res.status >= 400) throw new ApiError(res.body?.error?.message || `Upload failed (${res.status})`, res.status, res.body);
+        return res.body;
+      },
       key: (k, handler) => (e) => { if (e.key === k) { e.preventDefault?.(); handler(e); } },
       submit: (handler) => (e) => { e.preventDefault?.(); if (handler) handler(e); },
       // Links to a page stay in the app; anything else (another site, an api route such as a sign-in

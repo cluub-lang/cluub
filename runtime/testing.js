@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, clbLocation, runInContext, collect, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, runInContext, collect, saveUpload, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -25,6 +25,9 @@ function findParent(nodes, target, tag, stack = []) {
 // aiReplies: recorded replies ([{ prompt, system?, reply }]) answered before the fake AI.
 // npm: the loaded npm imports ({ "package": module }) for clients with `extern` functions.
 // recordAI: call the real provider instead of the fake AI and report each reply to onAIReply.
+const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json' };
+const guessType = (name) => TYPES[String(name).split('.').pop().toLowerCase()] || 'application/octet-stream';
+
 export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl, npm = null } = {}) {
   const settings = {};
   const R = createBackendR({ env, settings, fakeAI: !recordAI, aiReplies: recordAI ? null : aiReplies, onAIReply, fetchImpl });
@@ -63,6 +66,18 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
       dep: (name) => backend.get(name),
       oauth: (provider, profile) => backend.runOAuth(provider, profile, session),
       sentEmails: () => R.outbox.map((m) => ({ ...m })),
+      // sampleFile("cat.png"): a stored file to pass to services and apis.
+      sampleFile: (name = 'sample.txt', text = `Sample file ${name}`) => saveUpload(R, { name, type: guessType(name), bytes: new TextEncoder().encode(String(text)) }, Infinity),
+      // upload "cat.png" into "Photo": chooses a file in the page's upload field with that label.
+      async upload(name, target, at) {
+        const f = ui();
+        const want = String(target).toLowerCase();
+        const node = findNode(f.tree, (n) => n.tag === 'input' && n.props.type === 'file' && String(n.props['aria-label'] || '').toLowerCase().includes(want));
+        if (!node) throw new TestFailure(`There is no upload field labelled "${target}" on screen.`, at);
+        const bytes = new TextEncoder().encode(`Sample file ${name}`);
+        node.props.onchange?.({ target: { files: [{ name: String(name), type: guessType(name), size: bytes.length, arrayBuffer: async () => bytes.buffer }] } });
+        await settle(at);
+      },
       expect(v, src, at) { if (!v) throw new TestFailure(`Expected ${src}, but it was not true.`, at); },
       expectOp(op, l, r, src, at) {
         const ok = { is: () => __eq(l, r), 'is not': () => !__eq(l, r), '<': () => l < r, '>': () => l > r, '<=': () => l <= r, '>=': () => l >= r, has: () => __has(l, r), oneOf: () => __oneOf(l, r) }[op]();

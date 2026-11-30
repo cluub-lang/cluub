@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
 import { createMailer } from './email.js';
+import { createFileStorage } from './files.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -228,6 +229,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
   // production refuses to start without it when the app signs users in.
   R.mailer = createMailer(env, { dev, log: quiet ? () => {} : console.log });
+  if (prog.app.files) R.files = createFileStorage(env, root);
+  const maxUpload = parseSize(settings.maxUpload, 10 * 1024 * 1024);
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
   // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
   if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
@@ -267,6 +270,39 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     catch { send(res, 400, { error: { code: 'bad_url', message: 'The request address is not valid.' } }); return; }
     const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
 
+    // Uploads: the raw file is the body; its name travels in x-file-name.
+    if (cleanPath === UPLOAD_PATH && req.method === 'POST') {
+      const wait = rateLimit ? requestLimits.take(clientIp(req, trustProxy), rateLimit) : 0;
+      if (wait) { res.setHeader('retry-after', String(wait)); send(res, 429, { error: tooMany('Too many requests', wait).toJSON() }); return; }
+      const chunks = []; let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > maxUpload) { send(res, 413, { error: { code: 'too_large', message: `The file is larger than ${Math.round(maxUpload / 1024 / 1024 * 10) / 10} MB.` } }); req.destroy(); return; }
+        chunks.push(chunk);
+      }
+      let name = 'file';
+      try { name = decodeURIComponent(String(req.headers['x-file-name'] || 'file')); } catch { /* keep "file" */ }
+      const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(Buffer.concat(chunks)) };
+      const r = await backend.dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
+      send(res, r.status, r.body);
+      if (!quiet) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
+      return;
+    }
+    // Uploaded files. Only common image types are shown in the page; everything else downloads, so an
+    // uploaded HTML or SVG file can never run scripts on this site.
+    if (cleanPath.startsWith(FILES_PATH) && (req.method === 'GET' || req.method === 'HEAD') && prog.app.files) {
+      const id = cleanPath.slice(FILES_PATH.length);
+      const f = /^[A-Za-z0-9_-]{32}$/.test(id) ? await R.files.get(id).catch((e) => { console.error(`${c('31')}✗ file ${id}: ${e.message}${c('0')}`); return null; }) : null;
+      if (!f) { send(res, 404, { error: { code: 'not_found', message: 'No such file.' } }); return; }
+      const inline = /^image\/(png|jpe?g|gif|webp|avif)$/.test(f.meta.type);
+      res.writeHead(200, {
+        'content-type': f.meta.type, 'content-length': f.bytes.length,
+        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.meta.name)}`,
+        'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : f.bytes);
+      return;
+    }
     if (cleanPath === ME_PATH || backend.routes.some((r) => r.re.test(cleanPath))) {
       const ip = clientIp(req, trustProxy);
       // rateLimit: api requests per visitor address.

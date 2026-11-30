@@ -4,7 +4,7 @@
 //   Call.resolved -> parameter order, so named arguments become positional
 import { suggest } from './diagnostics.js';
 
-export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', 'any', 'list', 'action', 'url'];
+export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', 'any', 'list', 'action', 'url', 'file'];
 export const STORE_METHODS = {
   all: [], find: ['id'], get: ['id'], add: ['item'], update: ['id', 'changes'], remove: ['id'],
   where: ['test'], count: [], clear: [],
@@ -14,7 +14,7 @@ export const BUILTINS = {
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
   hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
   makeToken: { fn: true, backend: true }, checkToken: { fn: true, backend: true }, tokenId: { fn: true, backend: true }, appUrl: { backend: true },
-  env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, app: {},
+  env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
 };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
 export const LAYERS = {
@@ -27,7 +27,7 @@ const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
 export const OAUTH_PROVIDERS = ['google', 'github'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Test: 'tests',
@@ -387,6 +387,8 @@ class Checker {
         && !/^\s*[1-9]\d*\s*(?:per|\/)\s*(second|minute|hour|day)s?\s*$/i.test(v.parts.map((p) => p.text).join(''))) {
         this.warn('W108', `${k} must look like "20 per hour"; it will be ignored.`, 'Use a whole number, then "per" and one of second, minute, hour or day.', v.key || d);
       }
+      if (k === 'maxUpload' && v.kind === 'Str' && v.parts.every((p) => p.text !== undefined) && !/^\s*\d+(\.\d+)?\s*(KB|MB|GB)\s*$/i.test(v.parts.map((p) => p.text).join('')))
+        this.warn('W108', 'maxUpload must look like "10 MB"; it will be ignored.', 'Use a number followed by KB, MB or GB.', v.key || d);
       if (!APP_SETTINGS.includes(k)) {
         const s = suggest(k, APP_SETTINGS);
         this.warn('W108', `Unknown app setting "${k}"; it will be ignored.`, s ? `Did you mean "${s}"?` : `Settings: ${APP_SETTINGS.join(', ')}.`, v.key || d);
@@ -505,6 +507,7 @@ class Checker {
         break;
       }
       case 'Click': testOnly(); this.expr(s.label, ctx, scopes); break;
+      case 'UploadInto': testOnly(); this.expr(s.value, ctx, scopes); this.expr(s.target, ctx, scopes); break;
       case 'TypeInto': testOnly(); this.expr(s.value, ctx, scopes); this.expr(s.target, ctx, scopes); break;
       case 'GoTo':
         if (!['Page', 'Test'].includes(ctx.kind)) this.err('E201', '`go to` navigates between pages, so it only works in pages and tests.', 'Return a value instead and let the page decide where to go.', s);
@@ -709,7 +712,8 @@ class Checker {
     switch (n.kind) {
       case 'El': {
         if (n.arg) this.viewExpr(n.arg, ctx, scopes);
-        if ((n.tag === 'input' || n.tag === 'checkbox' || n.tag === 'select') && n.arg) {
+        if (n.tag === 'upload' && !n.arg) this.err('E112', '`upload` must be bound to page state so it can keep the uploaded file.', 'Declare `state photo = nothing` on the page and write `upload photo`.', n);
+        if ((n.tag === 'input' || n.tag === 'checkbox' || n.tag === 'select' || n.tag === 'upload') && n.arg) {
           let root = n.arg;
           while (root.kind === 'Member') root = root.obj;
           const hasHandler = n.props.some((p) => p.name === 'on');

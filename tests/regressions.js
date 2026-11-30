@@ -176,6 +176,43 @@ service PasswordService
     send email to to, subject subject, text "Hi"
 `;
 
+const UPLOAD_APP = `model Profile
+  name: text, required
+  photo: file
+
+store Profiles holds Profile
+
+service ProfileService
+  uses Profiles
+  action save(name: text, photo: file) -> Profile
+    return Profiles.add(Profile(name: name, photo: photo))
+  action all() -> list of Profile
+    return Profiles.all()
+
+api ProfileApi at "/api/profiles"
+  uses ProfileService
+  post save at "/" with name: text, photo: file
+    return ProfileService.save(name, photo)
+  get all at "/"
+    return ProfileService.all()
+
+page ProfilePage at "/profiles"
+  uses ProfileApi
+  state name = "Ada"
+  state photo = nothing
+  state saved = []
+  action save()
+    ProfileApi.save(name, photo)
+    saved = ProfileApi.all()
+  view
+    upload photo, label "Photo", accept "image/*"
+    if photo is not nothing
+      text "Chosen: {photo.name}"
+    button "Save", on click save
+    for p in saved
+      text "{p.name}: {p.photo.name} ({p.photo.type})"
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -540,6 +577,23 @@ test "bad addresses and subjects are refused"
   PasswordService.ping("a@b.co", "Fine")
   expect sentEmails.count is 1
 `,
+  'file uploads: upload field, file type and sampleFile': UPLOAD_APP + `
+test "upload in the page"
+  render ProfilePage
+  upload "cat.png" into "Photo"
+  expect screen has "Chosen: cat.png"
+  click "Save"
+  expect screen has "Ada: cat.png (image/png)"
+
+test "files in services and apis"
+  let f = sampleFile("notes.txt", "hello")
+  expect f.size is 5
+  expect f.url has "/_cluub/files/"
+  let p = ProfileService.save("Bob", f)
+  expect p.photo.name is "notes.txt"
+  let bad = request post "/api/profiles" with {name: "Eve", photo: {id: "nope", name: "x"}}
+  expect bad.status is 400
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -691,6 +745,8 @@ page Home at "/"
   'E201: send email from a page': ['E201', 'page P at "/"\n  action go()\n    send email to "a@b.co", subject "x", text "y"\n  view\n    button "Go", on click go\n'],
   'E120: sentEmails outside a test': ['E120', 'service S\n  action a() -> number\n    return sentEmails.count\n'],
   'E205: makeToken in the UI': ['E205', 'page P at "/"\n  state t = ""\n  action go()\n    t = makeToken("a", "1", 5)\n  view\n    text t\n'],
+  'E112: upload not bound to state': ['E112', 'page P at "/"\n  view\n    upload\n'],
+  'E120: sampleFile outside a test': ['E120', 'service S\n  action a() -> file\n    return sampleFile("a.txt")\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1058,6 +1114,60 @@ test "npm functions"
     finally { server.close(); }
     const good = res.resend && res.postmark && res.log && res.prod && res.message && res.smtp;
     good ? ok('email: Resend, Postmark, SMTP with AUTH, dev log, encoded headers') : bad('email: Resend, Postmark, SMTP with AUTH, dev log, encoded headers', JSON.stringify({ ...res, seen: seen.slice(0, 12) }));
+  }
+  // Uploads over HTTP: raw body in, file value out; images shown inline, anything else downloaded;
+  // size limit; apps without files don't accept uploads. S3 requests are signed like AWS's example.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const { signV4, s3Files } = await import('../runtime/files.js');
+    const res = {};
+    {
+      const objects = new Map(); const seenUrls = [];
+      const fake = async (url, init) => {
+        seenUrls.push(`${init.method} ${url} ${/^AWS4-HMAC-SHA256 Credential=AK\//.test(init.headers.authorization)}`);
+        if (init.method === 'PUT') { objects.set(url, Buffer.from(init.body)); return { ok: true, status: 200, text: async () => '' }; }
+        const o = objects.get(url);
+        return o ? { ok: true, status: 200, json: async () => JSON.parse(o.toString()), arrayBuffer: async () => o } : { ok: false, status: 404, text: async () => '<Message>NoSuchKey</Message>' };
+      };
+      const s3 = s3Files({ S3_BUCKET: 'my-bucket', S3_ENDPOINT: 'https://acct.r2.example.com', S3_ACCESS_KEY_ID: 'AK', S3_SECRET_ACCESS_KEY: 'SK', S3_REGION: 'auto' }, fake);
+      await s3.put('a'.repeat(32), new Uint8Array([1, 2, 3]), { name: 'x.bin', type: 'application/octet-stream', size: 3 });
+      const back = await s3.get('a'.repeat(32));
+      res.s3 = back?.meta.name === 'x.bin' && [...back.bytes].join() === '1,2,3' && (await s3.get('b'.repeat(32))) === null
+        && seenUrls[0] === `PUT https://acct.r2.example.com/my-bucket/uploads/${'a'.repeat(32)} true`;
+    }
+    const sig = signV4({ method: 'GET', url: 'https://examplebucket.s3.amazonaws.com/test.txt', headers: { range: 'bytes=0-9' }, accessKey: 'AKIAIOSFODNN7EXAMPLE', secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', region: 'us-east-1', date: new Date('2013-05-24T00:00:00Z') });
+    res.sigv4 = sig.authorization.endsWith('Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
+    const serve = async (src, fn) => {
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-up-'));
+      const dist = pathm.join(dir, 'dist');
+      fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+      fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+      fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+      const srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+      try { return await fn(`http://127.0.0.1:${srv.server.address().port}`, dir); } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    };
+    await serve('app UpApp\n  maxUpload "1 KB"\n\n' + UPLOAD_APP, async (base, dir) => {
+      const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+      const up = await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'image/png', 'x-file-name': encodeURIComponent('my cät.png') }, body: png });
+      const ref = await up.json();
+      const got = await httpFetch(`${base}${ref.url}`);
+      const bytes = new Uint8Array(await got.arrayBuffer());
+      res.upload = up.status === 201 && ref.name === 'my cät.png' && ref.size === 7 && got.headers.get('content-type') === 'image/png' && /^inline/.test(got.headers.get('content-disposition'))
+        && bytes.join() === png.join() && fsm.existsSync(pathm.join(dir, 'storage', 'uploads', ref.id));
+      const html = await (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'text/html', 'x-file-name': '../../evil.html' }, body: '<script>alert(1)</script>' })).json();
+      const h = await httpFetch(`${base}${html.url}`);
+      res.html = html.name === 'evil.html' && /^attachment/.test(h.headers.get('content-disposition')) && /sandbox/.test(h.headers.get('content-security-policy'));
+      res.big = (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x'.repeat(2000) })).status === 413;
+      res.missing = (await httpFetch(`${base}/_cluub/files/${'a'.repeat(32)}`)).status === 404;
+      const saved = await httpFetch(`${base}/api/profiles`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Ada', photo: ref }) });
+      res.api = saved.status === 200 && (await saved.json()).photo.id === ref.id;
+    });
+    await serve('api A at "/api/a"\n  get one at "/"\n    return 1\n', async (base) => {
+      res.off = (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x' })).status === 404;
+    });
+    Object.values(res).every(Boolean) && Object.keys(res).length === 8
+      ? ok('uploads over HTTP: stored, served safely, size limit, S3 signature') : bad('uploads over HTTP: stored, served safely, size limit, S3 signature', JSON.stringify(res));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

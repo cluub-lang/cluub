@@ -32,6 +32,7 @@ Each setting is a name followed by a value on one line. `app Name` with no setti
 | `aiModel "model-id"` | Model to use with the `ai` provider, as an alternative to the colon form. | No | the provider's default model |
 | `rateLimit "100 per minute"` | Api requests allowed per visitor address. Over the limit the server answers **429** with a `Retry-After` header. Pages, files and `/health` don't count. See [Limits](#limits). | No | no limit |
 | `aiLimit "20 per hour"` | `ask ai` and `stream ai` calls allowed per signed-in user (or per visitor address when nobody is signed in). | No | no limit |
+| `maxUpload "10 MB"` | The largest file an [`upload`](/reference/view-elements#upload) may send (`KB`, `MB` or `GB`). Larger ones get **413**. | No | `"10 MB"` |
 | `aiBudget "2000 per day"` | `ask ai` and `stream ai` calls allowed for the whole app. Calls paid with an end user's own key (`aiKeys "user"` or `"either"`) don't count. | No | no limit |
 
 No other settings exist. Any other name gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.

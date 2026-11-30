@@ -21,6 +21,7 @@ Types describe model fields, action and route parameters, component properties a
 | `bool` | `true` / `false` | `"true"`, `"yes"` to `true`; `"false"`, `"no"` to `false` | `false` |
 | `email` | text that looks like `a@b.c` | none | `nothing` |
 | `url` | text starting with `http://` or `https://`, no spaces | none | `nothing` |
+| `file` | an uploaded file: `{id, name, type, size, url}` (from an [`upload`](/reference/view-elements#upload) field) | none | `nothing` |
 | `date` | text that JavaScript can parse as a date | none (stays text) | `nothing` |
 | `id` | like `text` | a number becomes text | `""` |
 | `any` | anything | none | `nothing` |

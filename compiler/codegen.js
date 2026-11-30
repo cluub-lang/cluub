@@ -95,7 +95,7 @@ class Gen {
         if (cx.mode === 'page') return `api.${e.name}`;
         if (cx.mode === 'test') return `T.dep(${S(e.name)})`;
         return e.name;
-      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : e.name === 'sentEmails' ? 'T.sentEmails()'
+      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : e.name === 'sentEmails' ? 'T.sentEmails()' : e.name === 'sampleFile' ? 'T.sampleFile'
         : e.name === 'appUrl' ? 'R.appUrl()' : ['makeToken', 'checkToken'].includes(e.name) ? `R.${e.name}` : `B.${e.name}`;
       default: return id(e.name);
     }
@@ -126,7 +126,7 @@ class Gen {
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;
     if (c.kind === 'Member' && ['take', 'skip', 'reversed'].includes(c.prop) && !(c.obj.ref?.kind === 'dep')) return `__${c.prop}(${this.expr(c.obj, cx)}${args ? ', ' + args : ''})`;
     const callee = this.expr(c, cx);
-    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken'].includes(c.name)));
+    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken', 'sampleFile'].includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
   }
 
@@ -207,6 +207,7 @@ class Gen {
       case 'ExpectFails': return `${pad}await T.expectFails(async () => { ${E(s.expr)}; }, ${s.message ? E(s.message) : 'null'}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'Render': return `${pad}await T.render(${S(s.page)});\n`;
       case 'Click': return `${pad}await T.click(${E(s.label)}, ${S(`${s.file}:${s.line}`)});\n`;
+      case 'UploadInto': return `${pad}await T.upload(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'TypeInto': return `${pad}await T.type(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'GoTo': return cx.mode === 'test' ? `${pad}await T.go(${E(s.path)});\n` : `${pad}$.go(${E(s.path)});\n`;
     }
@@ -249,9 +250,12 @@ class Gen {
   }
 
   app(app) {
-    if (!app) return '{name:"CluubApp", settings:{}}';
+    // files: the app has `file` values or `upload` fields, so the server accepts uploads.
+    let files = true;
+    try { files = this.decls.some((d) => /"name":"file"|"tag":"upload"/.test(JSON.stringify(d, (k, v) => (k === 'ref' || k === 'decl' || k === 'resolved' ? undefined : v)))); } catch { /* keep uploads on */ }
+    if (!app) return `{name:"CluubApp", settings:{}, files:${files}}`;
     const cx = { mode: 'app' };
-    return `{name:${S(app.name)}, settings:{${Object.entries(app.settings).map(([k, v]) => `${S(k)}: ${this.expr(v, cx)}`).join(', ')}}}`;
+    return `{name:${S(app.name)}, settings:{${Object.entries(app.settings).map(([k, v]) => `${S(k)}: ${this.expr(v, cx)}`).join(', ')}}, files:${files}}`;
   }
 
   client(d) {
@@ -435,6 +439,17 @@ class Gen {
       tag = 'a';
     } else if (tag === 'image') {
       P.src = arg; children = '[]'; tag = 'img';
+    } else if (tag === 'upload') {
+      // The file goes to /_cluub/upload as soon as it is chosen; the state then holds the stored file.
+      let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
+      const target = root?.kind === 'Name' && root.ref?.kind === 'state' ? this.expr(n.arg, { ...cx, safe: false }) : null;
+      const accept = prop('accept');
+      P.type = '"file"';
+      if (accept) P.accept = this.expr(accept.value, cx);
+      if (!P['"aria-label"']) P['"aria-label"'] = P.placeholder || '"Choose a file"';
+      const user = P.onchange;
+      P.onchange = `$.on(async (e) => { const f = e.target.files?.[0]; if (!f) return; ${target ? `${target} = await $.upload(f); $.touch();` : 'await $.upload(f);'}${user ? ` await (${user})(e);` : ''} })`;
+      children = '[]'; tag = 'input';
     } else if (tag === 'form') {
       if (!P.onsubmit) P.onsubmit = '$.submit(null)';
     } else tag = simple[tag] || tag;

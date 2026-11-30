@@ -42,6 +42,7 @@ A test has a name and a body; there are no other members. The body can use every
 | `type "value" into "placeholder"` | Types into the first input or multiline input whose placeholder contains `placeholder` (ignoring case), then waits. |
 | `go to "/path"` | Navigates the headless browser to a path, then waits. |
 | `screen` | All visible text of the current page, plus input values, placeholders and the toast message. |
+| `upload "cat.png" into "Photo"` | Chooses a small sample file in the page's `upload` field whose label contains `Photo`, waits for the upload, then waits for the page. |
 | `sign in with google as {...}` | Runs the api's `oauth google` route (or `github`) with that profile, as if the provider had answered, so the rest of the test acts as whoever the route signed in. Missing profile fields are `nothing`; `id` defaults to `"1"`. |
 | `request method "/path" [with {...}]` | Sends an HTTP request to your apis. `method` is `get`, `post`, `put`, `patch` or `delete`. Returns `{status, body}`. |
 

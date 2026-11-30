@@ -6,11 +6,11 @@ import { CluubError, suggest } from './diagnostics.js';
 const NPM_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/[\w.~-]+)*$/;
 
 export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'test'];
-export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select'];
+export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select', 'upload'];
 export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form'];
 export const VOID_TAGS = ['divider', 'spinner', 'aikey'];
 export const ALL_TAGS = [...CONTENT_TAGS, ...CONTAINER_TAGS, ...VOID_TAGS];
-export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label'];
+export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label', 'accept'];
 export const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 export function parse(src, file = 'main.clb') {
@@ -531,6 +531,13 @@ class Parser {
       }
       case 'render': { this.next(); const s = this.node('Render', t, { page: this.name('a page name') }); this.endLine(); return s; }
       case 'click': { this.next(); const s = this.node('Click', t, { label: this.expr() }); this.endLine(); return s; }
+      case 'upload': {
+        if (!this.is('string', 1)) break;
+        this.next();
+        const s = this.node('UploadInto', t, { value: this.expr() });
+        this.word('into', 'Write `upload "cat.png" into "Photo"` (the label of the upload field).');
+        s.target = this.expr(); this.endLine(); return s;
+      }
       case 'type': {
         this.next();
         const s = this.node('TypeInto', t, { value: this.expr() });

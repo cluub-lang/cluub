@@ -25,7 +25,8 @@ page Search at "/search"
 | `disabled` | condition | any (useful on `button`, `input`) | Disabled while the condition is truthy. |
 | `class` | expression | any | Adds CSS classes. |
 | `alt` | expression | any (useful on `image`) | Sets the `alt` attribute. |
-| `label` | expression | any (useful on `checkbox`, `input`, `select`, icon buttons) | Sets the accessible name (`aria-label`) read by screen readers. |
+| `label` | expression | any (useful on `checkbox`, `input`, `select`, `upload`, icon buttons) | Sets the accessible name (`aria-label`) read by screen readers. |
+| `accept` | text | `upload` | File types the picker offers, such as `"image/*"` or `".pdf,.docx"`. A hint for the browser, not a check. |
 | `style` | a word, or an expression | any | Adds a class from the theme: `primary`, `danger`, `ghost`, `muted`. |
 | `multiline` | none | `input` | Renders a `<textarea>` instead of `<input>`. |
 | `options` | list expression | `select` | The choices shown in the select. |

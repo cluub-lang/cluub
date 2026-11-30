@@ -11,6 +11,8 @@ description: Frontend standards for Cluub apps - pages, components, layouts, sta
 - Every page has `about` and a `title`, and uses the shared `layout`.
 - Pages for signed-in users get a guard after `at`: `for signed in else go to "/login"` or `for role "admin"`. It only hides the page; the api routes it calls need their own guards.
 
+- File inputs are `upload photo, label "Photo", accept "image/*"` bound to a state; send the state to an api `file` parameter and show images with `image photo.url, alt "..."`.
+
 ## Components (`ui/components/`)
 - Stateless and reusable: data comes in with `takes`, behaviour goes out with `action` callbacks (`takes onSave: action`).
 - Name them by what they show (`OrderCard`, `PriceTag`), not where they are used.
