@@ -7,9 +7,10 @@ import { runTests } from '../runtime/testing.js';
 import { createAI } from '../runtime/ai.js';
 
 // Node's fetch keeps idle sockets to earlier test servers; when a new server reuses the port, the
-// first request can hit a stale socket and fail with ECONNRESET. That request never arrived, so retry once.
+// first request can hit a stale socket and fail (ECONNRESET, or "other side closed" in Node 22's fetch).
+// That request never arrived, so retry once.
 const httpFetch = async (...a) => {
-  try { return await fetch(...a); } catch (e) { if (e.cause?.code === 'ECONNRESET') return fetch(...a); throw e; }
+  try { return await fetch(...a); } catch (e) { if (['ECONNRESET', 'UND_ERR_SOCKET'].includes(e.cause?.code)) return fetch(...a); throw e; }
 };
 
 const MODEL = 'model Item\n  title: text, required\n  qty: number = 1\n\nstore Items holds Item\n';
