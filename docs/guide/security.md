@@ -113,16 +113,17 @@ Values are checked when a model is created, when an api receives parameters and 
 * **AI prompt injection.** User text you interpolate into a prompt can try to steer the model. Prefer `as Model` or `as one of [...]`: the reply is validated against your model or list, so a manipulated answer still has to fit the shape.
 * **`cluub make` sends your code to the AI provider:** every `.clb` file in the project plus `LANGUAGE.md`. It doesn't send `.env`. Files are written only when the result compiles, only `.clb` files, and never paths containing `..` or absolute paths.
 * **Crashes.** The server has no automatic restart. Run it under a supervisor (systemd `Restart=always`, Docker `--restart`).
-* **No dependency risk:** Cluub and its output have zero npm dependencies, so there is no third-party supply chain to audit.
+* **Uploaded files are unlisted, not private.** Anyone with a file's address can open it; don't use uploads for private documents ([Uploaded files](/guide/deployment#uploaded-files)).
+* **Little dependency risk:** Cluub and its output have zero npm dependencies. Packages you `import from npm` in a client are your own supply chain to review.
 
 ## Checklist before going live
 
 1. `cluub build`, then `cluub start` or `node dist/start.mjs`. Never `cluub dev`.
 2. TLS and gzip in a reverse proxy. `rateLimit`, plus `aiLimit` and `aiBudget` if the app calls AI with your key.
-3. Authentication in front of the app if the data isn't public.
+3. `for signed in` / `for role` on every api route with private data, `CLUUB_SECRET` set (32+ random characters), and `CLUUB_URL` set if you use Google, GitHub, Microsoft or Okta sign-in.
 4. Secrets in environment variables (they override `.env`). Never commit `.env`; it's in `.gitignore` by default.
 5. A supervisor that restarts the process.
-6. Backups of `storage/`.
+6. Backups of `storage/` (JSON, SQLite and uploaded files) or of your PostgreSQL database and S3 bucket.
 7. Review what each api returns and what each `fail` message says. Both reach the browser.
 
 ## See also

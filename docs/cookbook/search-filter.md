@@ -154,7 +154,7 @@ test "the page searches on the server and narrows instantly"
 ## Variations and pitfalls
 
 * **Search-as-you-type against the server.** `input query, placeholder "Search products", on input search` calls the server on every keystroke (the input stays bound to `query`). Cluub has no debounce, so that's one request per key; it's fine for small apps, but for anything bigger prefer `on enter` or a button, plus the view-level `.where` for instant feedback.
-* **Large catalogs.** `Products.where(...)` loads every item and filters in memory. That's fine for JSON-file and in-memory stores (hundreds to a few thousand items). Database stores are on the [roadmap](/reference/roadmap).
+* **Large catalogs.** `Products.where(...)` loads every item and filters in memory. That's fine for JSON-file and in-memory stores (hundreds to a few thousand items). With SQLite or PostgreSQL, simple conditions run in the database; add `index on category` for speed ([Queries and indexes](/reference/store#queries-and-indexes)). A `has` search on text still reads every row the index can't rule out.
 * **Combine with paging.** Return a page of results instead of the whole list; see [Pagination in a service](/cookbook/pagination).
 * **Search several fields:** `Products.where(p => p.name has words or p.category has words)`.
 * **Remember the search in the URL?** Pages can't read the query string yet; only path parameters (`/shop/{category}`) are available by name.

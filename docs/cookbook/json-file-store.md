@@ -167,9 +167,9 @@ cluub start                    # ...and still on the page
 ## Variations and pitfalls
 
 * **Adding a field is safe if it has a default** (`tags: list of text = []`) or is optional (`location: text?`): old items get the default when the file loads.
-* **Removing or renaming a field breaks loading.** Items in the file still have the old field, so the server refuses to start with *Could not load storage/entries.json for store Entries: Entry has no field "…"*. Edit the JSON (remove or rename the key in every item) before you start the new version. The same happens if you add a new `required` field without a default, or tighten a rule that old items break.
+* **Removing or renaming a field breaks loading** unless you say how to upgrade. Items in the file still have the old field, so the server refuses to start with *Could not load storage/entries.json for store Entries: Entry has no field "…"*. Add an `upgrade` block to the store (`rename old to new`, `remove old`, `fill newField with value`); it updates the file once and keeps a backup. See [Upgrades](/reference/store#upgrades).
 * **Don't edit the file while the server runs.** The server reads it once at startup and overwrites it on the next change.
-* **Small data only.** The whole file is rewritten on every change and kept in memory. That's great for hundreds or a few thousand items and a handful of users; for more, database stores are on the [roadmap](/reference/roadmap). Swapping will only mean changing this one line.
+* **Small data only.** The whole file is rewritten on every change and kept in memory. That's great for hundreds or a few thousand items and a handful of users; for more, use [SQLite](/reference/store#sqlite-stores) or [PostgreSQL](/reference/store#postgresql-stores). Swapping means changing only this one line.
 * **One server process.** Two servers writing the same file will overwrite each other's changes.
 * **Seeding.** There's no startup hook. Seed in a service action when `Entries.count() is 0`, as in [Search and filtering](/cookbook/search-filter).
 

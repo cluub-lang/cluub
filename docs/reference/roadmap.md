@@ -6,8 +6,8 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 | Area | Status |
 |---|---|
-| Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~3,300 lines) | ✅ |
-| Models with validation, stores (memory, JSON file, SQLite), clients | ✅ |
+| Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~6,300 lines) | ✅ |
+| Models with validation, stores (memory, JSON file, SQLite, PostgreSQL), clients | ✅ |
 | Services, typed and validated APIs, dependency injection | ✅ |
 | Pages, components, layouts, reactive state, routing, toasts | ✅ |
 | Enforced folder structure, layer rules, naming rules | ✅ |
@@ -34,14 +34,14 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
 | `cluub make` (AI writes code, compiler-checked repair loop) | ✅ (built; needs an AI key to run) |
-| CLI: new, dev (live reload), check, test, build, start, errors | ✅ |
+| CLI: new, dev (live reload), check, test, build, start, errors, explain, ai, make, ci | ✅ |
 | Docs with playground | ✅ |
 
 ## Known limits
 
 * **Type checking is partial.** Names, dependencies, fields in model construction, call arguments and layers are checked at compile time; values are checked at runtime boundaries (models, apis). Full type inference is next.
 * **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
-* Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
+* Stores are memory, JSON files, SQLite or PostgreSQL. JSON and SQLite stores (and rate limits and live updates) assume one server process; MySQL and MongoDB are not supported.
 * Components are stateless by design; page state covers most needs.
 * Auth covers passwords, Google, GitHub, Microsoft and Okta sign-in, sessions and role guards on apis and pages; no SAML yet. Uploaded files can be opened by anyone with their address.
 
@@ -52,7 +52,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 1. **Cluub UI kit**: accessible, themeable ready-made components in the spirit of MUI, Chakra and shadcn/ui: data table (sort, filter, paginate), modal, drawer, tabs, menu, toast, date picker, autocomplete, file upload, charts, form builder with field errors.
 2. **Component state** and slots for custom components.
 3. **Styling options**: design tokens, multiple themes, optional Tailwind-style utility classes, CSS modules.
-4. Routing extras: nested routes, route guards, query parameters, code splitting.
+4. Routing extras: nested routes, query parameters in pages, code splitting (route guards are done: `page Admin ... for role "admin"`).
 
 ### Data
 5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes and transactions are done; next seeding and backups.
@@ -68,15 +68,15 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 
 ### Security
 13. **Authentication and authorization**: sessions, passwords, password reset, api and page guards, and Google, GitHub, Microsoft and Okta sign-in are done; next SAML and permissions declared in the language.
-14. CSRF tokens for cookie sessions, rate limiting, request size and timeout policies, configurable CORS.
+14. CSRF tokens for cookie sessions, request timeout policies and configurable CORS (rate limiting, AI limits and request and upload size limits are done).
 15. Secrets from cloud vaults (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager); audit logging.
 16. Security hardening: independent security audit, threat model, signed releases and npm provenance, SBOM, dependency-free supply chain kept by policy.
 
 ### Operations
 17. ~~**Docker**: `cluub build --docker` (multi-stage, non-root image) and generated `docker-compose.yml`~~ ✅ done; next: a Compose service for the chosen database.
-18. **CI/CD**: generated GitHub Actions / GitLab CI / Azure Pipelines that run `cluub check`, `cluub test` and deploy.
+18. **CI/CD**: `cluub ci` writes GitHub Actions and GitLab CI pipelines (done); next Azure Pipelines and a deploy step.
 19. **Cloud deploy**: `cluub deploy` targets for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart).
-20. Observability: structured logs, health and readiness routes, metrics (Prometheus/OpenTelemetry), tracing.
+20. Observability: structured logs, a readiness route, metrics (Prometheus/OpenTelemetry), tracing (the `/health` route is done).
 21. Performance: streaming AI replies and live updates over WebSockets are done; next clustering (with live updates across processes), caching, background jobs and scheduled tasks.
 
 ### AI
@@ -91,8 +91,8 @@ Cluub's compiler sees the whole app (pages, APIs, data and AI) at once, so it ca
 25. **Compiled reactivity**: replace the virtual DOM with code that updates exactly the DOM nodes that depend on each piece of state, in the style of Svelte and Solid.
 26. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML; only interactive parts load scripts.
 27. **Automatic caching**: read-only service actions are cached and the cache is cleared when the stores they read change.
-28. **Automatic indexes and request batching**: indexes are created from the queries in the code, and several small API calls from one page are merged into one round trip.
-29. **Fast AI**: streaming replies by default, caching of repeated questions, independent `ask ai` calls run in parallel, and model routing (simple tasks to a fast, cheap model; hard ones to a larger model).
+28. **Automatic indexes and request batching**: indexes are created from the queries in the code (today you add them with `index on`), and several small API calls from one page are merged into one round trip.
+29. **Fast AI**: streaming replies by default (`stream ai` exists today), caching of repeated questions, independent `ask ai` calls run in parallel, and model routing (simple tasks to a fast, cheap model; hard ones to a larger model).
 30. **Fast development loop**: incremental compilation and hot updates that keep page state.
 31. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later, an optional native backend through WebAssembly.
 32. **Public benchmarks**: Cluub in the js-framework-benchmark and TechEmpower benchmarks, and a "same app" comparison with Next.js, NestJS + React and SvelteKit (page load, JavaScript size, requests per second, build time, lines of code), run in CI on every release so speed never silently gets worse.

@@ -26,9 +26,11 @@ Cluub files end in **`.clb`**, the command is **`cluub`**, the code lives at **[
 |---|---|
 | React / Vue + router + state lib | `page`, `component`, `layout`, `state` |
 | Express / Fastify + validation | `api` with typed, validated parameters |
-| ORM / repository layer | `store` (memory or file today, databases on the roadmap) |
+| ORM / repository layer + migrations | `store` in memory, a JSON file, SQLite or PostgreSQL, with indexes, transactions and `upgrade` steps |
 | Axios / fetch wrappers | `client` (network layer) |
-| OpenAI / Anthropic SDKs | `ask ai` for Claude, OpenAI, Gemini and Ollama |
+| OpenAI / Anthropic SDKs | `ask ai` (typed answers, tools, streaming) for Claude, OpenAI, Gemini and Ollama |
+| Passport / NextAuth | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in, guards on apis and pages |
+| Multer + S3 SDK, Nodemailer, Socket.IO | `upload` and `file`, `send email`, `when "Orders" changes` |
 | Jest / Vitest / Playwright | `test`, plus automatically generated tests |
 | Docs for non-developers | `cluub explain --for po|ba|qa|dev` |
 

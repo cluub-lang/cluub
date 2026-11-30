@@ -31,9 +31,12 @@ features:
   - icon: 🎯
     title: Errors that teach
     details: Every error has a code, an exact location and a fix. "Did you mean heading?" "Pages talk to the backend only through an api."
+  - icon: 🔋
+    title: Batteries included
+    details: "Sign-in (passwords, Google, GitHub, Microsoft, Okta), SQLite and PostgreSQL with transactions, file uploads, email, live updates and Docker, all without a single dependency."
   - icon: ⚡
     title: Tiny and fast
-    details: No npm install for your app. A project compiles in a few milliseconds to plain JavaScript that runs in any browser and in Node.
+    details: Zero dependencies in Cluub and in what it generates. A project compiles in a few milliseconds to plain JavaScript that runs in any browser and in Node.
 ---
 
 ## A full-stack feature in one screen
@@ -69,3 +72,5 @@ page Home at "/"
 ```
 
 That is a validated data model, a JSON-file database, business rules, a typed REST endpoint and a reactive page. Run `cluub test` and Cluub writes and runs the tests for all of it.
+
+Swap `saved in "storage/todos.json"` for `saved in sqlite "storage/app.db"` or `saved in postgres env.DATABASE_URL` and nothing else changes. Add `for signed in` to the api, `when "Todos" changes` to the page, or `ask ai` to the service when you need them.

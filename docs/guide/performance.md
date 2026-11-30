@@ -122,7 +122,7 @@ api TodoApi at "/api/todos"
 
 Use `Todos.count()` rather than `Todos.all().count`: `count()` reads the store's size directly, while `all()` copies every record first.
 
-**Keep the file store small, or move hot data to memory.** A store without `saved in` never touches the disk. For data that grows without limit (logs, chat history), clear or archive old records. Database stores are on the [roadmap](/reference/roadmap).
+**Keep the file store small, or move hot data to memory.** A store without `saved in` never touches the disk. For data that grows without limit (logs, chat history), clear or archive old records, or move the store to [SQLite or PostgreSQL](/reference/store), where `where` runs in the database and `index on` keeps it fast.
 
 **Cache AI results.** An AI call takes seconds and costs money. Store the answer and check for it before you ask again.
 

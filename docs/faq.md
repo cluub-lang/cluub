@@ -88,19 +88,26 @@ No. Components are stateless by design (`takes` only, no `state`, no `uses`), an
 
 ### Can I use npm packages?
 
-No. Cluub has no `import` statement, and a project has no `package.json`. The toolchain and the generated code have zero dependencies. To use outside functionality, call it over HTTP with a [`client`](/reference/client) from a service, or run it as a separate service your Cluub app calls.
+Yes, through a `client`: `import slugify from npm "slugify"` plus a typed `extern` function makes a package callable from services, with its arguments and results checked like any other call. Install the package with `npm install` as usual. Cluub itself and the code it generates still have zero dependencies. See [Using npm packages](/cookbook/npm-packages).
 
 ### Does it support databases?
 
-Not yet. Stores are in memory or saved to a JSON file (`saved in "storage/x.json"`). File stores keep all records in memory and rewrite the file on every write, which is fine for small apps and prototypes but not for high write volume or several server processes. Postgres and SQLite stores with generated migrations are on the [roadmap](/reference/roadmap). Services only talk to the store interface (`all`, `get`, `add`, ...), so changing the store later shouldn't touch service code.
+Yes. A store can live in memory, in a JSON file, in SQLite (`saved in sqlite "storage/app.db"`, built into Node 22.13+) or in PostgreSQL (`saved in postgres env.DATABASE_URL`), with no packages to install. Simple `where` conditions run in the database, `index on` and `unique on` add indexes, `transaction` blocks make changes all or nothing, and `upgrade N` blocks update saved rows when a model changes. Services only talk to the store interface (`all`, `get`, `add`, ...), so switching from a JSON file to PostgreSQL is a one-line change. See [store](/reference/store).
 
 ### Does it support authentication?
 
-No. There are no sessions, logins, roles or cookie access in 0.1, so every api route is public. Put authentication in front of the app with a reverse proxy or an SSO gateway. See [Security](/guide/security#no-authentication-sessions-or-roles). Auth (`page Admin at "/admin" for role "admin"`) is on the roadmap.
+Yes. Passwords (`hashPassword` / `checkPassword`), signed session cookies (`sign in`, `sign out`, `user`), sign-in with Google, GitHub, Microsoft and Okta (`oauth google at "/google"`), password reset links (`makeToken` / `checkToken` and `send email`), and guards on apis and pages (`for signed in`, `for role "admin"`). See [Sign-in and roles](/guide/auth). SAML isn't supported; put a gateway in front for that.
 
-### File uploads, websockets, streaming AI replies?
+### File uploads, live updates, streaming AI replies, email?
 
-Not supported yet. Request bodies are JSON only, up to 1,000,000 bytes, sent with `Content-Type: application/json`.
+All built in:
+
+* **Uploads:** a `file` type and an `upload` field, stored on disk or in S3-compatible storage ([`upload`](/reference/view-elements#upload)).
+* **Live updates:** `when "Orders" changes` on a page, over a built-in WebSocket ([Live updates](/reference/page#live-updates)).
+* **Streaming AI:** `stream ai` in a service and `stream Api.route(...) into state` in a page ([Streaming](/reference/ask-ai#streaming-stream-ai)).
+* **Email:** `send email` through Resend, Postmark or SMTP ([`send email`](/reference/statements#send-email)).
+
+Api request bodies are still JSON only, up to 1,000,000 bytes; files go through the upload route instead.
 
 ### Can I call my existing REST API?
 
@@ -162,7 +169,7 @@ It's compiled before anything is written. Files are only written if the whole pr
 * **Backend values:** `log value` in a service prints `[log] ...` in the server terminal.
 * **Frontend values:** `log value` in a page action prints to the browser console.
 * **Server errors:** the server terminal always prints the full error. `cluub dev` also shows it in the toast and prints stack lines.
-* **Generated code:** read `dist/server.js` and `dist/public/_cluub/app.client.js`. They're readable JavaScript. Errors point there, not to `.clb` lines (source maps are planned).
+* **Generated code:** read `dist/server.js` and `dist/public/_cluub/app.client.js`. They're readable JavaScript, but errors name your `.clb` file and line (server log, toasts in `cluub dev`, failed tests), and the browser's dev tools show the `.clb` files through a source map.
 * **CLI failures:** `CLUUB_DEBUG=1 cluub build` prints the stack trace.
 
 There is no step debugger integration yet.
@@ -197,9 +204,9 @@ No. One project builds one app with one `app` declaration (a second one is error
 
 No. It's a **beta (0.1.0-beta.1)**. The compiler, runtime and CLI work end to end, and the templates pass their tests, but:
 
-* there's no auth, no database and no rate limiting,
-* runtime errors point to generated JavaScript,
+* the language and runtime are young, so expect changes before 1.0,
 * type checking is partial (values are checked at runtime boundaries),
+* rate limits and live updates work within one server process (no clustering yet),
 * the server has no automatic restart, compression or HTTPS. Run it behind a proxy and a process manager ([Deployment](/guide/deployment)).
 
 Use it for prototypes, internal tools and learning. If you deploy, follow the checklist in [Security](/guide/security#checklist-before-going-live).

@@ -277,7 +277,7 @@ page OrderDetail at "/orders/{id}"
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
 * **No query string access.** The query string is ignored when matching, and there is no built-in way to read it.
 * **Page order matters** when two paths could match the same URL (for example `/orders/new` and `/orders/{id}`): the first declared page wins. Across files, the order depends on the order the compiler reads them, so avoid overlapping paths or keep such pages in one file.
-* **No guards, redirects, nested routes or lazy loading.** There is no authentication.
+* **No nested routes or lazy loading.** Guards and their redirects are covered in [Guards](#guards).
 * **`title` sets the tab title in the browser only**; it is not rendered on the page.
 * **Concurrent actions are not cancelled.** Clicking twice runs the action twice; use a `saving` state and `disabled` as in Example 2.
 * **State types are not enforced** at runtime.

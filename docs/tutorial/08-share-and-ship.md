@@ -218,7 +218,7 @@ Some ideas to keep going, using only what you've learned:
 - **Restyle it.** Add a `theme.css` with your colors (see [Pages & components](/guide/frontend#look-and-feel)).
 - **Let AI do it.** Try `cluub make "add a reopen button to the ticket detail page"`. The AI gets the language reference and your project, and Cluub only writes the files if the whole project still compiles. Then run `cluub test`.
 
-A few things are deliberately not in this tutorial because Cluub 0.1 doesn't have them yet: user accounts and login (anyone who can open the queue can resolve tickets, so keep it on an internal network), a database other than JSON files, and file uploads such as screenshots on tickets. Check the [roadmap](/reference/roadmap) for what's coming.
+A few things are deliberately left out of this tutorial to keep it short: user accounts and login (anyone who can open the queue can resolve tickets, so keep it on an internal network or add [sign-in](/guide/auth)), a real database ([SQLite or PostgreSQL](/reference/store) is a one-line change to the store), screenshots on tickets ([uploads](/reference/view-elements#upload)), and a queue that updates by itself ([live updates](/reference/page#live-updates)).
 
 To go deeper, read the [language reference](/reference/language), the guides on [models & data](/guide/data), [services & APIs](/guide/backend), [pages & components](/guide/frontend) and [AI](/guide/ai), or start a new project with `cluub new my-app` and see how the `app` template does things.
 

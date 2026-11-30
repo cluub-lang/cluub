@@ -223,8 +223,8 @@ test "sold out is shown on the page, not as a toast"
 * **`fail` stops the action.** Reset loading flags *before* `fail` in a page, or the button stays disabled (see [Loading and empty states](/cookbook/loading-empty-states)).
 * **Don't catch and ignore.** An empty `catch` hides bugs. At least `log problem.message`.
 * **Your own messages reach users; automatic details stay in the log.** Everything you write yourself (`require`, model rule messages, `fail "…"` with any status, including 503) is shown to users as written. Automatic problems are different: in production, an outside API failure shows *"An outside service is not available right now. Please try again."*, an AI failure *"The AI service is not available right now. Please try again."*, and a bug *"Something went wrong on the server."*, with the full details in the server log. With `cluub dev` and in tests you see the real message.
-* **No transactions.** JSON and memory stores don't roll back. If two writes must happen together, do every check first and write last, as `book` does.
-* **Runtime errors point at generated JavaScript**, not your `.clb` line, for now; source maps are on the [roadmap](/reference/roadmap).
+* **Writes that belong together** go in a [`transaction`](/reference/statements#transaction) block, so a failure undoes them all. Doing every check first and writing last, as `book` does, is still a good habit.
+* **Runtime errors name your `.clb` line** in the server log, in failed tests and (in `cluub dev`) in the toast; see [Source locations](/reference/runtime-errors#source-locations).
 
 ## See also
 

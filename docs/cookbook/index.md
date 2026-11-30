@@ -56,4 +56,4 @@ Each recipe was built as a real project (`cluub new … --template blank`, then 
 * Create a project with `cluub new my-app --template blank` and add the files from a recipe. Delete the template's `ui/pages/home.clb` if the recipe has its own page at `/`.
 * Recipes that use AI run their tests **without a key**: in tests, `ask ai` returns `"AI reply to: …"`, `as one of` returns the first option, and `as Model` returns a valid sample. To use a real model, copy `.env.example` to `.env` and add a key (see [AI](/guide/ai)).
 * Clients never reach the network in tests; they return `nothing`. The [external API recipe](/cookbook/external-api) shows how to test around that.
-* Things Cluub doesn't have yet (auth and sessions, databases, file uploads, component state, debounce, streaming) are noted in the recipes where they matter, with the closest honest approach. See [Status & roadmap](/reference/roadmap).
+* Things Cluub doesn't have (component state, debounce, query strings in pages) are noted in the recipes where they matter, with the closest honest approach. See [Status & roadmap](/reference/roadmap).

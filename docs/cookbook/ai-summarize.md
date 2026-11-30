@@ -192,7 +192,7 @@ test "the page shows the summary"
 * **Choose a provider per call:** `ask ai "…" using "ollama:llama3.2"` keeps private text on your machine; `using "openai"` uses `OPENAI_API_KEY`.
 * **Summaries vanish on restart** because the store is in memory. Add `saved in "storage/summaries.json"`; see [Persisting data to a JSON file](/cookbook/json-file-store).
 * **Very long documents.** Models have input limits, and 20,000 characters is a conservative cap. For longer texts, split them into parts with a loop, summarize each part, then summarize the summaries.
-* **No streaming yet.** The reply arrives all at once; the spinner covers the wait. Streaming replies are on the [roadmap](/reference/roadmap).
+* **Streaming.** Here the reply arrives all at once and the spinner covers the wait. To show it as it is written, return `stream ai ...` from the service and use `stream Api.route(...) into summary` in the page; see [Streaming](/reference/ask-ai#streaming-stream-ai).
 * **Prompt injection.** Pasted text can contain instructions ("ignore the above…"). Keep the system prompt firm, don't give the summarizer any power beyond producing text, and show the result as text (Cluub never renders it as HTML).
 
 ## See also

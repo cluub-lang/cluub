@@ -325,10 +325,10 @@ test "counting"
 
 ## Edge cases & limits
 
-* **The whole store lives in memory**, and `saved in` rewrites the whole file on every change. This suits prototypes and small apps (thousands of items), not large or shared data. There is no database driver yet.
-* **One process only.** Two servers writing the same file will overwrite each other. There are no transactions or locks.
-* **No queries beyond `where`.** No sorting, paging or indexes; use list helpers such as `.sortBy(x => ...)` on the result.
-* **`where` runs your condition on copies of every item**, so cost grows with store size.
+* **Memory and JSON stores keep everything in memory**, and `saved in "x.json"` rewrites the whole file on every change. This suits prototypes and small apps (thousands of items); use [SQLite](#sqlite-stores) or [PostgreSQL](#postgresql-stores) for more.
+* **One process per JSON or SQLite file.** Two servers writing the same JSON file overwrite each other. PostgreSQL is safe with several processes.
+* **No sorting or paging in the database.** `where` runs simple conditions in SQLite and PostgreSQL ([Queries and indexes](#queries-and-indexes)); sort and page the result with list helpers such as `.sortBy(x => ...)` and `.take(n)`.
+* **In memory and JSON stores, `where` runs your condition on copies of every item**, so cost grows with store size.
 * **`clear()` restarts ids at 1**, which can reuse ids that other data still refers to.
 * **Records loaded from a file must still match the model.** Adding a `required` field to a model can stop the server from starting until old records are fixed.
 * **`update` cannot remove a field**; pass `nothing` for optional fields instead.

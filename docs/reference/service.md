@@ -217,7 +217,7 @@ In tests the AI is fake: `as one of [...]` returns the first option, so the tick
 * **No visibility control.** Every action can be called by any api or service that `uses` the service.
 * **A later action with the same name** is reported as E115, but if you ignore that, the last definition is the one that runs.
 * **No background jobs, schedules or events.** Actions run only when called.
-* **No transactions.** If an action adds to one store and then fails, the first change stays.
+* **Changes aren't grouped by themselves.** If an action adds to one store and then fails, the first change stays, unless both are inside a [`transaction`](/reference/statements#transaction) block.
 * **Each `fail` or `require` stops the action** at once; there is no way to collect several messages.
 * **Fields of `nothing`** (`customer.name` when `customer` is `nothing`) throw a JavaScript error that becomes a 500. Use `find` and check `is nothing`, or `get` to get a clean 404.
 

@@ -145,42 +145,11 @@ The report lists the number of hand-written and generated tests, every test name
 
 `cluub test` exits with **code 1** if the project doesn't compile or any test fails, and **0** otherwise. `cluub check` exits 1 on errors, while warnings and suggestions don't fail it. `cluub build` exits 1 on errors.
 
-A typical pipeline: `cluub check` → `cluub test` → `cluub build`, plus optionally `cluub explain --for qa` as an artifact. Cluub isn't published to npm yet, so CI has to get the toolchain from its source repository.
+A typical pipeline: `cluub check` → `cluub test` → `cluub build`, plus optionally `cluub explain --for qa` as an artifact.
 
-This GitHub Actions workflow is an **example we haven't run**. Replace `your-org/cluub` with wherever your team keeps the Cluub source:
+`cluub ci` writes that pipeline for you: a GitHub Actions workflow (`.github/workflows/cluub.yml`), or a `.gitlab-ci.yml` with `--gitlab`. It installs the project's dependencies (including `@cluub-lang/cluub`) and runs check, test and build, plus a Docker build when the project has a Dockerfile. See [`cluub ci`](/reference/cli).
 
-```yaml
-# .github/workflows/test.yml
-name: test
-on: [push, pull_request]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Get the Cluub toolchain
-        uses: actions/checkout@v4
-        with:
-          repository: your-org/cluub
-          path: .cluub            # folders starting with "." are not compiled
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - run: npm install -g ./.cluub
-      - run: cluub check
-      - run: cluub test
-      - run: cluub build
-      - run: cluub explain --for qa --out qa-overview.md
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: qa-overview
-          path: qa-overview.md
-```
+Tests that use recorded AI replies (`tests/ai-replies.json`, from `cluub test --record-ai`) run the same way in CI, without a key.
 
 Whether to commit `tests/generated/` is up to you: CI regenerates it anyway. Committing it makes behavior changes show up in code review (a new rule appears as a new test).
 

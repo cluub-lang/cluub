@@ -1,6 +1,6 @@
 # Install & first app
 
-You need **Node.js 18 or newer** (check with `node --version`). Cluub has no other dependencies.
+You need **Node.js 18 or newer** (check with `node --version`); SQLite stores need Node 22.13 or newer. Cluub has no other dependencies.
 
 ## Create a project
 

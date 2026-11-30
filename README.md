@@ -46,6 +46,18 @@ page Home at "/"
 
 A validated model, a JSON-file database, business rules, a typed REST endpoint and a reactive page. `cluub test` writes and runs the tests for all of it.
 
+## What's built in
+
+No packages to install, for you or for Cluub:
+
+| | |
+|---|---|
+| **Data** | stores in memory, a JSON file, SQLite or PostgreSQL; `where` runs in the database, `index on`, `unique on`, `transaction` blocks, `upgrade` steps when a model changes |
+| **Sign-in** | passwords and sessions, Google, GitHub, Microsoft and Okta sign-in, password reset links, `for signed in` / `for role "admin"` on apis and pages |
+| **AI** | `ask ai` with typed answers (`-> Model`), tools (`with tools Service.action`), streaming (`stream ai`), usage limits; Claude, OpenAI, Gemini, Ollama; recorded replies for tests |
+| **App features** | file uploads (disk or S3), email (Resend, Postmark, SMTP), live updates over WebSockets, npm packages through typed `client` functions |
+| **Shipping** | generated tests, `cluub ci` (GitHub Actions, GitLab CI), `cluub build --docker`, `/health`, rate limits, source maps back to `.clb` lines |
+
 ## Get started
 
 ```bash
@@ -55,7 +67,7 @@ npm install
 npm run dev
 ```
 
-Or install the command globally: `npm install -g @cluub-lang/cluub`, then `cluub new my-app`. Requires Node.js 18+.
+Or install the command globally: `npm install -g @cluub-lang/cluub`, then `cluub new my-app`. Requires Node.js 18+ (22.13+ for SQLite stores).
 
 ## Bring your own AI key
 
