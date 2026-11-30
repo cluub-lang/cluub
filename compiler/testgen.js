@@ -109,7 +109,7 @@ function breakRequire(cond, params, models) {
 function usesStoreLookup(body) {
   const s = JSON.stringify(body, (k, v) => (k === 'ref' ? (v?.kind === 'dep' ? { dep: v.decl.kind } : undefined) : k === 'decl' || k === 'action' ? undefined : v));
   // Also skips actions that depend on who is signed in (`user`, `sign in`, `checkPassword`).
-  return /"prop":"(get|update|remove)"/.test(s) || /"kind":"(Fail|SignIn|SignOut)"/.test(s) || /"dep":"Client"/.test(s) || /"name":"(user|checkPassword)"/.test(s);
+  return /"prop":"(get|update|remove)"/.test(s) || /"kind":"(Fail|SignIn|SignOut|SendEmail)"/.test(s) || /"dep":"Client"/.test(s) || /"name":"(user|checkPassword)"/.test(s);
 }
 
 function serviceTests(d, models) {

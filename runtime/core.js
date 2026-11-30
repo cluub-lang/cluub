@@ -143,6 +143,26 @@ export async function oauthFinish(provider, { env, secret, redirectUri, query, c
   return { provider, id: String(u.id), email: e ? String(e.email) : null, name: u.name || u.login || null, picture: u.avatar_url || null };
 }
 
+// ---------- link tokens (makeToken / checkToken), e.g. for password reset and email confirmation ----------
+// A token names a purpose, an id and an expiry, signed with CLUUB_SECRET. `bind` (say, the current password
+// hash) is part of the signature but not of the token, so changing it makes earlier tokens invalid.
+export async function makeToken(secret, purpose, id, minutes = 60, bind = '') {
+  if (!secret) throw new CluubRuntimeError('Tokens need CLUUB_SECRET to be set.', 500);
+  if (id === null || id === undefined || id === '') throw new ValidationError('makeToken needs an id, such as account.id');
+  const body = b64u(enc.encode(JSON.stringify({ p: String(purpose), id: String(id), exp: Date.now() + Number(minutes) * 60000 })));
+  return `${body}.${await hmac(secret, `${body}|${bind ?? ''}`)}`;
+}
+const tokenBody = (token) => { try { return JSON.parse(new TextDecoder().decode(unb64u(String(token).split('.')[0]))); } catch { return null; } };
+export async function checkToken(secret, token, purpose, bind = '') {
+  if (!secret || typeof token !== 'string') return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig || !sameText(await hmac(secret, `${body}|${bind ?? ''}`), sig)) return null;
+  const t = tokenBody(token);
+  return t && t.p === String(purpose) && t.exp > Date.now() ? t.id : null;
+}
+// The id inside a token, NOT checked: only for looking up what to pass as `bind` to checkToken.
+export const tokenId = (token) => (typeof token === 'string' ? tokenBody(token)?.id ?? null : null);
+
 export async function signSession(user, secret) {
   const body = b64u(enc.encode(JSON.stringify({ id: user.id, role: user.role, exp: Date.now() + SESSION_DAYS * 86400000 })));
   return `${body}.${await hmac(secret, body)}`;
@@ -212,7 +232,7 @@ export const B = {
   random: (min = 0, max = 1) => Math.floor(Math.random() * (max - min + 1)) + min,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   hasAiKey: () => !!aiKeyStore.get(),
-  hashPassword, checkPassword,
+  hashPassword, checkPassword, tokenId,
 };
 
 // ---------- models ----------
@@ -808,6 +828,21 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
     return run();
   };
   R.authSecret = env.CLUUB_SECRET || null;
+  R.makeToken = (purpose, id, minutes, bind) => makeToken(R.authSecret, purpose, id, minutes, bind);
+  R.checkToken = (token, purpose, bind) => checkToken(R.authSecret, token, purpose, bind);
+  // The app's public address: CLUUB_URL, else the address of the current request.
+  R.appUrl = () => { const ctx = requestContext(); return String(env.CLUUB_URL || (ctx?.host ? `${ctx.proto || 'http'}://${ctx.host}` : 'http://localhost:3000')).replace(/\/+$/, ''); };
+  // `send email`: checked here, delivered by R.mailer (node.js sets a real one; tests keep R.outbox).
+  R.outbox = [];
+  R.mailer = async (m) => { R.outbox.push(m); };
+  R.email = async ({ to, subject, text }) => {
+    to = String(to ?? '').trim(); subject = String(subject ?? ''); text = String(text ?? '');
+    if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(to)) throw new ValidationError(`"${to}" is not an email address`, 'to');
+    if (/[\r\n]/.test(subject)) throw new ValidationError('An email subject must be one line', 'subject');
+    if (!subject.trim()) throw new ValidationError('An email needs a subject', 'subject');
+    try { await R.mailer({ to, subject, text }); }
+    catch (e) { throw e instanceof CluubRuntimeError ? e : new CluubRuntimeError(e.message, e.status || 502, { code: e.code || 'email' }); }
+  };
   R.user = () => requestContext()?.user || null;
   R.signIn = (who) => {
     const ctx = requestContext();

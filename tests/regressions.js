@@ -154,6 +154,28 @@ service Bank
     return 0
 `;
 
+const RESET_APP = `model Account
+  email: email, required
+  passwordHash: text
+
+store Accounts holds Account
+  unique on email
+
+service PasswordService
+  uses Accounts
+  action requestReset(email: email)
+    let account = Accounts.where(a => a.email is email).first
+    if account is not nothing
+      let token = makeToken("reset", account.id, 30, account.passwordHash)
+      send email to account.email, subject "Reset your password", text "Open {appUrl}/reset/{token} within 30 minutes."
+  action resetPassword(token: text, password: text)
+    let account = Accounts.find(tokenId(token))
+    require account is not nothing and checkToken(token, "reset", account.passwordHash) is account.id, "This link has expired. Ask for a new one."
+    Accounts.update(account.id, {passwordHash: hashPassword(password)})
+  action ping(to: text, subject: text)
+    send email to to, subject subject, text "Hi"
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -488,6 +510,36 @@ test "transfer moves money or nothing"
   expect Bank.nested() is 7
   expect Accounts.count() is 4
 `,
+  'send email and password reset tokens': RESET_APP + `
+test "reset link works once"
+  let ada = Accounts.add(Account(email: "ada@example.com", passwordHash: hashPassword("old")))
+  PasswordService.requestReset("nobody@example.com")
+  expect sentEmails.count is 0
+  PasswordService.requestReset("ada@example.com")
+  expect sentEmails.count is 1
+  let mail = sentEmails.first
+  expect mail.to is "ada@example.com"
+  expect mail.subject is "Reset your password"
+  expect mail.text has "http://localhost:3000/reset/"
+  let token = mail.text.split("/reset/").last.split(" ").first
+  expect PasswordService.resetPassword("nonsense", "new") fails with "expired"
+  PasswordService.resetPassword(token, "new password")
+  expect checkPassword("new password", Accounts.get(ada.id).passwordHash)
+  expect PasswordService.resetPassword(token, "again") fails with "expired"
+
+test "tokens check purpose and expiry"
+  let t = makeToken("confirm", "7", 10)
+  expect checkToken(t, "confirm") is "7"
+  expect checkToken(t, "reset") is nothing
+  expect tokenId(t) is "7"
+  expect checkToken(makeToken("confirm", "7", -1), "confirm") is nothing
+
+test "bad addresses and subjects are refused"
+  expect PasswordService.ping("x", "Hi") fails with "not an email address"
+  expect PasswordService.ping("a@b.co", "Hi\\nBcc: evil@x.co") fails with "one line"
+  PasswordService.ping("a@b.co", "Fine")
+  expect sentEmails.count is 1
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -636,6 +688,9 @@ page Home at "/"
   'E126: index on a list field': ['E126', 'model A\n  tags: list of text\n\nstore As holds A\n  index on tags\n'],
   'E109: unique on an unknown field': ['E109', 'model A\n  x: text\n\nstore As holds A\n  unique on emial\n'],
   'E201: transaction in an api': ['E201', 'api A at "/a"\n  get x at "/"\n    transaction\n      return 1\n'],
+  'E201: send email from a page': ['E201', 'page P at "/"\n  action go()\n    send email to "a@b.co", subject "x", text "y"\n  view\n    button "Go", on click go\n'],
+  'E120: sentEmails outside a test': ['E120', 'service S\n  action a() -> number\n    return sentEmails.count\n'],
+  'E205: makeToken in the UI': ['E205', 'page P at "/"\n  state t = ""\n  action go()\n    t = makeToken("a", "1", 5)\n  view\n    text t\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -953,6 +1008,56 @@ test "npm functions"
       finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
     }
     results.every((r) => r.ok) ? ok(`transactions: rollback and isolation (${results.map((r) => r.label).join(', ')})`) : bad('transactions: rollback and isolation', JSON.stringify(results));
+  }
+  // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
+  // header encoding, and production without a provider.
+  {
+    const { createMailer, buildMessage } = await import('../runtime/email.js');
+    const net = await import('node:net');
+    const res = {};
+    const calls = [];
+    const fetchImpl = async (url, init) => { calls.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return { ok: true, status: 200, text: async () => '{}' }; };
+    const m = { to: 'ada@example.com', subject: 'Héllo', text: 'Line one\nLine two' };
+    await createMailer({ RESEND_API_KEY: 'rk', EMAIL_FROM: 'Shop <hi@shop.test>' }, { fetchImpl })(m);
+    await createMailer({ POSTMARK_TOKEN: 'pt', EMAIL_FROM: 'hi@shop.test' }, { fetchImpl })(m);
+    res.resend = calls[0].url === 'https://api.resend.com/emails' && calls[0].headers.authorization === 'Bearer rk' && calls[0].body.to[0] === 'ada@example.com' && calls[0].body.text === m.text;
+    res.postmark = calls[1].url === 'https://api.postmarkapp.com/email' && calls[1].headers['x-postmark-server-token'] === 'pt' && calls[1].body.TextBody === m.text;
+    const logged = [];
+    await createMailer({}, { dev: true, log: (x) => logged.push(x) })(m);
+    res.log = /Line two/.test(logged[0] || '') && /not sent/.test(logged[0] || '');
+    try { await createMailer({}, { dev: false })(m); } catch (e) { res.prod = /isn't set up/.test(e.message) && e.status === 503; }
+    const raw = buildMessage('Shöp <hi@shop.test>', m);
+    res.message = /^From: =\?UTF-8\?B\?.+\?= <hi@shop.test>\r\n/.test(raw) && raw.includes('Subject: =?UTF-8?B?') && raw.includes(Buffer.from('Line one\r\nLine two').toString('base64'));
+    // A tiny SMTP server on localhost (no TLS; Cluub allows a password without TLS only for localhost).
+    const seen = [];
+    const server = net.createServer((sock) => {
+      let data = false, buf = '';
+      sock.write('220 fake ESMTP\r\n');
+      sock.on('data', (d) => {
+        buf += d.toString();
+        let i;
+        while ((i = buf.indexOf('\r\n')) >= 0) {
+          const line = buf.slice(0, i); buf = buf.slice(i + 2);
+          if (data) { if (line === '.') { data = false; sock.write('250 queued\r\n'); } else seen.push(`DATA ${line}`); continue; }
+          seen.push(line);
+          if (/^EHLO/.test(line)) sock.write('250-fake\r\n250 AUTH PLAIN LOGIN\r\n');
+          else if (/^AUTH PLAIN/.test(line)) sock.write('235 ok\r\n');
+          else if (/^DATA/.test(line)) { data = true; sock.write('354 go\r\n'); }
+          else if (/^QUIT/.test(line)) { sock.write('221 bye\r\n'); sock.end(); }
+          else sock.write('250 ok\r\n');
+        }
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      await createMailer({ SMTP_URL: `smtp://user%40x:p%3Ass@127.0.0.1:${server.address().port}`, EMAIL_FROM: 'Shop <hi@shop.test>' })(m);
+      await new Promise((r) => setTimeout(r, 50));
+      res.smtp = seen.includes(`AUTH PLAIN ${Buffer.from('\0user@x\0p:ss').toString('base64')}`) && seen.includes('MAIL FROM:<hi@shop.test>') && seen.includes('RCPT TO:<ada@example.com>')
+        && seen.includes('DATA To: ada@example.com') && seen.includes('QUIT');
+    } catch (e) { res.smtpError = e.message; }
+    finally { server.close(); }
+    const good = res.resend && res.postmark && res.log && res.prod && res.message && res.smtp;
+    good ? ok('email: Resend, Postmark, SMTP with AUTH, dev log, encoded headers') : bad('email: Resend, Postmark, SMTP with AUTH, dev log, encoded headers', JSON.stringify({ ...res, seen: seen.slice(0, 12) }));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

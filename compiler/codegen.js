@@ -95,7 +95,8 @@ class Gen {
         if (cx.mode === 'page') return `api.${e.name}`;
         if (cx.mode === 'test') return `T.dep(${S(e.name)})`;
         return e.name;
-      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : `B.${e.name}`;
+      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : e.name === 'sentEmails' ? 'T.sentEmails()'
+        : e.name === 'appUrl' ? 'R.appUrl()' : ['makeToken', 'checkToken'].includes(e.name) ? `R.${e.name}` : `B.${e.name}`;
       default: return id(e.name);
     }
   }
@@ -125,7 +126,7 @@ class Gen {
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;
     if (c.kind === 'Member' && ['take', 'skip', 'reversed'].includes(c.prop) && !(c.obj.ref?.kind === 'dep')) return `__${c.prop}(${this.expr(c.obj, cx)}${args ? ', ' + args : ''})`;
     const callee = this.expr(c, cx);
-    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword'].includes(c.name)));
+    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken'].includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
   }
 
@@ -172,6 +173,7 @@ class Gen {
       case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
       // Inside a transaction block, return hands the value out of the block's function.
       case 'Return': return cx.tx ? `${pad}return { r: ${s.value ? E(s.value) : 'undefined'} };\n` : `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
+      case 'SendEmail': return `${pad}await R.email({ to: ${E(s.to)}, subject: ${E(s.subject)}, text: ${E(s.text)} });\n`;
       case 'Transaction': {
         const n = `__tx${this.txN = (this.txN || 0) + 1}`;
         const inner = { ...cx, tx: (cx.tx || 0) + 1 };

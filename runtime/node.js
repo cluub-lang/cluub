@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
+import { createMailer } from './email.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -226,10 +227,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
   // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
   // production refuses to start without it when the app signs users in.
+  R.mailer = createMailer(env, { dev, log: quiet ? () => {} : console.log });
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
   // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
   if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
-  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.signIn\(/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
+  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();

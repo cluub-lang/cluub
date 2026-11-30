@@ -187,6 +187,27 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `send email`
+
+```text
+send email to ADDRESS, subject TEXT, text TEXT
+```
+
+Services and tests only (**E201** elsewhere). Sends a plain-text email. The address must look like an email address and the subject must be one line, or the statement fails with a validation error (400).
+
+| Provider | Set in the environment |
+|---|---|
+| [Resend](https://resend.com) | `RESEND_API_KEY` |
+| [Postmark](https://postmarkapp.com) | `POSTMARK_TOKEN` |
+| Any SMTP server | `SMTP_URL=smtp://user:password@smtp.example.com:587` (`smtps://` for port 465) |
+
+* **Sender.** `EMAIL_FROM`, for example `Shop <hello@shop.example.com>`, is required for every provider.
+* **Which provider.** The one whose key is set; with several, choose with `CLUUB_EMAIL=resend|postmark|smtp`.
+* **SMTP** uses STARTTLS when the server offers it, and refuses to send a password over an unencrypted connection (except to `localhost`). Cluub's own SMTP client needs no packages.
+* **Development** without a provider prints each email to the server log instead of sending it. **Production** without one fails the request with `Email isn't set up` (503) and logs why.
+* **Tests** never send: read what was sent with [`sentEmails`](/reference/builtins#sentemails).
+* A failure to send (provider down, key refused) is an error of the request (502), so wrap the statement in `try` if the email is optional.
+
 ## `transaction`
 
 ```text

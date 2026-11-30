@@ -28,6 +28,7 @@ function findParent(nodes, target, tag, stack = []) {
 export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl, npm = null } = {}) {
   const settings = {};
   const R = createBackendR({ env, settings, fakeAI: !recordAI, aiReplies: recordAI ? null : aiReplies, onAIReply, fetchImpl });
+  R.authSecret ||= `test-${Math.random()}-${Date.now()}`; // tokens work in tests without CLUUB_SECRET
   R.npm = npm; // npm packages imported by clients: { "package": module }
   const prog = instantiate(serverCode, R);
   Object.assign(settings, prog.app.settings);
@@ -39,6 +40,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     if (filter && !t.name.toLowerCase().includes(filter.toLowerCase())) continue;
     const backend = createBackend(prog, R, { dev: true });
     R.limits.clear(); // every test starts with fresh rate and AI limits
+    R.outbox.length = 0; // and an empty outbox
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
     const session = { user: null };
     const call = async (m, u, b, hd = {}) => {
@@ -60,6 +62,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     const T = {
       dep: (name) => backend.get(name),
       oauth: (provider, profile) => backend.runOAuth(provider, profile, session),
+      sentEmails: () => R.outbox.map((m) => ({ ...m })),
       expect(v, src, at) { if (!v) throw new TestFailure(`Expected ${src}, but it was not true.`, at); },
       expectOp(op, l, r, src, at) {
         const ok = { is: () => __eq(l, r), 'is not': () => !__eq(l, r), '<': () => l < r, '>': () => l > r, '<=': () => l <= r, '>=': () => l >= r, has: () => __has(l, r), oneOf: () => __oneOf(l, r) }[op]();

@@ -75,6 +75,9 @@ store Customers holds Customer                          # in memory
 store Orders holds Order saved in "storage/orders.json" # persisted (JSON file)
 store Notes holds Note saved in sqlite "storage/app.db"   # persisted (SQLite, Node 22.13+)
 store Users holds User saved in postgres env.DATABASE_URL  # PostgreSQL (postgres://user:pw@host/db?sslmode=require); E401 if the password is in code
+send email to account.email, subject "Welcome", text "Hi {account.name}"   # services; RESEND_API_KEY / POSTMARK_TOKEN / SMTP_URL + EMAIL_FROM
+let token = makeToken("reset", account.id, 30, account.passwordHash)        # signed link token; checkToken(token, "reset", bind) gives the id or nothing
+let link = "{appUrl}/reset/{token}"                                            # appUrl: CLUUB_URL or the request's address; tests read sentEmails
 # in a service action: every store change in the block happens, or none (E201 outside services/tests)
 transaction
   Accounts.update(from, {balance: a.balance - amount})

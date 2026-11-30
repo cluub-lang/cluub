@@ -122,6 +122,33 @@ test "Google sign-in creates one account"
   expect Accounts.count() is 1
 ```
 
+## Password reset
+
+Send a link with a signed token, and accept a new password only with a valid one:
+
+```cluub
+model Account
+  email: email, required
+  passwordHash: text
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+  unique on email
+
+service PasswordService
+  uses Accounts
+  action requestReset(email: email)
+    let account = Accounts.where(a => a.email is email).first
+    if account is not nothing
+      let token = makeToken("reset", account.id, 30, account.passwordHash)
+      send email to account.email, subject "Reset your password", text "Open {appUrl}/reset/{token} within 30 minutes."
+  action resetPassword(token: text, password: text)
+    let account = Accounts.find(tokenId(token))
+    require account is not nothing and checkToken(token, "reset", account.passwordHash) is account.id, "This link has expired. Ask for a new one."
+    Accounts.update(account.id, {passwordHash: hashPassword(password)})
+```
+
+The token lasts 30 minutes and works once, because it is bound to the old password hash. `requestReset` sends nothing for unknown addresses, so nobody can test which emails have accounts. The page at `/reset/{token}` reads the token from its path and calls an api route for `resetPassword`. Email setup: [`send email`](/reference/statements#send-email).
+
 ## Protecting pages
 
 Put the same guards on a page so visitors who can't use it never see it:
@@ -141,7 +168,7 @@ A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when th
 
 ## Not there yet
 
-* Company single sign-on (Microsoft, Okta, SAML), password reset emails, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
+* Company single sign-on (Microsoft, Okta, SAML), and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
 
 ## See also
 

@@ -13,7 +13,8 @@ export const BUILTINS = {
   now: { fn: true }, today: { fn: true }, round: { fn: true }, text: { fn: true }, number: { fn: true },
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
   hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
-  env: { backend: true }, screen: { test: true }, app: {},
+  makeToken: { fn: true, backend: true }, checkToken: { fn: true, backend: true }, tokenId: { fn: true, backend: true }, appUrl: { backend: true },
+  env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, app: {},
 };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
 export const LAYERS = {
@@ -484,6 +485,10 @@ class Checker {
       case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
       case 'Try': sub(s.body); sub(s.handler, new Map([[s.errName, { kind: 'local' }]])); break;
+      case 'SendEmail':
+        if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`send email` belongs in a service action.', 'Send it from a service and call the service from here.', s);
+        this.expr(s.to, ctx, scopes); this.expr(s.subject, ctx, scopes); this.expr(s.text, ctx, scopes);
+        break;
       case 'Transaction':
         if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`transaction` groups store changes, so it belongs in a service action.', 'Move the changes into a service action and call it from here.', s);
         sub(s.body);
@@ -593,7 +598,7 @@ class Checker {
     const b = BUILTINS[n];
     if (b) {
       if (b.backend && UI.includes(ctx.kind)) this.err('E205', n === 'env' ? '`env` holds server secrets and cannot be read in the UI.' : `\`${n}\` only works on the server, not in the UI.`, 'Read it in a service and send only what the page needs through an api.', e);
-      if (b.test && ctx.kind !== 'Test') this.err('E120', '`screen` is only available in tests.', undefined, e);
+      if (b.test && ctx.kind !== 'Test') this.err('E120', `\`${n}\` is only available in tests.`, undefined, e);
       e.ref = { kind: 'builtin' };
       return;
     }

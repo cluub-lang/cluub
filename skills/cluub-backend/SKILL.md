@@ -17,6 +17,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 - Changes that must happen together (a transfer, an order plus its stock) go in a `transaction` block in the service. Keep the block short: no AI or client calls inside it.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
+- Email: `send email to x, subject "...", text "..."` from a service; links use `"{appUrl}/path/{token}"` with `makeToken` / `checkToken` (bind reset tokens to the password hash so they work once). Test with `sentEmails`. Never put secrets in a token or an email.
 - Social sign-in: `oauth google at "/google" then go to "/account"` (or `github`) in the auth api calls a service with `profile.id`, `profile.email`, `profile.name`; the service finds or creates the account and signs it in. Test with `sign in with google as {...}`.
 - Auth: users are your own model + store; hash with `hashPassword`, verify with `checkPassword`, then `sign in account`. Guard routes with `for signed in` / `for role "admin"`; read the current user as `user` (services/apis only).
 - npm packages are imported only in a client (`import x from npm "pkg"` plus typed `extern f(...) -> T`); never in services or pages (E201). Declare only the functions you use, with narrow types, and add the package to `package.json`.

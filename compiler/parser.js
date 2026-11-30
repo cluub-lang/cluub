@@ -490,6 +490,20 @@ class Parser {
         s.iter = this.expr(); s.body = this.statements(); return s;
       }
       case 'while': { this.next(); const s = this.node('While', t, { cond: this.expr() }); s.body = this.statements(); return s; }
+      case 'send': {
+        if (!this.isName('email', 1)) break;
+        this.next(); this.next();
+        this.word('to', 'Write `send email to account.email, subject "Welcome", text "Hello"`.');
+        const s = this.node('SendEmail', t, { to: this.expr(), subject: null, text: null });
+        while (this.eat(',')) {
+          const kt = this.peek();
+          const key = this.name('`subject` or `text`');
+          if (key !== 'subject' && key !== 'text') this.fail(`\`${key}\` is not part of an email.`, 'An email has `subject` and `text`: `send email to x, subject "Hi", text "..."`.', kt);
+          s[key] = this.expr();
+        }
+        if (!s.subject || !s.text) this.fail('An email needs a `subject` and a `text`.', 'Write `send email to account.email, subject "Welcome", text "Hello"`.', t);
+        this.endLine(); return s;
+      }
       case 'transaction': {
         if (!this.is('newline', 1)) break;
         this.next();

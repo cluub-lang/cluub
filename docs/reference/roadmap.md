@@ -27,6 +27,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | `cluub explain` for PO / BA / QA / dev | ✅ |
 | `where` in SQL, `index on`, `unique on` | ✅ |
 | `transaction` blocks; PostgreSQL connection pool | ✅ |
+| `send email` (Resend, Postmark, SMTP); link tokens and password reset | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
@@ -64,7 +65,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 12. Stable language specification, semantic versioning, deprecation policy and migration tool (`cluub migrate`).
 
 ### Security
-13. **Authentication and authorization**: sessions, passwords, api and page guards, and Google and GitHub sign-in are done; next Microsoft and Okta (OIDC), password reset, and permissions declared in the language.
+13. **Authentication and authorization**: sessions, passwords, password reset, api and page guards, and Google and GitHub sign-in are done; next Microsoft and Okta (OIDC) and permissions declared in the language.
 14. CSRF tokens for cookie sessions, rate limiting, request size and timeout policies, configurable CORS.
 15. Secrets from cloud vaults (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager); audit logging.
 16. Security hardening: independent security audit, threat model, signed releases and npm provenance, SBOM, dependency-free supply chain kept by policy.

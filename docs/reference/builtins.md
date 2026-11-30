@@ -18,6 +18,9 @@ Cluub has a small set of built-in functions, two built-in values (`env` and, in 
 | `sleep(ms)` | nothing, after waiting `ms` milliseconds | `sleep(500)` | (waits) |
 | `hashPassword(p)` | a salted hash of the password to store (server only) | `hashPassword("s3cret")` | `"pbkdf2-sha256$210000$..."` |
 | `checkPassword(p, hash)` | yes/no: does the password match a stored hash (server only) | `checkPassword(password, account.passwordHash)` | `yes` |
+| `makeToken(purpose, id, minutes, bind?)` | a signed token for a link, valid for `minutes` (server only). See [Tokens](#tokens) | `makeToken("reset", account.id, 30, account.passwordHash)` | `"eyJw...Qk"` |
+| `checkToken(token, purpose, bind?)` | the id in a valid token, or `nothing` if it is forged, expired, for another purpose or `bind` changed (server only) | `checkToken(token, "reset", account.passwordHash)` | `"7"` |
+| `tokenId(token)` | the id in a token, **not checked**: only to look up what to pass as `bind` (server only) | `tokenId(token)` | `"7"` |
 
 ### `now()` and `today()`
 
@@ -111,6 +114,43 @@ service NoteService
     require user is not nothing, "Please sign in"
     return Notes.where(n => n.owner is user.id)
 ```
+
+## `appUrl`
+
+The app's public address, without a trailing slash: `CLUUB_URL` when it is set, else the address of the current request (`http://localhost:3000` in development and tests). Use it to build links in emails: `"{appUrl}/reset/{token}"`. Server only (**E205** in the UI).
+
+## Tokens
+
+`makeToken` and `checkToken` make links that prove who they were sent to, such as password reset or email confirmation links, without storing anything:
+
+```cluub
+model Account
+  email: email, required
+  passwordHash: text
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+  unique on email
+
+service PasswordService
+  uses Accounts
+  action requestReset(email: email)
+    let account = Accounts.where(a => a.email is email).first
+    if account is not nothing
+      let token = makeToken("reset", account.id, 30, account.passwordHash)
+      send email to account.email, subject "Reset your password", text "Open {appUrl}/reset/{token} within 30 minutes."
+  action resetPassword(token: text, password: text)
+    let account = Accounts.find(tokenId(token))
+    require account is not nothing and checkToken(token, "reset", account.passwordHash) is account.id, "This link has expired. Ask for a new one."
+    Accounts.update(account.id, {passwordHash: hashPassword(password)})
+```
+
+* A token holds the purpose, the id and the expiry, signed with `CLUUB_SECRET` (development and tests make up a secret). Anyone can read the id inside, so never put secrets in a token, but nobody can change it.
+* **`bind`** is part of the signature but not of the token. Binding a reset token to the current password hash makes it work only once: after the password changes, the old token fails. Use `tokenId(token)` to find the account, then always confirm with `checkToken`.
+* `checkToken` returns `nothing` for a forged, expired or other-purpose token, so compare it with the id you expect.
+
+## `sentEmails`
+
+Tests only (**E120** elsewhere). The emails sent so far in this test, each `{to, subject, text}`; every test starts with none. Tests never send real email. See [`send email`](/reference/statements#send-email).
 
 ## `env`
 

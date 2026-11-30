@@ -69,6 +69,7 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_SECRET` | signs session cookies; required in production when the app signs users in (32+ random characters) |
 | `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |
+| `EMAIL_FROM`, `RESEND_API_KEY`, `POSTMARK_TOKEN`, `SMTP_URL`, `CLUUB_EMAIL` | sending email (see [`send email`](/reference/statements#send-email)) |
 | `CLUUB_TRUST_PROXY` | `1` to read the visitor address from `X-Forwarded-For` (rate limits) and the scheme from `X-Forwarded-Proto` |
 | `NO_COLOR` | plain output for the CLI and the server log |
 | `CLUUB_DEBUG` | print a stack trace when a CLI command fails |

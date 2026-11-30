@@ -5,6 +5,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Email**: `send email to x, subject "...", text "..."` sends through Resend, Postmark or any SMTP server (Cluub's own SMTP client, with STARTTLS); development prints emails to the log and tests collect them in `sentEmails`.
+- **Link tokens and password reset**: `makeToken(purpose, id, minutes, bind)`, `checkToken(token, purpose, bind)` and `tokenId(token)` sign and check links; binding to the password hash makes reset links work once. New `appUrl` value for links.
 - **Transactions**: a `transaction` block in a service makes its store changes all or nothing. PostgreSQL uses a real transaction on its own connection; SQLite, JSON and memory stores use an app-wide lock with `BEGIN IMMEDIATE` or an undo copy.
 - **PostgreSQL connection pool**: up to 5 connections per address (`?pool=N`), and automatic ids no longer clash when two requests add at once.
 - **Database queries and indexes**: in SQLite and PostgreSQL stores, `where` runs simple conditions (`is`, `is one of`, comparisons, `has`, `and` / `or` / `not`) in SQL, with the same results as before. New store members `index on status, total` and `unique on email` (409 on a repeat, in every kind of store). New error **E126**.
