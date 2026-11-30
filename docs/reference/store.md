@@ -1,6 +1,6 @@
 # store
 
-A `store` is the data layer. It holds values of one model, gives each one an `id`, and lets services list, find, add, change and remove them. A store keeps its items in memory. With `saved in "file.json"` it also writes them to a JSON file, so they survive a restart. Stores always hand out **copies**, so changing a value you got from a store does not change what is saved. To save a change, call `update`. Only services (and tests) can use stores.
+A `store` is the data layer. It holds values of one model, gives each one an `id`, and lets services list, find, add, change and remove them. A store keeps its items in memory. With `saved in "file.json"` it also writes them to a JSON file, so they survive a restart; with `saved in sqlite "app.db"` it keeps them in a SQLite database instead. Stores always hand out **copies**, so changing a value you got from a store does not change what is saved. To save a change, call `update`. Only services (and tests) can use stores.
 
 ## Syntax
 
@@ -16,7 +16,7 @@ store Orders holds Order saved in "storage/orders.json"
 The full shape:
 
 ```text
-store Name holds ModelName [saved in "path/to/file.json"]
+store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path/to/app.db"]
   [about "description"]
 ```
 
@@ -25,6 +25,7 @@ store Name holds ModelName [saved in "path/to/file.json"]
 | Member | What it does | Required? | Default |
 |---|---|---|---|
 | `holds ModelName` | The model this store keeps. Every item is a valid value of this model. | Yes | none |
+| `saved in sqlite "path"` | SQLite database file (see [SQLite stores](#sqlite-stores)). Several stores can share one file. | No | memory only |
 | `saved in "path"` | JSON file to load from at server start and write to after every change. The path is relative to the project root. | No | memory only |
 | `about "text"` | Describes the store. | No | none |
 
@@ -72,6 +73,26 @@ The file is a JSON array of objects, one per item, each with its `id`.
 **Folder and naming.** Stores live in `data/` ([E301](/reference/errors#e301)). Names are PascalCase; a plural of the model name (`Orders` for `Order`) is the convention.
 
 **Errors and statuses.** `get`, `update` and `remove` on a missing id throw a not-found error (status 404, code `not_found`). A duplicate id in `add` throws status 409 (code `failed`). Rule violations throw a `ValidationError` (status 400). Inside an api these become HTTP responses with those statuses.
+
+## SQLite stores
+
+```cluub
+model Order
+  item: text, required
+  qty: number = 1
+
+store Orders holds Order saved in sqlite "storage/app.db"
+store Archive holds Order saved in sqlite "storage/app.db"
+```
+
+A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it adds no dependencies. Use it when a JSON file gets slow: a JSON store rewrites the whole file on every change, while SQLite writes only the changed row.
+
+* **Layout.** Each store is a table named after the store, with an `id` text primary key and a `data` column holding the model as JSON. Stores in the same file share the database.
+* **No migrations.** Rows are validated against the current model when they are read, so adding a field with a default or an optional field just works. A row that no longer fits fails with `A Order row in the Orders table no longer fits the model: <reason>`.
+* **Ids** continue from the highest numeric id, also after a restart.
+* **Durability.** The database runs in WAL mode with a 5 second busy timeout. Keep `storage/` on a volume in Docker (`cluub build --docker` does this).
+* **Tests** still use fresh in-memory stores, so they stay fast and independent.
+* `where` loads the rows and filters them in the app; there are no SQL queries or indexes yet.
 
 ## Errors
 

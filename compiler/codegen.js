@@ -181,7 +181,7 @@ class Gen {
     out += 'const models = {};\nconst stores = {};\nconst clients = {};\nconst services = {};\nconst apis = [];\nconst tests = [];\n\n';
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
-      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}};\n`;
+      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}};\n`;
       if (d.kind === 'Client') out += this.client(d);
       if (d.kind === 'Service') out += this.service(d);
       if (d.kind === 'Api') out += this.api(d);

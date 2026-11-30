@@ -432,6 +432,30 @@ test "npm functions"
     f.Dockerfile.includes('HEALTHCHECK') && f.Dockerfile.includes('/health') ? ok('docker files: health check') : bad('docker files: health check', f.Dockerfile);
     kept ? ok('docker files: a hand-written Dockerfile is kept') : bad('docker files: a hand-written Dockerfile is kept', JSON.stringify(w));
   }
+  // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { SqliteStore, loadSqlite } = await import('../runtime/node.js');
+    const { createBackendR, instantiate } = await import('../runtime/core.js');
+    const src = 'model Item\n  title: text, required\n  qty: number = 1\n\nstore Items holds Item saved in sqlite "storage/app.db"\nstore Others holds Item saved in sqlite "storage/app.db"\n';
+    const r = compile({ 'main.clb': src });
+    const R = createBackendR({}); const prog = instantiate(r.server, R);
+    const sqlite = await loadSqlite();
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-sqlite-'));
+    const open = (name) => new SqliteStore(name, prog.models.Item, prog.stores[name].file, dir, sqlite);
+    const a = open('Items');
+    const x = await a.add({ title: 'one' }); await a.add({ title: 'two', qty: 3 });
+    await a.update(x.id, { qty: 5 }); await open('Others').add({ title: 'other' });
+    const b = open('Items');
+    const all = await b.all();
+    const third = await b.add({ title: 'three' });
+    await b.remove('2');
+    let missing = ''; try { await b.get('2'); } catch (e) { missing = e.message; }
+    const good = prog.stores.Items.engine === 'sqlite' && all.length === 2 && all[0].qty === 5 && third.id === '3' && (await b.count()) === 2
+      && (await open('Others').count()) === 1 && missing.includes('not found') && fsm.existsSync(pathm.join(dir, 'storage', 'app.db'));
+    good ? ok('sqlite store: persists, counts ids, shares a file, get fails when missing') : bad('sqlite store: persists, counts ids, shares a file, get fails when missing', JSON.stringify({ all, third, missing }));
+    fsm.rmSync(dir, { recursive: true, force: true });
+  }
   // cluub ci: GitHub Actions by default, GitLab on request, a Docker job only with a Dockerfile.
   {
     const { ciFiles } = await import('../cli/ci.js');

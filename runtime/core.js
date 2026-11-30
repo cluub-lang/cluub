@@ -284,7 +284,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     if (deps[name]) return deps[name];
     if (prog.stores[name]) {
       const s = prog.stores[name];
-      return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file) : new MemoryStore(name, prog.models[s.model]));
+      return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine) : new MemoryStore(name, prog.models[s.model]));
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
     if (prog.services[name]) {

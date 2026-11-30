@@ -222,7 +222,11 @@ class Parser {
     this.word('holds', 'Stores look like `store Todos holds Todo`.');
     const h = this.peek();
     d.holds = this.name('a model name'); d.holdsAt = h;
-    if (this.eat('saved')) { this.word('in'); d.savedIn = this.expr(); }
+    if (this.eat('saved')) {
+      this.word('in');
+      if (this.isName('sqlite') && this.is('string', 1)) { this.next(); d.engine = 'sqlite'; }
+      d.savedIn = this.expr();
+    }
     if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); } });
     else this.endLine();
     return d;

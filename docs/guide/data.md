@@ -56,6 +56,19 @@ store Orders holds Order saved in "storage/orders.json"      # JSON file
 
 Stores return **copies**, so you can't accidentally change saved data without `update`.
 
+### Saving to SQLite
+
+For more than a few thousand items, save the store in SQLite instead of a JSON file. It is built into Node, so there is nothing to install:
+
+```cluub
+model Note
+  text: text, required
+
+store Notes holds Note saved in sqlite "storage/app.db"
+```
+
+Your services don't change: `Notes.add(...)`, `Notes.all()` and the rest work the same. See [SQLite stores](/reference/store#sqlite-stores).
+
 ## Clients (network layer)
 
 Call outside APIs with the same route syntax as your own APIs:

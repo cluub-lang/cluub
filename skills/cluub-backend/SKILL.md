@@ -11,6 +11,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 - Use precise types: `email`, `url`, `date`, `number`, `bool`, `list of T`, `T?` for optional.
 
 ## Stores (`data/`) and clients (`network/`)
+- Persist with `saved in sqlite "storage/app.db"` for anything beyond a small JSON file (`saved in "storage/x.json"`); stores can share one SQLite file.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
 - npm packages are imported only in a client (`import x from npm "pkg"` plus typed `extern f(...) -> T`); never in services or pages (E201). Declare only the functions you use, with narrow types, and add the package to `package.json`.

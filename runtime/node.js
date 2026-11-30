@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, createBackend, MemoryStore, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -26,6 +27,67 @@ export class FileStore extends MemoryStore {
     fs.writeFileSync(tmp, JSON.stringify([...this.items.values()], null, 2));
     fs.renameSync(tmp, this.file);
   }
+}
+
+// A store saved in SQLite (`saved in sqlite "storage/app.db"`), using Node's built-in node:sqlite.
+// One table per store; each row is a validated model as JSON, so changing a model needs no migration:
+// rows are checked against the current model when read. Several stores can share one database file.
+const sqliteDbs = new Map();
+export class SqliteStore extends MemoryStore {
+  constructor(name, M, file, root, sqlite) {
+    super(name, M);
+    const full = path.resolve(root, file);
+    let db = sqliteDbs.get(full);
+    if (!db) {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      db = new sqlite.DatabaseSync(full);
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+      sqliteDbs.set(full, db);
+    }
+    const t = `"${name.replace(/"/g, '')}"`;
+    db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
+    this.db = db;
+    this.q = {
+      all: db.prepare(`SELECT data FROM ${t} ORDER BY rowid`),
+      one: db.prepare(`SELECT data FROM ${t} WHERE id = ?`),
+      insert: db.prepare(`INSERT INTO ${t} (id, data) VALUES (?, ?)`),
+      update: db.prepare(`UPDATE ${t} SET data = ? WHERE id = ?`),
+      remove: db.prepare(`DELETE FROM ${t} WHERE id = ?`),
+      count: db.prepare(`SELECT COUNT(*) AS n FROM ${t}`),
+      clear: db.prepare(`DELETE FROM ${t}`),
+      maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t}`),
+    };
+  }
+  row(r) {
+    try { return new this.M(JSON.parse(r.data)); }
+    catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. Fix the row or the model.`); }
+  }
+  async all() { return this.q.all.all().map((r) => this.row(r)); }
+  async find(id) { const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
+  async get(id) { const x = await this.find(id); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return x; }
+  async add(item) {
+    const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
+    if (m.id === undefined || m.id === '') m.id = String((this.q.maxId.get().n || 0) + 1);
+    if (this.q.one.get(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+    this.q.insert.run(m.id, JSON.stringify(m));
+    return new this.M(m.toJSON());
+  }
+  async update(id, changes) {
+    const current = await this.get(id);
+    const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
+    const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
+    this.q.update.run(JSON.stringify(m), m.id);
+    return new this.M(m.toJSON());
+  }
+  async remove(id) { await this.get(id); this.q.remove.run(String(id)); return true; }
+  async count() { return Number(this.q.count.get().n); }
+  async clear() { this.q.clear.run(); }
+}
+
+// node:sqlite ships with Node 22.13+ (and 23.4+). Loaded only by apps that use it.
+export async function loadSqlite() {
+  try { return await import('node:sqlite'); }
+  catch { throw new Error(`SQLite stores need Node 22.13 or newer (you have ${process.version}). Upgrade Node, or use \`saved in "storage/x.json"\`.`); }
 }
 
 // Reads .env. Real environment variables win over .env, as in most tools.
@@ -76,10 +138,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   if (fs.existsSync(npmFile)) R.npm = (await import(`${pathToFileURL(npmFile).href}?v=${buildId}`)).default;
   const prog = instantiate(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'), R);
   Object.assign(settings, prog.app.settings);
+  const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
-    storeFactory: (name, M, file) => (file ? new FileStore(name, M, file, root) : new MemoryStore(name, M)),
+    storeFactory: (name, M, file, engine) => (engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite) : file ? new FileStore(name, M, file, root) : new MemoryStore(name, M)),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message

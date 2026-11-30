@@ -7,7 +7,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Area | Status |
 |---|---|
 | Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~3,300 lines) | ✅ |
-| Models with validation, stores (memory + JSON file), clients | ✅ |
+| Models with validation, stores (memory, JSON file, SQLite), clients | ✅ |
 | Services, typed and validated APIs, dependency injection | ✅ |
 | Pages, components, layouts, reactive state, routing, toasts | ✅ |
 | Enforced folder structure, layer rules, naming rules | ✅ |
@@ -27,7 +27,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 * **Type checking is partial.** Names, dependencies, fields in model construction, call arguments and layers are checked at compile time; values are checked at runtime boundaries (models, apis). Full type inference is next.
 * **Runtime errors point to generated JavaScript**, not to the `.clb` line. Source maps are planned.
-* Stores are memory or JSON files: fine for prototypes and small apps, not for high write volume.
+* Stores are memory, JSON files or SQLite (one server process per database); PostgreSQL and other servers are not supported yet.
 * Components are stateless by design; page state covers most needs.
 * No auth, sessions, file uploads or websockets yet.
 
@@ -41,7 +41,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 4. Routing extras: nested routes, route guards, query parameters, code splitting.
 
 ### Data
-5. **Database stores**: `store Orders holds Order in postgres | mysql | sqlite | mongodb`, with migrations generated from models, indexes, transactions and seeding.
+5. **Database stores**: SQLite is done (`saved in sqlite "app.db"`); next `postgres | mysql | mongodb`, with migrations generated from models, indexes, transactions and seeding.
 6. **Choose a database when creating an app**: `npm create cluub` asks SQL (PostgreSQL, MySQL, SQLite) or NoSQL (MongoDB) or none, writes the connection config and a Docker Compose service for it.
 
 ### Robustness
