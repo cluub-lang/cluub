@@ -226,6 +226,7 @@ let people = ask ai "Every contact in: {email}" -> list of Contact
 let n = ask ai "How many? {text}" as number                             # plain JSON value
 let kind = ask ai "Bug or feature? {report}" as one of ["bug", "feature"]
 let fr = ask ai "Translate to French: {t}" using "openai" with system "You are a translator"
+let reply = ask ai "Help: {message}" with tools OrderService.find, OrderService.cancel   # AI may call these (E122 if not service actions)
 ```
 Providers: Claude (`ANTHROPIC_API_KEY`), OpenAI (`OPENAI_API_KEY`), Gemini (`GEMINI_API_KEY`), Ollama (local, no key).
 Cluub is bring-your-own-key: it never ships or proxies a key. Developers add keys with `cluub ai set <provider>` (stored in `.env`); hard-coded keys are a compile error (E401). With `aiKeys "user"` each end user's key stays in their browser and is sent only with their requests.

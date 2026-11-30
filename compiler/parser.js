@@ -690,6 +690,15 @@ class Parser {
               else if (this.isOp('->')) { n.arrowAt = this.next(); if (n.as || n.oneOf) n.conflict = true; n.as = this.type(); n.typed = true; }
               else if (this.eat('using')) n.using = this.add();
               else if (this.isName('with') && this.isName('system', 1)) { this.p += 2; n.system = this.add(); }
+              else if (this.isName('with') && this.isName('tools', 1)) {
+                this.p += 2; n.tools = [];
+                do {
+                  const tt = this.peek();
+                  const dep = this.name('a service name, as in `with tools OrderService.find`');
+                  this.op('.', 'Tools are service actions, written `OrderService.find`.');
+                  n.tools.push({ dep, action: this.name('an action name'), line: tt.line, col: tt.col, file: this.file });
+                } while (this.eat(','));
+              }
               else break;
             }
             return n;

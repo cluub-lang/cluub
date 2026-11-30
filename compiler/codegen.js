@@ -63,6 +63,13 @@ class Gen {
         if (e.oneOf) o.push(`oneOf: ${this.expr(e.oneOf, cx)}`);
         if (e.using) o.push(`using: ${this.expr(e.using, cx)}`);
         if (e.system) o.push(`system: ${this.expr(e.system, cx)}`);
+        if (e.tools) {
+          const tools = e.tools.filter((t) => t.decl).map((t) => {
+            const dep = this.name({ kind: 'Name', name: t.dep, ref: { kind: 'dep' } }, cx);
+            return `{name:${S(`${t.dep}.${t.action}`)}, about:${t.decl.about ? this.expr(t.decl.about, cx) : 'null'}, params:${this.params(t.decl.params, cx)}, run: (...a) => ${dep}.${t.action}(...a)}`;
+          });
+          o.push(`tools: [${tools.join(', ')}]`);
+        }
         return `(await R.ai.ask(${this.expr(e.prompt, cx)}, {${o.join(', ')}}))`;
       }
       case 'Request': return `(await T.request(${S(e.method)}, ${this.expr(e.path, cx)}, ${e.body ? this.expr(e.body, cx) : 'null'}))`;

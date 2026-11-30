@@ -33,6 +33,28 @@ service LeadService
 
 Cluub tells the AI the exact JSON shape, parses the reply, **validates it with the model's rules**, and retries up to twice, feeding back the exact error, if it doesn't match. You get a real `Contact` or a precise `AIError`. `-> list of Contact` works too, and the compiler rejects `->` with anything that is not a model (E118). `as Contact` is the older spelling and behaves the same.
 
+## Tools: the AI calls your actions
+
+```cluub
+model Order
+  item: text, required
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action find(id: text) -> Order
+    about "Look up one order by its id"
+    return Orders.get(id)
+
+service SupportBot
+  uses OrderService
+  action handle(message: text) -> text
+    return ask ai "Help the customer: {message}" with tools OrderService.find
+```
+
+The AI can call only the listed service actions, with arguments checked against their types. See [Tools](/reference/ask-ai#tools-with-tools).
+
 ## Classification: `as one of`
 
 ```cluub

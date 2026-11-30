@@ -5,7 +5,7 @@
 ## Syntax
 
 ```text
-ask ai PROMPT [-> MODEL | -> list of MODEL | as TYPE | as one of LIST] [using PROVIDER] [with system SYSTEM]
+ask ai PROMPT [-> MODEL | -> list of MODEL | as TYPE | as one of LIST] [using PROVIDER] [with system SYSTEM] [with tools Service.action, ...]
 ```
 
 `ask ai` is an expression, usually on the right of `let` or `return`. The options can come in any order after the prompt.
@@ -34,6 +34,7 @@ service Assistant
 | `as one of LIST` | a list expression | The answer is exactly one entry of the list. |
 | `using SPEC` | text: `"provider"` or `"provider:model"` | Choose the provider (and model) for this call. |
 | `with system TEXT` | any expression | System prompt (instructions that frame the request). |
+| `with tools A.b, ...` | actions of services this declaration `uses` | The AI may call these actions before answering ([Tools](#tools-with-tools)). |
 
 The prompt and each option value are read as an arithmetic-level expression, so `ask ai "Hi " + name` works; wrap comparisons in parentheses.
 
@@ -94,6 +95,40 @@ The compiler checks the target, so mistakes are caught before the app runs:
 | **E119** | more than one result form on one call | `ask ai "x" as one of ["a"] -> Contact` |
 
 `-> Model` and `as Model` behave the same at runtime; `->` is the typed form and only accepts models. Use `as` for plain values such as `as number` or `as list of text`.
+
+## Tools: `with tools`
+
+`with tools` lets the AI call your service actions to look things up or act, then answer:
+
+```cluub
+model Order
+  item: text, required
+  status: text = "open"
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action find(id: text) -> Order
+    about "Look up one order by its id"
+    return Orders.get(id)
+  action cancel(id: text) -> Order
+    about "Cancel an order"
+    return Orders.update(id, {status: "cancelled"})
+
+service SupportBot
+  uses OrderService
+  action handle(message: text) -> text
+    return ask ai "Help the customer: {message}" with tools OrderService.find, OrderService.cancel
+```
+
+* **Permissioned.** Only the listed actions are available, and only actions of services the declaration `uses`. Anything else is a compile error: **E122** for a store, client or unknown name, **E106** for a service missing from `uses`, **E107** for an unknown action.
+* **Typed.** Cluub describes each tool to the AI with its parameters and its `about` line. Arguments the AI sends are checked against the parameter types before the action runs; a bad call is reported back to the AI (`It failed: Missing required value "id"`) so it can correct itself. Service rules (`require`, `fail`) apply as usual.
+* **The loop.** Each turn the AI replies with JSON, either `{"tool": "OrderService.find", "args": {"id": "1"}}` or `{"answer": ...}`. Cluub runs the tool, adds the result to the conversation and asks again, for up to **6 steps**, then fails with `The AI did not finish within 6 steps.` The protocol is plain JSON, so it works the same with Claude, OpenAI, Gemini and Ollama, and with [recorded replies](#recorded-replies-deterministic-ai-tests).
+* **Typed answers.** Combine with `-> Model` to get a validated model as the final answer. `as one of` can't be combined with tools (**E119**).
+* **Tests.** The fake AI calls no tools and returns its usual fake answer. Record real replies to test the tool flow deterministically.
+
+Give the AI only the actions it needs. An action that changes data (such as `cancel`) runs with the same rights as your service, so keep checks such as "does this order belong to this user" inside the action.
 
 ## Structured answers: `as Type`
 

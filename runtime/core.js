@@ -461,7 +461,13 @@ export function pathRegex(path) {
 export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchImpl, aiReplies = null, onAIReply = null } = {}) {
   const R = makeR({ env });
   const ai = createAI({ env, settings, fake: fakeAI, fetchImpl, replies: aiReplies, onReply: onAIReply, userKey: () => requestContext()?.aiKey || null });
-  R.ai = { ask: (p, o) => ai.ask(p, o, R.models) };
+  // Tool arguments come from the AI: check them against the action's parameter types before calling it.
+  const checked = (t) => ({ ...t, run: (...a) => t.run(...t.params.map((p, i) => {
+    const v = a[i];
+    if (v === undefined || v === null || v === '') { if (!p.optional) throw new ValidationError(msg.missingParam(p.name), p.name); return p.default ? p.default() : undefined; }
+    return validateValue(p.name, { type: p.type }, v, R.models);
+  })) });
+  R.ai = { ask: (p, o) => ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models) };
   R.authSecret = env.CLUUB_SECRET || null;
   R.user = () => requestContext()?.user || null;
   R.signIn = (who) => {

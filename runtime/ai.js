@@ -114,6 +114,7 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     fake,
     async ask(prompt, opts = {}, models = {}) {
       prompt = String(prompt ?? '');
+      if (opts.tools?.length) return askWithTools(prompt, opts, models, answer);
       if (opts.oneOf) return askOneOf(prompt, opts, answer);
       if (opts.as) return askStructured(prompt, opts, models, answer);
       return (await answer(prompt, opts.system, opts.using)) ?? `AI reply to: ${prompt.slice(0, 60)}`;
@@ -194,4 +195,46 @@ async function askStructured(prompt, opts, models, answer) {
     try { return build(raw, opts.as, models); } catch (e) { lastErr = e.message; lastReply = raw; }
   }
   throw new AIError(`The AI did not return a valid ${label} after ${AI_RETRIES + 1} tries: ${lastErr}.`);
+}
+
+// ---------- tools: the AI may call service actions ----------
+// A JSON protocol that works the same with every provider (and with recordings and the fake AI):
+// each turn the AI replies {"tool": "Service.action", "args": {...}} or {"answer": ...}.
+export const AI_TOOL_STEPS = 6;
+
+function toolLine(t) {
+  const ps = t.params.map((p) => `${p.name}: ${p.type.name === 'list' ? `list of ${p.type.of?.name || 'any'}` : p.type.name}${p.optional ? '?' : ''}`).join(', ');
+  return `- ${t.name}(${ps})${t.about ? `: ${t.about}` : ''}`;
+}
+
+async function askWithTools(prompt, opts, models, answer) {
+  const wanted = opts.as ? describeType(opts.as, models) : 'a JSON string';
+  const intro = `${prompt}\n\nYou can call these tools:\n${opts.tools.map(toolLine).join('\n')}\n\n` +
+    `Reply with only JSON. To call a tool: {"tool": "<name>", "args": {"<parameter>": <value>}}. ` +
+    `When you know the final answer: {"answer": <answer>}, where <answer> is ${wanted}.`;
+  const log = [];
+  for (let step = 0; step < AI_TOOL_STEPS; step++) {
+    const raw = await answer(log.length ? `${intro}\n\n${log.join('\n')}\n\nReply with the next JSON.` : intro, opts.system, opts.using);
+    if (raw === null) return askStructuredOrText(prompt, opts, models, answer); // fake AI: no tool calls
+    let msg;
+    try { msg = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim()); } catch { msg = null; }
+    if (msg && 'answer' in msg) {
+      const value = msg.answer;
+      if (!opts.as) return typeof value === 'string' ? value : JSON.stringify(value);
+      try { return build(JSON.stringify(value), opts.as, models); } catch (e) { log.push(`Your answer was rejected: ${e.message}. Fix it.`); continue; }
+    }
+    const tool = msg && opts.tools.find((t) => t.name === msg.tool);
+    if (!tool) { log.push(msg?.tool ? `There is no tool "${msg.tool}". Use one of: ${opts.tools.map((t) => t.name).join(', ')}.` : 'That was not valid JSON for a tool call or an answer.'); continue; }
+    const args = msg.args && typeof msg.args === 'object' ? msg.args : {};
+    let result;
+    try { result = { ok: await tool.run(...tool.params.map((p) => args[p.name])) }; }
+    catch (e) { result = { error: e.message }; }
+    log.push(`You called ${tool.name}(${JSON.stringify(args)}). ${result.error ? `It failed: ${result.error}` : `It returned: ${JSON.stringify(result.ok ?? null).slice(0, 4000)}`}`);
+  }
+  throw new AIError(`The AI did not finish within ${AI_TOOL_STEPS} steps.`);
+}
+
+function askStructuredOrText(prompt, opts, models, answer) {
+  if (opts.as) return askStructured(prompt, opts, models, answer);
+  return `AI reply to: ${prompt.slice(0, 60)}`;
 }

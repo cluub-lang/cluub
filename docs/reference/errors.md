@@ -35,6 +35,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e119">**E119**</span> | More than one result form in `ask ai` | Keep one of `-> Model`, `as Type`, `as one of [...]`. |
 | <span id="e120">**E120**</span> | Test-only statement used outside a test | Move the statement into a test. |
 | <span id="e121">**E121**</span> | Client has no address or npm import | Add `at "https://..."` for a web api, or `import name from npm "package"` for an npm package. An `extern` needs an import in the same client. |
+| <span id="e122">**E122**</span> | AI tool is not a service action | `with tools` lists service actions only, written `OrderService.find`. Wrap store or client calls in a service action. |
 | <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |

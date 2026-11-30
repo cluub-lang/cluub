@@ -360,6 +360,8 @@ page Home at "/"
   'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
   'E205: sign in on a page': ['E205', 'page Home at "/"\n  action go()\n    sign out\n  view\n    text "x"\n'],
   'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
+  'E122: AI tool that is a store': ['E122', 'model Item\n  name: text\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a() -> text\n    return ask ai "x" with tools Items.all\n'],
+  'E106: AI tool service not in uses': ['E106', 'service T\n  action b() -> text\n    return "b"\n\nservice S\n  action a() -> text\n    return ask ai "x" with tools T.b\n'],
   'E203: uses inside a component': ['E203', 'component Card\n  uses Something\n  view\n    text "x"\n'],
   'W107: layout without slot': ['W107', 'layout Main\n  view\n    header\n      text "x"\n'],
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
@@ -590,6 +592,44 @@ test "npm functions"
     const b = await check('service S\n  action a() -> text\n    return "mine"\n\napi H at "/health"\n  uses S\n  get one at "/"\n    return S.a()\n');
     fsm.rmSync(dir, { recursive: true, force: true });
     (a.status === 'ok' && b === 'mine') ? ok('/health answers ok; an api route at /health wins') : bad('/health answers ok; an api route at /health wins', JSON.stringify([a, b]));
+  }
+  // AI tools: the AI calls service actions through the JSON protocol; arguments are validated; fake AI skips tools.
+  {
+    const { createBackendR, instantiate, createBackend } = await import('../runtime/core.js');
+    const src = `model Order
+  item: text, required
+  status: text = "open"
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action find(id: text) -> Order
+    about "Look up one order by its id"
+    return Orders.get(id)
+  action cancel(id: text) -> Order
+    return Orders.update(id, {status: "cancelled"})
+
+service SupportBot
+  uses OrderService
+  action handle(message: text) -> text
+    return ask ai "Help the customer: {message}" with tools OrderService.find, OrderService.cancel
+`;
+    const r = compile({ 'main.clb': src });
+    const replies = ['{"tool": "OrderService.find", "args": {"id": 1}}', '{"tool": "OrderService.cancel", "args": {}}', '{"tool": "OrderService.cancel", "args": {"id": "1"}}', '{"answer": "Cancelled your order."}'];
+    const prompts = [];
+    const fetchImpl = async (url, init) => { prompts.push(JSON.parse(init.body).messages.at(-1).content); return new Response(JSON.stringify({ message: { content: replies[prompts.length - 1] } }), { status: 200 }); };
+    const R = createBackendR({ env: { CLUUB_AI: 'ollama' }, fetchImpl });
+    const prog = instantiate(r.server, R);
+    const be = createBackend(prog, R, { dev: true });
+    await be.get('Orders').add({ item: 'Lamp' });
+    let out; try { out = await be.get('SupportBot').handle('cancel order 1'); } catch (e) { out = e.message; }
+    const status = (await be.get('Orders').get('1')).status;
+    const good = r.ok && out === 'Cancelled your order.' && status === 'cancelled' && prompts[0].includes('- OrderService.find(id: text): Look up one order by its id')
+      && prompts[1].includes('"item":"Lamp"') && prompts[2].includes('It failed: Missing required value "id"');
+    good ? ok('AI tools call validated service actions') : bad('AI tools call validated service actions', JSON.stringify({ ok: r.ok, out, status, prompts }));
+    const fake = await runTests({ serverCode: compile({ 'main.clb': src + '\ntest "fake"\n  expect SupportBot.handle("hi") has "AI reply"\n' }).server });
+    fake.failed === 0 ? ok('fake AI answers tool prompts without calling tools') : bad('fake AI answers tool prompts without calling tools', JSON.stringify(fake.results));
   }
   // Typed AI: a reply that fails model validation is retried with the errors fed back; it gives up after 3 tries.
   {

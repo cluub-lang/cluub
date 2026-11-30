@@ -88,6 +88,27 @@ class Checker {
     if (!CAMEL.test(name)) this.err('E103', `The ${what} "${name}" should be camelCase (start lowercase, no underscores).`, `Rename it to "${camel(name)}".`, at, name.length);
   }
 
+  // `ask ai ... with tools Service.action, ...`: each tool is an action of a service this declaration uses.
+  aiTools(e, ctx) {
+    if (e.oneOf) this.err('E119', '`as one of` cannot be combined with `with tools`.', 'Ask for a model with `-> Model`, or plain text, when the AI uses tools.', e);
+    const seen = new Set();
+    for (const t of e.tools) {
+      const d = this.decls.get(t.dep);
+      if (!d || d.kind !== 'Service') {
+        const s = suggest(t.dep, [...ctx.deps].filter((n) => this.decls.get(n)?.kind === 'Service'));
+        this.err('E122', `AI tools must be service actions, but "${t.dep}" is ${d ? `a ${d.kind.toLowerCase()}` : 'not declared'}.`, s ? `Did you mean "${s}"?` : 'Put the work in a service action and list it as `with tools MyService.action`.', t, t.dep.length);
+        continue;
+      }
+      if (!ctx.deps.has(t.dep)) { this.err('E106', `${ctx.owner.name} uses ${t.dep} as an AI tool but doesn't declare it.`, `Add \`uses ${t.dep}\` at the top of ${ctx.owner.name}.`, t, t.dep.length); continue; }
+      ctx.used.add(t.dep);
+      const a = d.actions.find((x) => x.name === t.action);
+      if (!a) { const s = suggest(t.action, d.actions.map((x) => x.name)); this.err('E107', `${d.name} has no action "${t.action}".`, s ? `Did you mean "${s}"?` : `Available: ${d.actions.map((x) => x.name).join(', ') || 'none yet'}.`, t, t.dep.length + t.action.length + 1); continue; }
+      if (seen.has(`${t.dep}.${t.action}`)) this.err('E101', `${t.dep}.${t.action} is listed twice as a tool.`, undefined, t);
+      seen.add(`${t.dep}.${t.action}`);
+      t.decl = a;
+    }
+  }
+
   // `ask ai ... -> Model` and `-> list of Model` must name a model, so the reply can be validated.
   aiResultType(ty) {
     const inner = ty.name === 'list' ? ty.of : ty;
@@ -429,6 +450,7 @@ class Checker {
         if (e.oneOf) this.expr(e.oneOf, ctx, scopes);
         if (e.using) this.expr(e.using, ctx, scopes);
         if (e.system) this.expr(e.system, ctx, scopes);
+        if (e.tools) this.aiTools(e, ctx);
         return;
       case 'Request':
         if (ctx.kind !== 'Test') this.err('E120', '`request` can only be used inside a `test`.', 'Pages call apis by name, e.g. `TodoApi.list()`.', e);
