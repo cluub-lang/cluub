@@ -48,6 +48,9 @@ app ShopApp
   port 3000
   ai "claude"              # claude | openai | gemini | ollama, or "claude:claude-sonnet-5-5"
   aiKeys "server"          # whose keys pay: "server" (.env), "user" (each end user's own key) or "either"
+  rateLimit "100 per minute"   # api requests per visitor (429 + Retry-After); CLUUB_TRUST_PROXY=1 behind a proxy
+  aiLimit "20 per hour"        # AI calls per signed-in user (else per visitor)
+  aiBudget "2000 per day"      # AI calls for the whole app (end users' own keys don't count)
 ```
 
 ### model

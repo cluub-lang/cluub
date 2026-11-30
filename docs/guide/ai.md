@@ -109,6 +109,18 @@ let tone = ask ai "Rewrite politely: {text}" with system "You are an editor"
 
 If no provider is set, Cluub uses the first one with a key in `.env`, then falls back to Ollama.
 
+## Limits
+
+Every AI call with your key costs money. Cap it in `app.clb`:
+
+```cluub
+app ChatApp
+  aiLimit "20 per hour"
+  aiBudget "2000 per day"
+```
+
+Over a limit, the call fails with status 429 and a message the page shows as a toast. See [Limits](/reference/app#limits).
+
 ## AI and tests
 
 Tests never call a real AI. `ask ai` returns a predictable fake (`-> Model` returns a valid sample), so AI features are tested for free and offline.

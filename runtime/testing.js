@@ -38,6 +38,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
   for (const t of prog.tests) {
     if (filter && !t.name.toLowerCase().includes(filter.toLowerCase())) continue;
     const backend = createBackend(prog, R, { dev: true });
+    R.limits.clear(); // every test starts with fresh rate and AI limits
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
     const session = { user: null };
     const call = async (m, u, b, hd = {}) => {

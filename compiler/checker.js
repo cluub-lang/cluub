@@ -24,7 +24,7 @@ export const LAYERS = {
 };
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Test: 'tests',
@@ -320,6 +320,10 @@ class Checker {
       this.expr(v, this.ctx(d, 'App'));
       if (k === 'aiKeys' && !(v.kind === 'Str' && ['server', 'user', 'either'].includes(v.parts.map((p) => p.text ?? '').join('')))) {
         this.warn('W108', 'aiKeys must be "server", "user" or "either".', '"server" uses your key from .env, "user" requires each end user\'s own key, "either" prefers the user\'s key.', v.key || d);
+      }
+      if (['rateLimit', 'aiLimit', 'aiBudget'].includes(k) && v.kind === 'Str' && v.parts.every((p) => p.text !== undefined)
+        && !/^\s*[1-9]\d*\s*(?:per|\/)\s*(second|minute|hour|day)s?\s*$/i.test(v.parts.map((p) => p.text).join(''))) {
+        this.warn('W108', `${k} must look like "20 per hour"; it will be ignored.`, 'Use a whole number, then "per" and one of second, minute, hour or day.', v.key || d);
       }
       if (!APP_SETTINGS.includes(k)) {
         const s = suggest(k, APP_SETTINGS);

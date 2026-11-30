@@ -5,7 +5,7 @@ export class CluubRuntimeError extends Error {
     this.status = status;
     Object.assign(this, extra);
   }
-  toJSON() { return { message: this.message, code: this.code, ...(this.field ? { field: this.field } : {}) }; }
+  toJSON() { return { message: this.message, code: this.code, ...(this.field ? { field: this.field } : {}), ...(this.retryAfter ? { retryAfter: this.retryAfter } : {}) }; }
 }
 export class ValidationError extends CluubRuntimeError {
   constructor(message, field) { super(message, 400, { code: 'invalid', field }); this.name = 'ValidationError'; }

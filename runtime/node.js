@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -147,6 +147,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();
     if (!quiet) console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when the server restarts.${c('0')}`);
   } else if (usesAuth && R.authSecret.length < 32) throw new Error('CLUUB_SECRET is too short. Use at least 32 random characters.');
+  const rateLimit = parseLimit(settings.rateLimit), requestLimits = createLimiter();
+  const trustProxy = ['1', 'true'].includes(String(env.CLUUB_TRUST_PROXY || ''));
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
@@ -171,6 +173,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
 
     if (cleanPath === ME_PATH || backend.routes.some((r) => r.re.test(cleanPath))) {
+      const ip = clientIp(req, trustProxy);
+      // rateLimit: api requests per visitor address.
+      const wait = rateLimit ? requestLimits.take(ip, rateLimit) : 0;
+      if (wait) {
+        res.setHeader('retry-after', String(wait));
+        send(res, 429, { error: tooMany('Too many requests', wait).toJSON() });
+        if (!quiet) console.log(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
+        return;
+      }
       let body = null;
       if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) {
         const chunks = []; let size = 0;
@@ -189,7 +200,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
           try { body = JSON.parse(raw); } catch { send(res, 400, { error: { code: 'bad_json', message: 'Request body must be valid JSON.' } }); return; }
         }
       }
-      const r = await backend.dispatch(req.method, url.pathname + url.search, body, ctxFromHeaders(req.headers));
+      const r = await backend.dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip });
+      if (r.status === 429 && r.body?.error?.retryAfter) res.setHeader('retry-after', String(r.body.error.retryAfter));
       if (r.session !== undefined) {
         const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
         res.setHeader('set-cookie', r.session
@@ -246,6 +258,16 @@ async function sendStream(res, stream, onError) {
   try { for (let n = await it.next(); !n.done; n = await it.next()) res.write(n.value); }
   catch (e) { onError(e); }
   res.end();
+}
+
+// The visitor's address. Behind a proxy or load balancer every request comes from the proxy, so
+// set CLUUB_TRUST_PROXY=1 to use the first address in X-Forwarded-For instead.
+function clientIp(req, trustProxy) {
+  if (trustProxy) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return req.socket.remoteAddress || 'unknown';
 }
 
 function send(res, status, body) {

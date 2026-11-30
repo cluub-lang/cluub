@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Limits**: app settings `rateLimit "100 per minute"` (api requests per visitor), `aiLimit "20 per hour"` (AI calls per user) and `aiBudget "2000 per day"` (AI calls for the whole app, not counting end users' own keys). Over a limit the server answers 429 with `Retry-After`. `CLUUB_TRUST_PROXY=1` reads the visitor address from `X-Forwarded-For`.
 - **Page guards**: `page Admin at "/admin" for role "admin"` and `for signed in else go to "/login"` turn away visitors who aren't signed in or lack the role, using `GET /_cluub/me` (id and role only). New error **E123** for a role or redirect that isn't fixed text.
 - **Typed AI**: `ask ai "..." -> Model` and `-> list of Model` return validated models. Cluub sends the exact JSON shape with each field's rules, validates the reply with the model, and retries up to 2 times with the error fed back. New compiler errors **E118** (`->` target is not a model) and **E119** (more than one result form).
 - **Deterministic AI tests**: `cluub test --record-ai` saves real AI replies in `tests/ai-replies.json`; `cluub test` replays them offline.

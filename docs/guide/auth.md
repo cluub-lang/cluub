@@ -100,7 +100,7 @@ A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when th
 
 ## Not there yet
 
-* OAuth / single sign-on, password reset emails, and sign-in rate limiting (put rate limiting on `/api/auth/login` in your proxy).
+* OAuth / single sign-on, password reset emails, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
 
 ## See also
 

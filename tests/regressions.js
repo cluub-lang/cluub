@@ -6,6 +6,12 @@ import { parseEnv } from '../runtime/node.js';
 import { runTests } from '../runtime/testing.js';
 import { createAI } from '../runtime/ai.js';
 
+// Node's fetch keeps idle sockets to earlier test servers; when a new server reuses the port, the
+// first request can hit a stale socket and fail with ECONNRESET. That request never arrived, so retry once.
+const httpFetch = async (...a) => {
+  try { return await fetch(...a); } catch (e) { if (e.cause?.code === 'ECONNRESET') return fetch(...a); throw e; }
+};
+
 const MODEL = 'model Item\n  title: text, required\n  qty: number = 1\n\nstore Items holds Item\n';
 
 const AUTH_APP = `model Account
@@ -317,6 +323,33 @@ test "passwords"
   expect checkPassword("s3cret", hash)
   expect not checkPassword("other", hash)
 `,
+  'aiLimit per user and aiBudget for the app': `app LimitApp
+  aiLimit "2 per hour"
+  aiBudget "3 per day"
+
+model Person
+  name: text
+
+store People holds Person
+
+service ChatService
+  action reply(q: text) -> text
+    return ask ai "Answer: {q}"
+  action streamed(q: text) -> text
+    return stream ai "Answer: {q}"
+
+test "each visitor gets aiLimit calls, the app gets aiBudget"
+  ChatService.reply("one")
+  ChatService.streamed("two")
+  expect ChatService.reply("three") fails with "limit of AI requests"
+  let ada = People.add(Person(name: "Ada"))
+  sign in ada
+  ChatService.reply("four")
+  expect ChatService.reply("five") fails with "This app has reached its limit"
+
+test "limits start fresh in every test"
+  ChatService.reply("again")
+`,
   'page guards: sign-in message, redirect and roles': AUTH_APP + `
 page Login at "/login"
   view
@@ -426,6 +459,7 @@ page Home at "/"
   'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
   'E205: sign in on a page': ['E205', 'page Home at "/"\n  action go()\n    sign out\n  view\n    text "x"\n'],
   'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
+  'W108: aiLimit that is not N per unit': ['W108', 'app A\n  aiLimit "lots"\n'],
   'E123: page guard with a computed role': ['E123', 'page P at "/p" for role currentRole()\n  view\n    text "x"\n'],
   'E123: page guard that redirects to itself': ['E123', 'page P at "/p" for signed in else go to "/p"\n  view\n    text "x"\n'],
   'E122: AI tool that is a store': ['E122', 'model Item\n  name: text\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a() -> text\n    return ask ai "x" with tools Items.all\n'],
@@ -581,6 +615,28 @@ test "npm functions"
     const at = res.results[0]?.error?.at;
     at === 'services/order-service.clb:4' ? ok('runtime errors name the .clb line') : bad('runtime errors name the .clb line', `at=${at}`);
   }
+  // rateLimit: api requests per visitor address get 429 with Retry-After; pages and /health don't count.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-rate-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'app RateApp\n  rateLimit "3 per minute"\n\napi PingApi at "/api/ping"\n  get ping at "/"\n    return "pong"\n' }).server);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    try {
+      const codes = [];
+      for (let i = 0; i < 4; i++) codes.push((await httpFetch(`${base}/api/ping`)).status);
+      const last = await httpFetch(`${base}/api/ping`);
+      const body = await last.json();
+      const page = (await httpFetch(`${base}/`)).status;
+      const good = codes.join() === '200,200,200,429' && last.status === 429 && Number(last.headers.get('retry-after')) > 0
+        && body.error.code === 'rate_limited' && /Too many requests/.test(body.error.message) && page === 200;
+      good ? ok('rateLimit: 429 with Retry-After per visitor, pages not counted') : bad('rateLimit: 429 with Retry-After per visitor, pages not counted', JSON.stringify({ codes, body, page }));
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
   // Auth over HTTP: HttpOnly signed cookie, tampering rejected, production needs CLUUB_SECRET.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
@@ -596,17 +652,17 @@ test "npm functions"
     const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
     const base = `http://127.0.0.1:${srv.server.address().port}`;
     try {
-      const reg = await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse' }) });
+      const reg = await httpFetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse' }) });
       const setCookie = reg.headers.get('set-cookie') || '';
       const cookie = setCookie.split(';')[0];
-      const me = await fetch(`${base}/api/auth/me`, { headers: { cookie } });
-      const who = await (await fetch(`${base}/_cluub/me`, { headers: { cookie } })).json();
-      const nobody = await (await fetch(`${base}/_cluub/me`)).json();
+      const me = await httpFetch(`${base}/api/auth/me`, { headers: { cookie } });
+      const who = await (await httpFetch(`${base}/_cluub/me`, { headers: { cookie } })).json();
+      const nobody = await (await httpFetch(`${base}/_cluub/me`)).json();
       const meOk = who.user?.id === '1' && who.user?.role === 'user' && Object.keys(who.user).length === 2 && nobody.user === null;
       const [body, sig] = cookie.slice('cluub_session='.length).split('.');
       const forged = Buffer.from(JSON.stringify({ id: '1', role: 'admin', exp: Date.now() + 1e9 })).toString('base64url');
-      const tampered = await fetch(`${base}/api/admin`, { headers: { cookie: `cluub_session=${forged}.${sig}` } });
-      const out = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+      const tampered = await httpFetch(`${base}/api/admin`, { headers: { cookie: `cluub_session=${forged}.${sig}` } });
+      const out = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
       const good = meOk && refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
         && tampered.status === 401 && /Max-Age=0/.test(out.headers.get('set-cookie') || '');
       good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me', JSON.stringify({ who, nobody, refused, setCookie, me: me.status, tampered: tampered.status }));
@@ -659,9 +715,7 @@ test "npm functions"
     const check = async (src) => {
       fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
       const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
-      // fetch may hold a pooled socket from an earlier test's server on the same port: retry once on a reset.
-      const get = () => fetch(`http://127.0.0.1:${srv.server.address().port}/health`);
-      try { return await (await get().catch(get)).json(); } finally { await srv.close(); }
+      try { return await (await httpFetch(`http://127.0.0.1:${srv.server.address().port}/health`)).json(); } finally { await srv.close(); }
     };
     const a = await check('service S\n  action a() -> text\n    return "x"\n');
     const b = await check('service S\n  action a() -> text\n    return "mine"\n\napi H at "/health"\n  uses S\n  get one at "/"\n    return S.a()\n');
@@ -701,7 +755,7 @@ test "npm functions"
     fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_AI=ollama\nOLLAMA_HOST=http://127.0.0.1:${fakeOllama.address().port}\n`);
     const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
     try {
-      const res = await fetch(`http://127.0.0.1:${srv.server.address().port}/api/a`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"q":"hi"}' });
+      const res = await httpFetch(`http://127.0.0.1:${srv.server.address().port}/api/a`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"q":"hi"}' });
       const chunks = [];
       for await (const b of res.body) chunks.push(new TextDecoder().decode(b));
       (res.headers.get('x-cluub-stream') === '1' && chunks.join('') === 'one two' && chunks.length >= 2)

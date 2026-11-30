@@ -12,6 +12,7 @@ Check each item and report findings with severity and a fix.
 - **Input**: every api parameter is typed; model rules bound lengths (`max`) and values (`one of`, `min`); no unbounded lists.
 - **Business rules** that protect data (ownership, state transitions) are enforced in services with `require`/`fail`, never only in the UI.
 - **Errors**: `fail` messages are user-facing and contain no internals; unexpected errors stay generic in production.
+- **Limits**: an app that calls AI with the server key sets `aiLimit` (per user) and `aiBudget` (whole app) in `app.clb`; public apps set `rateLimit`. Behind a proxy set `CLUUB_TRUST_PROXY=1` only if the proxy writes `X-Forwarded-For`.
 - **Auth**: every api route returning private data needs `for signed in` or `for role "..."`; services that read `user` must handle `nothing`. Passwords only via `hashPassword` / `checkPassword`, never returned by an api. `CLUUB_SECRET` must be set (32+ random characters) and never committed. Pages that only signed-in users should see get the same guard (`page Admin at "/admin" for role "admin"`, optionally `else go to "/login"`), but the page guard is only a browser check: the api guard is the protection. No SSO yet.
 - **Data**: JSON file stores live in `storage/` (git-ignored, backed up); no personal data in logs.
 - **HTTP**: keep the default headers (CSP, X-Frame-Options, nosniff); bodies must be JSON; serve behind HTTPS.

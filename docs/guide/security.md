@@ -76,17 +76,17 @@ A store saved to JSON writes a temporary file and renames it over the real one, 
 
 Here is what Cluub 0.1 does **not** do, and what to do instead.
 
-### No single sign-on or page guards yet
+### No single sign-on yet
 
-Cluub has password sign-in, signed session cookies and role guards on apis ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no OAuth / SSO, no password reset flow and no guard on pages yet.
+Cluub has password sign-in, signed session cookies and role guards on apis and pages ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no OAuth / SSO and no password reset flow yet.
 
 **Mitigation:** guard every api route that returns private data. For SSO, put a proxy such as oauth2-proxy or Cloudflare Access in front of the app. Rate-limit the login route in your proxy.
 
-### No rate limiting
+### Rate limits are per process
 
-Nothing limits how often a client calls an api. This matters most for routes that call an AI provider, because every request costs money.
+`rateLimit`, `aiLimit` and `aiBudget` in `app.clb` ([Limits](/reference/app#limits)) answer 429 when a visitor, a user or the whole app goes over. The counts are kept in memory, so they reset on restart and each server process counts on its own.
 
-**Mitigation:** rate-limit in the proxy (the [nginx example](/guide/deployment#behind-a-reverse-proxy-nginx) does), set spending limits with your AI provider, and put `require text.count <= N` on prompt inputs (the `ai-chat` template does).
+**Mitigation:** for several processes, also rate-limit in the proxy (the [nginx example](/guide/deployment#behind-a-reverse-proxy-nginx) does). Set a spending limit with your AI provider, and put `require text.count <= N` on prompt inputs (the `ai-chat` template does).
 
 ### No CORS configuration
 
@@ -118,7 +118,7 @@ Values are checked when a model is created, when an api receives parameters and 
 ## Checklist before going live
 
 1. `cluub build`, then `cluub start` or `node dist/start.mjs`. Never `cluub dev`.
-2. TLS, gzip and rate limiting in a reverse proxy.
+2. TLS and gzip in a reverse proxy. `rateLimit`, plus `aiLimit` and `aiBudget` if the app calls AI with your key.
 3. Authentication in front of the app if the data isn't public.
 4. Secrets in environment variables (they override `.env`). Never commit `.env`; it's in `.gitignore` by default.
 5. A supervisor that restarts the process.

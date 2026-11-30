@@ -102,6 +102,32 @@ export async function verifySession(token, secret) {
     return s.exp > Date.now() && s.id ? { id: String(s.id), role: String(s.role || 'user') } : null;
   } catch { return null; }
 }
+// ---------- limits: "20 per hour" (app settings rateLimit, aiLimit, aiBudget) ----------
+const PER = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5 };
+export function parseLimit(v) {
+  const m = /^\s*(\d+)\s*(?:per|\/)\s*(second|minute|hour|day)s?\s*$/i.exec(String(v ?? ''));
+  return m && Number(m[1]) > 0 ? { max: Number(m[1]), ms: PER[m[2].toLowerCase()] } : null;
+}
+// Fixed-window counters kept in memory (one server process). take() returns 0 when allowed,
+// otherwise the seconds until the window resets.
+export function createLimiter(now = () => Date.now()) {
+  const hits = new Map();
+  return {
+    take(key, limit) {
+      const t = now();
+      if (hits.size > 50000) for (const [k, h] of hits) if (t >= h.reset) hits.delete(k);
+      let h = hits.get(key);
+      if (!h || t >= h.reset) { h = { n: 0, reset: t + limit.ms }; hits.set(key, h); }
+      if (h.n >= limit.max) return Math.max(1, Math.ceil((h.reset - t) / 1000));
+      h.n++;
+      return 0;
+    },
+    clear() { hits.clear(); },
+  };
+}
+const waitText = (s) => s < 90 ? `${s} second${s === 1 ? '' : 's'}` : s < 5400 ? `${Math.round(s / 60)} minutes` : `${Math.round(s / 3600)} hours`;
+export const tooMany = (what, wait) => new CluubRuntimeError(`${what}. Try again in ${waitText(wait)}.`, 429, { code: 'rate_limited', retryAfter: wait });
+
 export const ME_PATH = '/_cluub/me';
 // A page guard ({role: [texts] | null}) against the signed-in user: 'ok', 'signin' or 'forbidden'.
 export function pageAccess(guard, user) {
@@ -492,8 +518,25 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
     if (v === undefined || v === null || v === '') { if (!p.optional) throw new ValidationError(msg.missingParam(p.name), p.name); return p.default ? p.default() : undefined; }
     return validateValue(p.name, { type: p.type }, v, R.models);
   })) });
-  R.ai = { ask: (p, o) => ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models) };
-  R.ai.stream = (p, o) => ai.stream(p, o);
+  // aiLimit: AI calls per signed-in user (or per visitor address); aiBudget: AI calls for the whole
+  // app, not counting calls paid with the end user's own key.
+  const limits = createLimiter();
+  R.limits = limits;
+  const allowAI = () => {
+    const ctx = requestContext();
+    const per = parseLimit(settings.aiLimit), budget = parseLimit(settings.aiBudget);
+    if (per) {
+      const who = ctx?.user ? `user:${ctx.user.id}` : `ip:${ctx?.ip || 'local'}`;
+      const wait = limits.take(`ai:${who}`, per);
+      if (wait) throw tooMany("You've reached the limit of AI requests", wait);
+    }
+    if (budget && !(ctx?.aiKey && ['user', 'either'].includes(settings.aiKeys))) {
+      const wait = limits.take('ai:app', budget);
+      if (wait) throw tooMany('This app has reached its limit of AI requests', wait);
+    }
+  };
+  R.ai = { ask: (p, o) => { allowAI(); return ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models); } };
+  R.ai.stream = (p, o) => { allowAI(); return ai.stream(p, o); };
   R.authSecret = env.CLUUB_SECRET || null;
   R.user = () => requestContext()?.user || null;
   R.signIn = (who) => {

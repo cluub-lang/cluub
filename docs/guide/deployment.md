@@ -154,7 +154,7 @@ api HealthApi at "/api/health"
 
 ## Behind a reverse proxy (nginx)
 
-The Cluub server already sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and a strict Content-Security-Policy on HTML pages. It doesn't terminate HTTPS, compress responses or rate-limit. A reverse proxy covers those. We checked an earlier version of this configuration with `nginx -t` and ran it in `nginx:1.30-alpine` in front of the app: pages loaded, gzip worked, and the rate limit returned 503s after the burst.
+The Cluub server already sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and a strict Content-Security-Policy on HTML pages. It doesn't terminate HTTPS or compress responses, and its own [`rateLimit`](/reference/app#limits) counts per process. A reverse proxy covers those. We checked an earlier version of this configuration with `nginx -t` and ran it in `nginx:1.30-alpine` in front of the app: pages loaded, gzip worked, and the rate limit returned 503s after the burst.
 
 ```nginx
 # /etc/nginx/conf.d/cluub.conf
@@ -261,7 +261,8 @@ Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status":
 | Body format | JSON only: a body without `Content-Type: application/json` gets `415` |
 | Instances | one process per data folder (in-memory file stores) |
 | Store size | the whole store is held in memory and rewritten on every write. Reads slow down as it grows: about 650 req/s for 2,100 records, see [Performance](/guide/performance) |
-| HTTPS, compression, rate limiting, CORS | not built in. Use a proxy |
+| HTTPS, compression, CORS | not built in. Use a proxy |
+| Rate limiting | `rateLimit`, `aiLimit`, `aiBudget` in `app.clb` (per process); a proxy for several processes |
 | Authentication | none. See [Security](/guide/security) |
 | Outgoing calls | `client` calls time out after 15 s, AI calls after 120 s |
 | Graceful shutdown | none. In-flight requests are dropped on stop, but store files stay whole |

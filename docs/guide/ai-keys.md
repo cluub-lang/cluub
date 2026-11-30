@@ -104,6 +104,7 @@ The provider comes from the user's choice in the `aikey` form. The model is the 
 * **Keep the strict Content Security Policy** that Cluub sends with every page. It stops injected scripts from reading keys out of the browser. See [Security](/guide/security).
 * **Tell users what happens.** The `aikey` form already explains that the key stays in their browser; link to your privacy page if you have one.
 * **Don't log request headers** in a proxy in front of Cluub (nginx, a load balancer). Cluub itself never does.
+* **Cap what your key spends.** `aiLimit "20 per hour"` limits each user and `aiBudget "2000 per day"` the whole app ([Limits](/reference/app#limits)); calls with the end user's own key don't count against `aiBudget`.
 * **Rotate keys you suspect have leaked** in the provider's dashboard; `cluub ai set` replaces the local copy.
 
 ## In tests

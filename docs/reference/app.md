@@ -30,8 +30,27 @@ Each setting is a name followed by a value on one line. `app Name` with no setti
 | `ai "provider"` | Default AI provider for every `ask ai` that has no `using`. One of `"claude"`, `"openai"`, `"gemini"`, `"ollama"` (`"anthropic"` and `"google"` also work). Add a model after a colon: `"claude:claude-sonnet-5-5"`. | No | see below |
 | `aiKeys "server"` | Whose AI keys pay: `"server"` (your key from `.env` or the environment), `"user"` (each end user's own key, required; your key is never used) or `"either"` (the user's key when they added one, else yours). See [Your own AI keys](/guide/ai-keys). Any other value is warning W108. | No | `"server"` |
 | `aiModel "model-id"` | Model to use with the `ai` provider, as an alternative to the colon form. | No | the provider's default model |
+| `rateLimit "100 per minute"` | Api requests allowed per visitor address. Over the limit the server answers **429** with a `Retry-After` header. Pages, files and `/health` don't count. See [Limits](#limits). | No | no limit |
+| `aiLimit "20 per hour"` | `ask ai` and `stream ai` calls allowed per signed-in user (or per visitor address when nobody is signed in). | No | no limit |
+| `aiBudget "2000 per day"` | `ask ai` and `stream ai` calls allowed for the whole app. Calls paid with an end user's own key (`aiKeys "user"` or `"either"`) don't count. | No | no limit |
 
 No other settings exist. Any other name gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
+
+## Limits
+
+```cluub
+app ChatApp
+  rateLimit "120 per minute"
+  aiLimit "30 per hour"
+  aiBudget "5000 per day"
+```
+
+Each limit is a whole number, `per`, and `second`, `minute`, `hour` or `day`; anything else is warning W108 and the limit is ignored. Counting uses fixed windows that start with the first request.
+
+* **Over a limit** the request fails with status **429** and code `rate_limited`: `You've reached the limit of AI requests. Try again in 40 minutes.` (`aiLimit`), `This app has reached its limit of AI requests. ...` (`aiBudget`) or `Too many requests. ...` (`rateLimit`). The response has a `Retry-After` header with the seconds to wait, and a page shows the message as a toast.
+* **Who counts as a visitor.** `aiLimit` counts per signed-in user, else per address. Behind a proxy or load balancer every request comes from the proxy's address, so set `CLUUB_TRUST_PROXY=1` to use the first address in `X-Forwarded-For` instead. Only do this when the proxy sets that header, because a client can send its own.
+* **Memory only.** Counts live in the server process: a restart resets them, and several server processes each count separately. For a hard spending cap also set one with your AI provider.
+* **Tests.** `aiLimit` and `aiBudget` apply in tests too, and every test starts with fresh counts, so you can test them. `rateLimit` applies only to the real server.
 
 ## Behaviour
 

@@ -13,6 +13,7 @@ Compile-time errors (E001 to E401) are listed in [Error codes](/reference/errors
 | Not found | 404 | `not_found` | store `get`, `update`, `remove` with an unknown id |
 | Network error | 502 | `network` | `client` routes that cannot connect, time out, or get an error status |
 | AI error | 502 | `ai` | `ask ai` (see [Ask AI](/reference/ask-ai#ai-errors)) |
+| Too many requests | 429 | `rate_limited` | the app's `rateLimit`, `aiLimit` or `aiBudget` ([Limits](/reference/app#limits)); the body has `retryAfter` in seconds and the response a `Retry-After` header |
 | AI key required | 401 | `ai_key_required` | `ask ai` when the app sets `aiKeys "user"` and the request carries no end-user key. Always shown to the user (see [Your own AI keys](/guide/ai-keys)). |
 | Api error | the response status | the server's `code`, else `api` | pages, when an api call answers 400 or above |
 | Program error | 500 | `internal` | anything else: reading a field of `nothing`, calling a method that doesn't exist |
