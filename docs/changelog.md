@@ -8,6 +8,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - **Typed AI**: `ask ai "..." -> Model` and `-> list of Model` return validated models. Cluub sends the exact JSON shape with each field's rules, validates the reply with the model, and retries up to 2 times with the error fed back. New compiler errors **E118** (`->` target is not a model) and **E119** (more than one result form).
 - **Deterministic AI tests**: `cluub test --record-ai` saves real AI replies in `tests/ai-replies.json`; `cluub test` replays them offline.
 - **npm packages**: a `client` can `import name from npm "package"` and expose typed `extern` functions to services; arguments and results are validated. Importing anywhere else is **E201**; new error **E121** for a client with no address or import. `cluub build` writes real ES imports in `dist/npm.mjs`; Cluub itself still has no dependencies.
+- **Docker**: `cluub build --docker` writes a two-stage `Dockerfile` (tests and builds in the first stage, runs as the non-root `node` user with only `dist/` and production packages), a hardened `docker-compose.yml` (read-only file system, no capabilities, a storage volume, optional `.env`) and a `.dockerignore`. Files you wrote yourself are never overwritten.
 - Docs: a **Speed** section on the roadmap (automatic data preloading, server rendering, compiled reactivity, automatic caching, fast AI and public benchmarks).
 
 ### Fixed

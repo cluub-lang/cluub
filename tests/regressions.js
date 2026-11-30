@@ -411,6 +411,26 @@ test "npm functions"
     const none = compile({ 'main.clb': 'service S\n  action a() -> text\n    return "x"\n' });
     none.npm === '' ? ok('no npm imports, no npm module') : bad('no npm imports, no npm module', none.npm);
   }
+  // cluub build --docker: multi-stage, non-root Dockerfile and a hardened compose file; user files are kept.
+  {
+    const { dockerFiles, writeDockerFiles, DOCKER_MARK } = await import('../cli/docker.js');
+    const f = dockerFiles({ name: 'SupportDesk', port: 4000, storage: true });
+    const d = f.Dockerfile, c = f['docker-compose.yml'];
+    const good = (d.match(/^FROM /gm) || []).length === 2 && d.includes('AS build') && d.includes('USER node') && d.indexOf('USER node') > d.lastIndexOf('FROM ')
+      && d.includes('npx cluub test && npx cluub build') && d.includes('EXPOSE 4000') && d.includes('VOLUME ["/app/storage"]')
+      && c.includes('image: support-desk') && c.includes('"4000:4000"') && c.includes('storage:/app/storage') && c.includes('no-new-privileges') && f['.dockerignore'].includes('.env');
+    good ? ok('docker files: two stages, non-root, port and storage volume') : bad('docker files: two stages, non-root, port and storage volume', d + c);
+    const noStore = dockerFiles({ storage: false });
+    (!noStore.Dockerfile.includes('VOLUME') && !noStore['docker-compose.yml'].includes('volumes:')) ? ok('docker files: no volume without saved stores') : bad('docker files: no volume without saved stores', noStore['docker-compose.yml']);
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-docker-'));
+    fsm.writeFileSync(pathm.join(dir, 'Dockerfile'), 'FROM scratch\n');
+    fsm.writeFileSync(pathm.join(dir, 'docker-compose.yml'), `# ${DOCKER_MARK}\nold`);
+    const w = writeDockerFiles(dir, {});
+    const kept = fsm.readFileSync(pathm.join(dir, 'Dockerfile'), 'utf8') === 'FROM scratch\n' && w.kept.join() === 'Dockerfile' && w.written.includes('docker-compose.yml');
+    fsm.rmSync(dir, { recursive: true, force: true });
+    kept ? ok('docker files: a hand-written Dockerfile is kept') : bad('docker files: a hand-written Dockerfile is kept', JSON.stringify(w));
+  }
   // Typed AI: a reply that fails model validation is retried with the errors fed back; it gives up after 3 tries.
   {
     const { createBackendR, instantiate } = await import('../runtime/core.js');

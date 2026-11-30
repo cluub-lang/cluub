@@ -14,7 +14,7 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['no-generate', 'help', 'record-ai'];
+  const BOOLEAN = ['no-generate', 'help', 'record-ai', 'docker'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
@@ -49,7 +49,7 @@ ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)
   cluub ai remove <provider>                        Delete a key from .env
 
 ${bold('Ship')}
-  cluub build                                       Compile to dist/
+  cluub build [--docker]                            Compile to dist/ (--docker: add Dockerfile + compose)
   cluub start [--port 3000]                         Run the built app
   cluub errors [CODE]                               Look up an error code
 `);
@@ -177,12 +177,28 @@ function newProject() {
   console.log(`\n${green('✓')} Created ${bold(name)} from the ${cyan(template)} template.\n\n  cd ${name}\n  cluub dev\n\nThen open http://localhost:3000. Edit any .clb file and the page reloads.\n${template !== 'blank' ? `For AI features, run ${cyan('cluub ai set claude')} (or openai / gemini) to add your own key.\n` : ''}`);
 }
 
-function build() {
+async function build() {
   const root = findRoot();
   const r = compileProject(root);
   if (!report(r, { quiet: true })) process.exit(1);
   writeDist(root, r);
   console.log(`${green('✓')} Built in ${r.ms}ms → dist/ ${dim(`(${summary(r)})`)}`);
+  if (flags.docker) await dockerCmd(root, r);
+}
+
+// `cluub build --docker`: Dockerfile, docker-compose.yml and .dockerignore next to dist/.
+async function dockerCmd(root, r) {
+  const { writeDockerFiles } = await import('./docker.js');
+  let pj = null;
+  try { pj = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')); } catch { /* none */ }
+  if (!pj) throw new Error('`cluub build --docker` needs a package.json (the image installs Cluub and your npm packages from it). Create one with `npm init -y` and `npm install -D @cluub-lang/cluub`.');
+  if (!pj.devDependencies?.['@cluub-lang/cluub'] && !pj.dependencies?.['@cluub-lang/cluub'])
+    console.log(yellow('! package.json does not list @cluub-lang/cluub. The image builds with it: run `npm install -D @cluub-lang/cluub`.'));
+  const port = r.app?.settings?.port?.kind === 'Num' ? Number(r.app.settings.port.value) : 3000;
+  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn);
+  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage });
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
+  if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete ${kept.length === 1 ? 'it' : 'them'} to regenerate.`));
 }
 
 async function start() {
