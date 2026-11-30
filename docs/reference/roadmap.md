@@ -6,7 +6,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 | Area | Status |
 |---|---|
-| Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~6,700 lines) | ✅ |
+| Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~6,800 lines) | ✅ |
 | Models with validation, stores (memory, JSON file, SQLite, PostgreSQL), clients | ✅ |
 | Services, typed and validated APIs, dependency injection | ✅ |
 | Pages, components (with their own state and slots), layouts, reactive state, routing, toasts | ✅ |

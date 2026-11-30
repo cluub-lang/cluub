@@ -69,6 +69,8 @@ button "Clear"
 
 ## Components
 
+For common pieces (tables with sorting and paging, modals, drawers, tabs, menus, date pickers, charts, form fields that show server errors) use the built-in [UI kit](/reference/view-elements#ui-kit) instead of writing your own.
+
 Components display what they're given. They can keep a little UI state of their own (an open panel) and wrap content with `slot`, but they have no dependencies, which keeps them reusable and easy to test. See [State and slots](/reference/component#state-and-slots).
 
 ```cluub
