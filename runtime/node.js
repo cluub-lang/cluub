@@ -5,26 +5,42 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
 setRequestContext({ run: (ctx, fn) => requestStore.run(ctx, fn), get: () => requestStore.getStore() || null });
 
+// A store saved in a JSON file. Without `upgrade` blocks the file is a plain list of rows; with them it is
+// {"version": N, "items": [...]}, and older files are upgraded once when the server starts.
 export class FileStore extends MemoryStore {
-  constructor(name, M, file, root) {
+  constructor(name, M, file, root, upgrades = []) {
     super(name, M);
     this.file = path.resolve(root, file);
-    if (fs.existsSync(this.file)) {
-      try { this.load(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
-      catch (e) { throw new Error(`Could not load ${file} for store ${name}: ${e.message}. Fix the file, or move it away to start empty.`); }
+    this.version = latestVersion(upgrades);
+    if (!fs.existsSync(this.file)) return;
+    let saved;
+    try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')); }
+    catch (e) { throw new Error(`Could not load ${file} for store ${name}: ${e.message}. Fix the file, or move it away to start empty.`); }
+    const from = Array.isArray(saved) ? 0 : Number(saved?.version) || 0;
+    let rows = Array.isArray(saved) ? saved : saved?.items || [];
+    if (from > this.version) throw new Error(`${file} (store ${name}) was saved at upgrade ${from}, but this program only knows upgrades up to ${this.version}. Run the newer version of the app.`);
+    if (from < this.version) {
+      try { rows = upgradeRows(rows, upgrades, from, M); }
+      catch (e) { throw new Error(`Could not upgrade ${file} (store ${name}) from version ${from} to ${this.version}: ${e.message} Nothing was changed.`); }
+      fs.copyFileSync(this.file, `${this.file}.v${from}.bak`); // keep the old file until you're happy
     }
+    try { this.load(rows); }
+    catch (e) { throw new Error(`Could not load ${file} for store ${name}: ${e.message}. If the model changed, add an \`upgrade\` block to the store (see "Store upgrades" in the docs), or fix the file.`); }
+    if (from < this.version) this.writeFile();
   }
-  async persist() {
+  async persist() { this.writeFile(); }
+  writeFile() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify([...this.items.values()], null, 2));
+    const items = [...this.items.values()];
+    fs.writeFileSync(tmp, JSON.stringify(this.version ? { version: this.version, items } : items, null, 2));
     fs.renameSync(tmp, this.file);
   }
 }
@@ -34,7 +50,7 @@ export class FileStore extends MemoryStore {
 // rows are checked against the current model when read. Several stores can share one database file.
 const sqliteDbs = new Map();
 export class SqliteStore extends MemoryStore {
-  constructor(name, M, file, root, sqlite) {
+  constructor(name, M, file, root, sqlite, upgrades = []) {
     super(name, M);
     const full = path.resolve(root, file);
     let db = sqliteDbs.get(full);
@@ -47,6 +63,7 @@ export class SqliteStore extends MemoryStore {
     const t = `"${name.replace(/"/g, '')}"`;
     db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
     this.db = db;
+    this.upgrade(t, file, upgrades);
     this.q = {
       all: db.prepare(`SELECT data FROM ${t} ORDER BY rowid`),
       one: db.prepare(`SELECT data FROM ${t} WHERE id = ?`),
@@ -58,9 +75,28 @@ export class SqliteStore extends MemoryStore {
       maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t}`),
     };
   }
+  // Each store's upgrade version lives in _cluub_versions. Older rows are upgraded in one transaction.
+  upgrade(t, file, upgrades) {
+    const db = this.db, target = latestVersion(upgrades);
+    db.exec('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+    const from = Number(db.prepare('SELECT version FROM _cluub_versions WHERE store = ?').get(this.name)?.version || 0);
+    if (from > target) throw new Error(`Table ${this.name} in ${file} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
+    if (from === target) return;
+    db.exec('BEGIN');
+    try {
+      const rows = db.prepare(`SELECT data FROM ${t} ORDER BY rowid`).all().map((r) => JSON.parse(r.data));
+      const set = db.prepare(`UPDATE ${t} SET data = ? WHERE id = ?`);
+      for (const row of upgradeRows(rows, upgrades, from, this.M)) set.run(JSON.stringify(new this.M(row)), String(row.id));
+      db.prepare('INSERT INTO _cluub_versions (store, version) VALUES (?, ?) ON CONFLICT(store) DO UPDATE SET version = excluded.version').run(this.name, target);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw new Error(`Could not upgrade table ${this.name} in ${file} from version ${from} to ${target}: ${e.message} Nothing was changed.`);
+    }
+  }
   row(r) {
     try { return new this.M(JSON.parse(r.data)); }
-    catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. Fix the row or the model.`); }
+    catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
   }
   async all() { return this.q.all.all().map((r) => this.row(r)); }
   async find(id) { const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
@@ -152,7 +188,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
-    storeFactory: (name, M, file, engine) => (engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite) : file ? new FileStore(name, M, file, root) : new MemoryStore(name, M)),
+    storeFactory: (name, M, file, engine, upgrades) => (engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message

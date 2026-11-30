@@ -171,6 +171,34 @@ class Checker {
     const m = this.decls.get(d.holds);
     if (!m || m.kind !== 'Model') this.err('E105', `Store ${d.name} holds "${d.holds}", which is not a model.`,
       suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name)) ? `Did you mean "${suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name))}"?` : 'Declare the model first: `model Name`.', d.holdsAt);
+    if (d.upgrades?.length) this.upgrades(d, m?.kind === 'Model' ? m : null);
+  }
+
+  // `upgrade N` blocks: only for saved stores, numbered upwards, and every field they write is in the model.
+  upgrades(d, m) {
+    if (!d.savedIn) this.err('E124', `Store ${d.name} keeps nothing between runs, so it has nothing to upgrade.`, 'Add `saved in "storage/x.json"`, or remove the `upgrade` blocks.', d.upgrades[0]);
+    let last = 0;
+    const ctx = this.ctx(d, 'Store');
+    const fields = m ? new Set(['id', ...m.fields.map((f) => f.name)]) : null;
+    const known = (name, at) => {
+      if (!fields || fields.has(name)) return;
+      const s = suggest(name, [...fields]);
+      this.err('E109', `${m.name} has no field "${name}".`, s ? `Did you mean "${s}"?` : `Fields: ${[...fields].join(', ')}.`, at, name.length);
+    };
+    for (const u of d.upgrades) {
+      if (u.version <= last) this.err('E124', `\`upgrade ${u.version}\` comes after \`upgrade ${last}\`.`, 'Number upgrades 1, 2, 3, ... and add new ones at the end; never renumber one that has run.', u.versionAt);
+      last = Math.max(last, u.version);
+      if (!u.steps.length) this.err('E124', `\`upgrade ${u.version}\` has no steps.`, 'Add steps such as `rename state to status`.', u);
+      for (const s of u.steps) {
+        if (s.op === 'rename') known(s.to, s.toAt);
+        if (s.op === 'fill') { known(s.field, s.fieldAt); this.expr(s.value, ctx); }
+        if (s.op === 'change') {
+          known(s.field, s.fieldAt);
+          if (s.fn.kind !== 'Lambda' || s.fn.params.length !== 1) this.err('E124', '`change` takes a quick function of the old value, like `change total with t => number(t)`.', undefined, s.fn);
+          else this.expr(s.fn, ctx);
+        }
+      }
+    }
   }
 
   dClient(d) {

@@ -264,6 +264,29 @@ export function sampleValue(f, models = {}) {
 }
 
 // ---------- stores (data layer) ----------
+// ---------- store upgrades (`upgrade N` blocks) ----------
+export const latestVersion = (ups) => Math.max(0, ...(ups || []).map((u) => u.version));
+// Applies every upgrade above `from` to plain saved rows, in order, then checks each row against the
+// model. Returns the upgraded rows; throws naming the first row that still doesn't fit.
+export function upgradeRows(rows, ups, from, M) {
+  const todo = (ups || []).filter((u) => u.version > from).sort((a, b) => a.version - b.version);
+  const out = rows.map((r) => ({ ...r }));
+  for (const u of todo) for (const row of out) for (const s of u.steps) {
+    if (s.op === 'rename') { if (s.from in row) { if (row[s.to] === undefined || row[s.to] === null) row[s.to] = row[s.from]; delete row[s.from]; } }
+    else if (s.op === 'remove') delete row[s.field];
+    else if (s.op === 'fill') { if (row[s.field] === undefined || row[s.field] === null || row[s.field] === '') row[s.field] = s.value(); }
+    else if (s.op === 'change') { if (row[s.field] !== undefined && row[s.field] !== null) row[s.field] = s.fn(row[s.field]); }
+  }
+  for (const row of out) {
+    try { new M(row); } catch (e) {
+      const extra = /has no field "([^"]+)"/.exec(e.message)?.[1], missing = e.field && /required/.test(e.message) ? e.field : null;
+      const fix = extra ? `\`remove ${extra}\` (or \`rename ${extra} to ...\`)` : missing ? `\`fill ${missing} with ...\`` : `a step that fixes it, such as \`change ${e.field || 'field'} with x => ...\``;
+      throw new Error(`${M.def.name} "${row.id}" doesn't fit the model after upgrading: ${e.message}. Add ${fix} to a new upgrade block.`);
+    }
+  }
+  return out;
+}
+
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
   copy(item) { return new this.M(item.toJSON()); }
@@ -424,7 +447,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     if (deps[name]) return deps[name];
     if (prog.stores[name]) {
       const s = prog.stores[name];
-      return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine) : new MemoryStore(name, prog.models[s.model]));
+      return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || []) : new MemoryStore(name, prog.models[s.model]));
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
     if (prog.services[name]) {

@@ -74,6 +74,12 @@ Invalid values fail with precise messages ("name must be at least 2 characters")
 store Customers holds Customer                          # in memory
 store Orders holds Order saved in "storage/orders.json" # persisted (JSON file)
 store Notes holds Note saved in sqlite "storage/app.db"   # persisted (SQLite, Node 22.13+)
+store Orders holds Order saved in "storage/orders.json"
+  upgrade 1                    # runs once on saved rows when the model changed; add new numbers, never edit old ones
+    rename state to status
+    fill priority with "normal"
+    change total with t => number(t)
+    remove legacy
 ```
 Methods: `all()`, `find(id)` (nothing if missing), `get(id)` (fails 404 if missing), `add(item)`,
 `update(id, changes)`, `remove(id)`, `where(x => condition)`, `count()`, `clear()`.

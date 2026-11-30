@@ -12,6 +12,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 
 ## Stores (`data/`) and clients (`network/`)
 - Persist with `saved in sqlite "storage/app.db"` for anything beyond a small JSON file (`saved in "storage/x.json"`); stores can share one SQLite file.
+- When a model changes in a way old saved rows don't fit (rename, new required field, new type), add a new `upgrade N` block to the store (`rename`, `remove`, `fill`, `change`); never edit an upgrade that has already run.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
 - Auth: users are your own model + store; hash with `hashPassword`, verify with `checkPassword`, then `sign in account`. Guard routes with `for signed in` / `for role "admin"`; read the current user as `user` (services/apis only).

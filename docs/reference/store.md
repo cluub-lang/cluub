@@ -28,6 +28,7 @@ store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path
 | `saved in sqlite "path"` | SQLite database file (see [SQLite stores](#sqlite-stores)). Several stores can share one file. | No | memory only |
 | `saved in "path"` | JSON file to load from at server start and write to after every change. The path is relative to the project root. | No | memory only |
 | `about "text"` | Describes the store. | No | none |
+| `upgrade N` | Steps that bring rows saved by an older version of the model up to date. See [Upgrades](#upgrades). | No | none |
 
 ### Methods
 
@@ -88,18 +89,53 @@ store Archive holds Order saved in sqlite "storage/app.db"
 A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it adds no dependencies. Use it when a JSON file gets slow: a JSON store rewrites the whole file on every change, while SQLite writes only the changed row.
 
 * **Layout.** Each store is a table named after the store, with an `id` text primary key and a `data` column holding the model as JSON. Stores in the same file share the database.
-* **No migrations.** Rows are validated against the current model when they are read, so adding a field with a default or an optional field just works. A row that no longer fits fails with `A Order row in the Orders table no longer fits the model: <reason>`.
+* **Changing the model.** Rows are validated against the current model when they are read, so adding a field with a default or an optional field just works. For anything else add an [`upgrade` block](#upgrades); a row that no longer fits fails with `A Order row in the Orders table no longer fits the model: <reason>`.
 * **Ids** continue from the highest numeric id, also after a restart.
 * **Durability.** The database runs in WAL mode with a 5 second busy timeout. Keep `storage/` on a volume in Docker (`cluub build --docker` does this).
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
 * `where` loads the rows and filters them in the app; there are no SQL queries or indexes yet.
+
+## Upgrades
+
+When you change a model, data saved with the old model may no longer fit: a field was renamed, a required field was added, or a value changed type. Describe the change in an `upgrade` block on the store, and Cluub upgrades the saved rows once, when the server starts:
+
+```cluub
+model Order
+  item: text, required
+  status: text, required
+  priority: text, required
+  total: number = 0
+
+store Orders holds Order saved in "storage/orders.json"
+  upgrade 1
+    rename state to status
+  upgrade 2
+    fill priority with "normal"
+    change total with t => number(t)
+    remove legacy
+```
+
+| Step | What it does to each saved row |
+|---|---|
+| `rename old to new` | Moves the value of `old` to `new` (unless `new` already has a value) and removes `old`. |
+| `remove field` | Removes the field. Needed for a field you deleted from the model, because a row with an unknown field doesn't fit it. |
+| `fill field with value` | Sets the field when it is missing, `nothing` or empty. The value is any expression, such as `"normal"` or `now()`. |
+| `change field with x => ...` | Replaces the field's value with the result of the quick function, when the field has a value. |
+
+* **Versions.** The store remembers the last upgrade it ran: a JSON file becomes `{"version": 2, "items": [...]}`, and SQLite keeps it in a `_cluub_versions` table. On start, only the upgrades above that number run, in order. A store saved before it had any upgrades counts as version 0.
+* **Add, never edit.** Number upgrades 1, 2, 3, ... and put each new one at the end. Once an upgrade has run on real data, don't change or renumber it; add another one instead (**E124** if they're out of order).
+* **All or nothing.** After the steps run, every row is checked against the model. If any row still doesn't fit, the server doesn't start and nothing is written: `Could not upgrade storage/orders.json (store Orders) from version 0 to 2: Order "1" doesn't fit the model after upgrading: Order has no field "legacy". Add `remove legacy` (or `rename legacy to ...`) to a new upgrade block. Nothing was changed.` SQLite upgrades run in one transaction.
+* **Backups.** A JSON store keeps the file it upgraded from as `storage/orders.json.v0.bak`. Delete it once you're happy.
+* **Newer data.** If the saved data is at a higher version than the program knows (you rolled back to an older release), the server refuses to start rather than misread it.
+* **Only saved stores.** A store without `saved in` starts empty every time, so `upgrade` on it is **E124**. Fields that steps write (`rename ... to`, `fill`, `change`) must be in the model (**E109**).
+* **Tests** use fresh in-memory stores, so upgrades don't run there. Check an upgrade by starting the app on a copy of your data.
 
 ## Errors
 
 | Code | Message (example) | Fix |
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `holds` but found the end of the line.`` (hint: ``Stores look like `store Todos holds Todo`.``) | Add `holds ModelName`. |
-| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about.`) | A store body may only have `about`. |
+| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about, upgrade.`) | A store body may only have `about` and `upgrade` blocks. |
 | [E101](/reference/errors#e101) | `"Orders" is declared twice (…)` | Rename one. |
 | [E102](/reference/errors#e102) | `"orders" should be PascalCase (…)` | Rename the store. |
 | [E105](/reference/errors#e105) | `Store Orders holds "Ordr", which is not a model.` (hint: `Did you mean "Order"?`) | Hold a declared model. |
@@ -107,6 +143,7 @@ A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it a
 | [E107](/reference/errors#e107) | `Orders has no store method "fetch".` (hint: `Available: all, find, get, add, update, remove, where, count, clear.`) | Use one of the listed methods. |
 | [E108](/reference/errors#e108) | `Orders.get is missing the value for "id".` | Pass the argument. |
 | [E201](/reference/errors#e201) | `A backend api (OrderApi) can't use the data layer directly (Orders is a store).` | Call a service from the api; let the service use the store. |
+| [E124](/reference/errors#e124) | ``Store Orders keeps nothing between runs, so it has nothing to upgrade.`` | Add `saved in "..."`, keep `upgrade` numbers increasing, give each at least one step. |
 | [E301](/reference/errors#e301) | `A store belongs in the "data" folder, but "Orders" is in models/order.clb.` | Move it to `data/`. |
 
 ## Examples

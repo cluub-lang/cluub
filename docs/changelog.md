@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Store upgrades**: `upgrade N` blocks on a saved store (`rename a to b`, `remove a`, `fill a with value`, `change a with x => ...`) bring JSON and SQLite rows saved with an older model up to date once at startup. Upgrades are all or nothing, JSON stores keep a `.vN.bak` copy, and the version is saved with the data. New error **E124**.
 - **Browser source maps**: `dist/public/_cluub/app.client.js.map` maps every statement and view element to its `.clb` line, so dev tools show your `.clb` files. In `cluub dev` the error toast and crash box end with `(at ui/pages/x.clb:12)`. Builds write the map without the `.clb` text.
 - **Saving streamed replies**: `stream ai "..." then saveTurn(question)` runs a service action with the full reply after the last piece is sent; a failed or cut-off reply is not saved.
 - **`ai-chat` template** streams replies: the page shows the answer as it is written, and the service saves the exchange when it is complete. It also sets `aiLimit "30 per hour"`.

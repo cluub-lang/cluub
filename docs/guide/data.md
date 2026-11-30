@@ -69,6 +69,19 @@ store Notes holds Note saved in sqlite "storage/app.db"
 
 Your services don't change: `Notes.add(...)`, `Notes.all()` and the rest work the same. See [SQLite stores](/reference/store#sqlite-stores).
 
+### Changing a model later
+
+Adding an optional field or a field with a default needs nothing. For a rename, a new required field or a changed type, tell the store how to upgrade the rows it already saved:
+
+```cluub
+store Orders holds Order saved in "storage/orders.json"
+  upgrade 1
+    rename state to status
+    fill priority with "normal"
+```
+
+The upgrade runs once when the server starts, and the server refuses to start (changing nothing) if a row still doesn't fit. See [Upgrades](/reference/store#upgrades).
+
 ## Clients (network layer)
 
 Call outside APIs with the same route syntax as your own APIs:

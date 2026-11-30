@@ -96,6 +96,7 @@ export const CODES = {
   E121: 'Client has no address or npm import',
   E122: 'AI tool is not a service action',
   E123: 'Page guard is not fixed',
+  E124: 'Store upgrade is not valid',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',

@@ -227,9 +227,36 @@ class Parser {
       if (this.isName('sqlite') && this.is('string', 1)) { this.next(); d.engine = 'sqlite'; }
       d.savedIn = this.expr();
     }
-    if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); } });
+    d.upgrades = [];
+    if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); }, upgrade: (ut) => d.upgrades.push(this.upgrade(ut)) });
     else this.endLine();
     return d;
+  }
+
+  // upgrade 2
+  //   rename state to status | remove legacy | fill priority with "normal" | change total with t => number(t)
+  upgrade(ut) {
+    const vt = this.peek();
+    if (vt.type !== 'number' || !Number.isInteger(vt.value) || vt.value < 1) this.fail('Expected a version number, like `upgrade 1`.', 'Number upgrades 1, 2, 3, ... in the order they were added.', vt);
+    this.next();
+    const u = { version: vt.value, line: ut.line, col: ut.col, file: this.file, versionAt: vt, steps: [] };
+    const field = () => { const ft = this.peek(); return { name: this.name('a field name'), at: ft }; };
+    this.block(() => {
+      const st = this.peek();
+      const op = this.name('an upgrade step (rename, remove, fill or change)');
+      const step = { op, line: st.line, col: st.col, file: this.file };
+      if (op === 'rename') { const f = field(); step.from = f.name; this.word('to', 'Write `rename oldName to newName`.'); const t = field(); step.to = t.name; step.toAt = t.at; }
+      else if (op === 'remove') { const f = field(); step.field = f.name; step.fieldAt = f.at; }
+      else if (op === 'fill' || op === 'change') {
+        const f = field(); step.field = f.name; step.fieldAt = f.at;
+        this.word('with', op === 'fill' ? 'Write `fill priority with "normal"`.' : 'Write `change total with t => number(t)`.');
+        if (op === 'fill') step.value = this.expr(); else step.fn = this.expr();
+      }
+      else this.fail(`Unknown upgrade step \`${op}\`.`, 'Steps are `rename a to b`, `remove a`, `fill a with value` and `change a with x => ...`.', st, 'E012');
+      this.endLine();
+      u.steps.push(step);
+    }, 'the upgrade steps');
+    return u;
   }
 
   routeHead(t, method) {

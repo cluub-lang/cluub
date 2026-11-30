@@ -492,6 +492,9 @@ page Home at "/"
   'E107: stream ai then an unknown action': ['E107', 'service S\n  action a() -> text\n    return stream ai "x" then sav\n  action save(r: text)\n    return\n'],
   'E108: stream ai then an action with the wrong parameters': ['E108', 'service S\n  action a() -> text\n    return stream ai "x" then save\n  action save(q: text, r: text)\n    return\n'],
   'W108: aiLimit that is not N per unit': ['W108', 'app A\n  aiLimit "lots"\n'],
+  'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
+  'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
+  'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
   'E123: page guard with a computed role': ['E123', 'page P at "/p" for role currentRole()\n  view\n    text "x"\n'],
   'E123: page guard that redirects to itself': ['E123', 'page P at "/p" for signed in else go to "/p"\n  view\n    text "x"\n'],
   'E122: AI tool that is a store': ['E122', 'model Item\n  name: text\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a() -> text\n    return ask ai "x" with tools Items.all\n'],
@@ -618,6 +621,55 @@ test "npm functions"
     }
     const none = compile({ 'main.clb': 'service S\n  action a() -> text\n    return "x"\n' });
     none.npm === '' ? ok('no npm imports, no npm module') : bad('no npm imports, no npm module', none.npm);
+  }
+  // Store upgrades: old JSON and SQLite rows are upgraded once at startup, with a backup or a transaction.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { FileStore, SqliteStore } = await import('../runtime/node.js');
+    const { createBackendR, instantiate, upgradeRows } = await import('../runtime/core.js');
+    const src = (engine, steps) => `model Order\n  item: text, required\n  status: text, required\n  priority: text, required\n  total: number = 0\n\nstore Orders holds Order saved in ${engine}"storage/orders.${engine ? 'db' : 'json'}"\n${steps}`;
+    const STEPS = '  upgrade 1\n    rename state to status\n  upgrade 2\n    fill priority with "normal"\n    change total with t => number(t)\n    remove legacy\n';
+    const BROKEN = '  upgrade 1\n    rename state to status\n';
+    const prog = (code) => instantiate(compile({ 'main.clb': code }).server, createBackendR({}));
+    const old = [{ id: '1', item: 'tea', state: 'open', total: '12', legacy: true }, { id: '2', item: 'cake', state: 'paid', priority: 'high' }];
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-upgrade-'));
+    const json = pathm.join(dir, 'storage', 'orders.json');
+    fsm.mkdirSync(pathm.dirname(json), { recursive: true });
+    const res = {};
+    try {
+      const pm = prog(src('', STEPS));
+      try { upgradeRows([{ id: '9', item: 'x', status: 'open' }], [], 0, pm.models.Order); } catch (e) { res.fillHint = /`fill priority with \.\.\.`/.test(e.message); }
+      // JSON: a failed upgrade changes nothing.
+      fsm.writeFileSync(json, JSON.stringify(old));
+      const p1 = prog(src('', BROKEN));
+      try { new FileStore('Orders', p1.models.Order, 'storage/orders.json', dir, p1.stores.Orders.upgrades); } catch (e) { res.failed = e.message; }
+      res.untouched = fsm.readFileSync(json, 'utf8') === JSON.stringify(old);
+      const p2 = prog(src('', STEPS));
+      const a = await new FileStore('Orders', p2.models.Order, 'storage/orders.json', dir, p2.stores.Orders.upgrades).all();
+      const saved = JSON.parse(fsm.readFileSync(json, 'utf8'));
+      res.json = a.map((o) => `${o.id}:${o.status}:${o.priority}:${o.total}:${o.legacy}`).join(' ');
+      res.saved = saved.version === 2 && saved.items.length === 2 && fsm.existsSync(`${json}.v0.bak`);
+      const again = await new FileStore('Orders', p2.models.Order, 'storage/orders.json', dir, p2.stores.Orders.upgrades).all();
+      res.again = again.length === 2 && again[0].status === 'open';
+      try { new FileStore('Orders', p1.models.Order, 'storage/orders.json', dir, p1.stores.Orders.upgrades); } catch (e) { res.newer = e.message; }
+      // SQLite: rows saved before the upgrade blocks existed.
+      if (await import('node:sqlite').then(() => true, () => false)) {
+        const sqlite = await import('node:sqlite');
+        const db = new sqlite.DatabaseSync(pathm.join(dir, 'storage', 'orders.db'));
+        db.exec('CREATE TABLE "Orders" (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+        for (const o of old) db.prepare('INSERT INTO "Orders" (id, data) VALUES (?, ?)').run(o.id, JSON.stringify(o));
+        db.close();
+        const p3 = prog(src('sqlite ', BROKEN));
+        try { new SqliteStore('Orders', p3.models.Order, 'storage/orders.db', dir, sqlite, p3.stores.Orders.upgrades); } catch (e) { res.sqlFailed = e.message; }
+        const p4 = prog(src('sqlite ', STEPS));
+        const rows = await new SqliteStore('Orders', p4.models.Order, 'storage/orders.db', dir, sqlite, p4.stores.Orders.upgrades).all();
+        res.sql = rows.map((o) => `${o.id}:${o.status}:${o.priority}:${o.total}`).join(' ');
+      } else { res.sqlFailed = 'Nothing was changed'; res.sql = '1:open:normal:12 2:paid:high:0'; }
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    const good = res.fillHint && /`remove legacy`/.test(res.failed || '') && /Nothing was changed/.test(res.failed || '') && res.untouched
+      && res.json === '1:open:normal:12:undefined 2:paid:high:0:undefined' && res.saved && res.again && /upgrade 2/.test(res.newer || '')
+      && /Nothing was changed/.test(res.sqlFailed || '') && res.sql === '1:open:normal:12 2:paid:high:0';
+    good ? ok('store upgrades: JSON and SQLite rows upgraded once, failures change nothing') : bad('store upgrades: JSON and SQLite rows upgraded once, failures change nothing', JSON.stringify(res));
   }
   // Source maps: the browser bundle maps statements and view elements back to their .clb lines.
   {

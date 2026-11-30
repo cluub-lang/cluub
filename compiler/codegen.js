@@ -202,7 +202,7 @@ class Gen {
     out += 'const models = {};\nconst stores = {};\nconst clients = {};\nconst services = {};\nconst apis = [];\nconst tests = [];\n\n';
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
-      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}};\n`;
+      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}};\n`;
       if (d.kind === 'Client') out += this.client(d);
       if (d.kind === 'Service') out += this.service(d);
       if (d.kind === 'Api') out += this.api(d);
@@ -234,6 +234,15 @@ class Gen {
     }
     out += `};\nservices.${d.name}.uses = ${S(d.uses.map((u) => u.name))};\nservices.${d.name}.actions = ${S(Object.fromEntries(d.actions.map((a) => [a.name, a.params.map((p) => p.name)])))};\n`;
     return out;
+  }
+
+  upgradesCode(ups) {
+    const cx = { mode: 'store' };
+    const step = (s) => s.op === 'rename' ? `{op: "rename", from: ${S(s.from)}, to: ${S(s.to)}}`
+      : s.op === 'remove' ? `{op: "remove", field: ${S(s.field)}}`
+      : s.op === 'fill' ? `{op: "fill", field: ${S(s.field)}, value: () => (${this.expr(s.value, cx)})}`
+      : `{op: "change", field: ${S(s.field)}, fn: ${this.expr(s.fn, cx)}}`;
+    return `[${ups.map((u) => `{version: ${u.version}, steps: [${u.steps.map(step).join(', ')}]}`).join(', ')}]`;
   }
 
   guard(g, cx) { return g ? `{role: ${g.role ? `() => (${this.expr(g.role, cx)})` : 'null'}}` : 'null'; }
