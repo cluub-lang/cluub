@@ -7,4 +7,4 @@ npm create cluub@latest my-app
 # or: pnpm create cluub · yarn create cluub · bun create cluub
 ```
 
-Options: `--template app | ai-chat | blank`.
+Options: `--template app | ai-chat | blank` and `--db json | sqlite | postgres` (asked when left out).

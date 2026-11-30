@@ -9,7 +9,7 @@ if (Number(versions.node.split('.')[0]) < 18) {
   exit(1);
 }
 const readline = await import('node:readline/promises');
-const { createProject, validateName, TEMPLATES, VERSION } = await import('@cluub-lang/cluub/new');
+const { createProject, validateName, TEMPLATES, DATABASES, VERSION } = await import('@cluub-lang/cluub/new');
 
 const useColor = stdout.isTTY && !env.NO_COLOR;
 const paint = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -19,6 +19,8 @@ const args = argv.slice(2);
 let name = args.find((a) => !a.startsWith('-'));
 const tIndex = args.findIndex((a) => a === '--template' || a === '-t');
 let template = tIndex >= 0 ? args[tIndex + 1] : (args.find((a) => a.startsWith('--template=')) || '').split('=')[1];
+const dIndex = args.findIndex((a) => a === '--db');
+let database = dIndex >= 0 ? args[dIndex + 1] : (args.find((a) => a.startsWith('--db=')) || '').split('=')[1];
 
 const pm = (env.npm_config_user_agent || 'npm').split('/')[0];
 const run = (script) => (pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`);
@@ -42,11 +44,21 @@ async function main() {
         template = keys[Number(answer) - 1] || (keys.includes(answer) ? answer : 'app');
       } else template = 'app';
     }
+    // Older Cluub versions have no database choice; skip the question there.
+    if (!database && DATABASES && template !== 'blank') {
+      const keys = Object.keys(DATABASES);
+      if (rl) {
+        console.log(`${cyan('?')} Where should the data live?`);
+        keys.forEach((k, i) => console.log(`  ${bold(String(i + 1))}. ${k.padEnd(8)} ${dim(DATABASES[k])}`));
+        const answer = (await rl.question(`  Number ${dim('(1)')}: `)).trim() || '1';
+        database = keys[Number(answer) - 1] || (keys.includes(answer) ? answer : 'json');
+      } else database = 'json';
+    }
   } finally { rl?.close(); }
 
-  const { dest } = createProject(name, { template });
-  console.log(`\n${green('✓')} Created ${bold(name)} with the ${cyan(template)} template in ${dim(dest)}\n`);
-  console.log(`Next steps:\n\n  cd ${name}\n  ${pm} install\n  ${run('dev')}\n`);
+  const { dest } = createProject(name, { template, ...(database ? { database } : {}) });
+  console.log(`\n${green('✓')} Created ${bold(name)} with the ${cyan(template)} template${database && database !== 'json' ? ` and ${cyan(database)}` : ''} in ${dim(dest)}\n`);
+  console.log(`Next steps:\n\n  cd ${name}\n  ${pm} install\n${database === 'postgres' ? `  cp .env.example .env\n  docker compose -f db.compose.yml up -d\n` : ''}  ${run('dev')}\n`);
   console.log(`Then open ${cyan('http://localhost:3000')}. Edit any .clb file and the page reloads.`);
   if (template !== 'blank') console.log(`AI features use ${bold('your own key')}: ${cyan('npx cluub ai set claude')} (or openai / gemini).`);
   console.log(`\nDocs: ${cyan('https://cluub-lang.github.io/')}\n`);

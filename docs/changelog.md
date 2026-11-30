@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Database choice for new apps**: `npm create cluub` asks for JSON files, SQLite or PostgreSQL (`cluub new --db sqlite|postgres`); PostgreSQL apps get `DATABASE_URL` in `.env.example` and a `db.compose.yml`, and `cluub build --docker` adds a PostgreSQL service. PostgreSQL connection errors now always say why.
 - **Themes**: a `theme` declaration sets design tokens (colours, radius, spacing, font, light/dark mode); `theme "Brand"` in `app.clb` picks the default and `use theme "Night"` switches it (remembered per browser); `currentTheme` reads it. Built-in utility classes such as `p-2`, `text-center` and `hide-small`. New error **E129**.
 - **Routing**: pages can be `inside` another page (drawn in its `slot`, which stays open between its inner pages), pages read the query string as `query`, and `cluub build` splits each page into its own file loaded on first visit. New error **E128**.
 - **Component state and slots**: components can have `state` and `action` (each use keeps its own copy, also per row of a `for` loop) and wrap the caller's indented content with `slot`.

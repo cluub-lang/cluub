@@ -32,6 +32,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Live updates: `when "Orders" changes`, `notify`, WebSocket | ✅ |
 | Routing: pages `inside` pages, `query`, code splitting in builds | ✅ |
 | Themes: `theme` tokens, `use theme`, utility classes | ✅ |
+| Database choice in `npm create cluub` / `cluub new --db` (JSON, SQLite, PostgreSQL) | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | `seed` blocks; `cluub backup` / `cluub restore` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
@@ -59,7 +60,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 
 ### Data
 5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding and backups are done; next sorting and paging in SQL.
-6. **Choose a database when creating an app**: `npm create cluub` asks SQL (PostgreSQL, MySQL, SQLite) or NoSQL (MongoDB) or none, writes the connection config and a Docker Compose service for it.
+6. **Choose a database when creating an app**: done for JSON files, SQLite and PostgreSQL (`npm create cluub` asks; `cluub new --db`), with a Compose file for local PostgreSQL; next MySQL and MongoDB stores.
 
 ### Robustness
 7. **Full static type checker** with inference: wrong field access, wrong return types and nothing-safety caught at compile time.
@@ -76,7 +77,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 16. Security hardening: independent security audit, threat model, signed releases and npm provenance, SBOM, dependency-free supply chain kept by policy.
 
 ### Operations
-17. ~~**Docker**: `cluub build --docker` (multi-stage, non-root image) and generated `docker-compose.yml`~~ ✅ done; next: a Compose service for the chosen database.
+17. ~~**Docker**: `cluub build --docker` (multi-stage, non-root image), generated `docker-compose.yml`, and a PostgreSQL service when the app uses it~~ ✅ done.
 18. **CI/CD**: `cluub ci` writes GitHub Actions and GitLab CI pipelines (done); next Azure Pipelines and a deploy step.
 19. **Cloud deploy**: `cluub deploy` targets for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart).
 20. Observability: structured logs, a readiness route, metrics (Prometheus/OpenTelemetry), tracing (the `/health` route is done).

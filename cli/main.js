@@ -32,6 +32,7 @@ ${bold('Cluub')} ${dim(VERSION)}: one language for frontend, backend and AI.
 
 ${bold('Start')}
   cluub new <name> [--template app|ai-chat|blank]   Create a project
+              [--db json|sqlite|postgres]          Where the stores keep their data (default json)
   cluub dev [--port 3000]                           Run with live reload
   cluub make "<what you want>"                      Let AI write or change code for you
 
@@ -206,7 +207,7 @@ function summary(result) {
 
 // ---------- commands ----------
 function newProject() {
-  const { dest } = createProject(args[0], { template: flags.template || 'app' });
+  const { dest } = createProject(args[0], { template: flags.template || 'app', database: flags.db || 'json' });
   const name = path.basename(dest);
   const template = flags.template || 'app';
   console.log(`\n${green('✓')} Created ${bold(name)} from the ${cyan(template)} template.\n\n  cd ${name}\n  cluub dev\n\nThen open http://localhost:3000. Edit any .clb file and the page reloads.\n${template !== 'blank' ? `For AI features, run ${cyan('cluub ai set claude')} (or openai / gemini) to add your own key.\n` : ''}`);
@@ -230,9 +231,10 @@ async function dockerCmd(root, r) {
   if (!pj.devDependencies?.['@cluub-lang/cluub'] && !pj.dependencies?.['@cluub-lang/cluub'])
     console.log(yellow('! package.json does not list @cluub-lang/cluub. The image builds with it: run `npm install -D @cluub-lang/cluub`.'));
   const port = r.app?.settings?.port?.kind === 'Num' ? Number(r.app.settings.port.value) : 3000;
-  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn);
-  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage });
-  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
+  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn && d.engine !== 'postgres');
+  const postgres = r.decls.some((d) => d.kind === 'Store' && d.engine === 'postgres');
+  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, postgres });
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''}${postgres ? ', PostgreSQL service' : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
   if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete ${kept.length === 1 ? 'it' : 'them'} to regenerate.`));
 }
 

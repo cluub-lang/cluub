@@ -96,7 +96,8 @@ export class PgClient {
     const o = this.opts;
     let sock = await new Promise((resolve, reject) => {
       const s = net.connect(o.port, o.host, () => resolve(s));
-      s.once('error', (e) => reject(new Error(`Could not reach PostgreSQL at ${o.host}:${o.port}: ${e.message}`)));
+      // Several addresses may be tried (IPv6 and IPv4); say what went wrong even when Node's message is empty.
+      s.once('error', (e) => reject(new Error(`Could not reach PostgreSQL at ${o.host}:${o.port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
     });
     if (o.ssl !== 'disable') {
       sock.write(Buffer.concat([int32(8), int32(80877103)]));

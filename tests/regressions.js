@@ -1487,6 +1487,39 @@ test "npm functions"
     css === ':root[data-theme="Brand"] {\n  --primary: #7c3aed;\n  --font: Inter, sans-serif;\n  color-scheme: dark;\n}\n' && typeof themesCss === 'function'
       ? ok('themes: tokens become scoped CSS variables') : bad('themes: tokens become scoped CSS variables', JSON.stringify(css));
   }
+  // New projects can pick their database: every store moves to it, and PostgreSQL gets a local Compose
+  // file and DATABASE_URL; `cluub build --docker` adds a database service for PostgreSQL apps.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { createProject } = await import('../cli/new.js');
+    const { dockerFiles } = await import('../cli/docker.js');
+    const { runTests } = await import('../runtime/testing.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-new-db-'));
+    const res = {};
+    try {
+      for (const [template, database] of [['app', 'sqlite'], ['ai-chat', 'postgres'], ['app', 'postgres']]) {
+        const name = `${template}-${database}`;
+        const { dest } = createProject(name, { template, database, cwd: dir });
+        const files = {};
+        const walk = (d) => { for (const e of fsm.readdirSync(d, { withFileTypes: true })) { const f = pathm.join(d, e.name); if (e.isDirectory()) { if (!e.name.startsWith('.')) walk(f); } else if (f.endsWith('.clb')) files[pathm.relative(dest, f)] = fsm.readFileSync(f, 'utf8'); } };
+        walk(dest);
+        const r = compile(files, { enforceFolders: true });
+        const stores = Object.entries(files).filter(([f]) => f.startsWith('data/')).map(([, t]) => t);
+        const engine = database === 'sqlite' ? 'saved in sqlite "storage/app.db"' : 'saved in postgres env.DATABASE_URL';
+        const tests = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+        res[name] = r.ok && stores.length > 0 && stores.every((t) => t.includes(engine)) && tests.results.every((x) => x.ok)
+          && (database !== 'postgres' || (fsm.existsSync(pathm.join(dest, 'db.compose.yml')) && /DATABASE_URL=postgres:\/\//.test(fsm.readFileSync(pathm.join(dest, '.env.example'), 'utf8'))));
+        if (!res[name]) res[`${name}-why`] = r.ok ? (tests?.results || []).filter((x) => !x.ok).map((x) => x.name).join(', ') || stores.join('|') : formatAll(r.diagnostics, r.sources);
+      }
+      let bad = ''; try { createProject('x', { database: 'mongo', cwd: dir }); } catch (e) { bad = e.message; }
+      res.unknown = /Unknown database "mongo"/.test(bad);
+      const c = dockerFiles({ name: 'Shop', port: 3000, storage: false, postgres: true })['docker-compose.yml'];
+      res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
+    } catch (e) { res.error = e.message; }
+    finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
+      ? ok('new projects with sqlite or postgres; compose database service') : bad('new projects with sqlite or postgres; compose database service', JSON.stringify(res));
+  }
   // Code splitting: the build's main bundle has no page code; each page loads from its own module.
   {
     const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
