@@ -90,6 +90,27 @@ page Faq at "/faq"
 * **Kept while the page is open.** State starts again when the visitor goes to another page and back. Data that must last belongs in the page or behind an api.
 * **Actions** change state and can call the component's `action` properties (to tell the page); they can't call apis, use `go to` or ask AI. Inputs in a component bind to its state (`input draft`).
 * **Slots.** The caller's indented lines are drawn where the component's view says `slot`, and they belong to the caller: they use the caller's state, actions and loop variables.
+* **Named slots.** A component can have more places, such as `slot actions` in its view. The caller fills one with `slot actions` and the lines indented under it; everything else goes to the plain `slot`. A place the caller doesn't fill stays empty. Filling a slot the component doesn't have is **E114**.
+
+```cluub
+component Card
+  takes title: text
+  view
+    card
+      subheading title
+      slot
+      footer
+        slot actions
+
+page Orders at "/orders"
+  action refresh()
+    return
+  view
+    Card title: "Today"
+      text "3 orders"
+      slot actions
+        button "Refresh", on click refresh
+```
 
 **What a component cannot do.**
 
@@ -222,7 +243,7 @@ The first card passes `open` by name, so the component's `onOpen(name)` calls `o
 
 * **State follows position.** In a reordered list, a component's state stays at its position, not with its item.
 * **Property types are not checked at runtime.** `takes amount: number` documents intent; passing text is not caught.
-* **One slot.** All of the caller's content goes to every `slot` in the component; there are no named slots.
+* **Slots are filled once.** If a component's view has the same slot twice, the content is drawn twice.
 * **Required properties are checked only by name.** Passing `nothing` to a required property is allowed.
 * **A component cannot call apis** directly. It can only ask the page to do so through an action property.
 * **Recursion** (a component that uses itself) is not detected and would loop forever if the data does not end.

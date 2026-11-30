@@ -200,6 +200,7 @@ component Panel
     button title, on click toggle
     if open
       slot                          # the caller's indented lines go here
+    slot actions                    # a named place; the caller fills it with `slot actions` + indented lines
 # use: Panel title: "Shipping"
 #        text "We ship in two days"
 ```

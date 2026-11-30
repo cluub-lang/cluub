@@ -631,7 +631,14 @@ class Parser {
       this.word('in'); n.iter = this.expr(); n.children = this.view(); return n;
     }
     if (t.value === 'if') return this.viewIf();
-    if (t.value === 'slot') { this.next(); this.endLine(); return this.node('Slot', t, {}); }
+    // `slot` (the content), `slot footer` (a named place) in a component's view; under a component call,
+    // `slot footer` with indented lines fills that place.
+    if (t.value === 'slot') {
+      this.next();
+      const n = this.node('Slot', t, { name: this.is('name') ? this.next().value : null, children: null });
+      if (this.hasBlock()) n.children = this.view(); else this.endLine();
+      return n;
+    }
     if (t.value === 'on') {
       this.next();
       const n = this.node('On', t, { event: this.name('an event such as click') });

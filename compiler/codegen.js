@@ -328,7 +328,7 @@ class Gen {
     const cx = { mode: 'component', safe: true };
     const acx = { mode: 'component' };
     const defaults = d.takes.filter((t) => t.default).map((t) => `if (p.${t.name} === undefined) p = {...p, ${t.name}: ${this.expr(t.default, cx)}};`).join(' ');
-    let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}) => {\n  const C = $.C; ${defaults}\n`;
+    let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}, slots = {}) => {\n  const C = $.C; ${defaults}\n`;
     if (d.states.length || d.actions.length) {
       out += `  const s = $.local(k, () => ({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join(', ')}}));\n  const a = {};\n`;
       for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  };\n`;
@@ -371,7 +371,7 @@ class Gen {
 
   vnode(n, cx, ind) {
     switch (n.kind) {
-      case 'Slot': return 'slot';
+      case 'Slot': return n.name ? `(slots[${S(n.name)}] || [])` : 'slot';
       case 'VFor': {
         // Loop positions become part of the place of any component inside, so each row keeps its own state.
         const i = `__i${(cx.loops || []).length}`;
@@ -389,8 +389,11 @@ class Gen {
         });
         const site = `${this.siteN = (this.siteN || 0) + 1}`;
         const key = `${cx.mode === 'component' ? 'k + "/"' : '""'} + ${S(`${n.name}#${site}`)}${(cx.loops || []).map((i) => ` + "." + ${i}`).join('')}`;
-        const kids = n.children?.length ? this.view(n.children, cx, ind) : '[]';
-        return `C.${n.name}({${args.join(', ')}}, $, ${kids}, ${key})`;
+        const main = (n.children || []).filter((c) => !(c.kind === 'Slot' && c.children));
+        const named = (n.children || []).filter((c) => c.kind === 'Slot' && c.children && c.name);
+        const kids = main.length ? this.view(main, cx, ind) : '[]';
+        const slotsArg = named.length ? `, {${named.map((c) => `${S(c.name)}: ${this.view(c.children, cx, ind)}`).join(', ')}}` : '';
+        return `C.${n.name}({${args.join(', ')}}, $, ${kids}, ${key}${slotsArg})`;
       }
       case 'El': return this.element(n, cx, ind);
     }

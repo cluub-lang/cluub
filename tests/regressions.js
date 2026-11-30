@@ -901,6 +901,35 @@ test "fields draw the model and show errors"
   expect screen has "email"
   expect screen has "Welcome" is false
 `,
+  'named slots': `component Card
+  takes title: text
+  view
+    card
+      subheading title
+      slot
+      if title is "Order"
+        footer
+          slot actions
+
+page Shop at "/shop"
+  state n = 1
+  action more()
+    n = n + 1
+  view
+    Card title: "Order"
+      text "Body {n}"
+      slot actions
+        button "More", on click more
+    Card title: "Plain"
+      text "No actions here"
+
+test "named slots go to their place"
+  render Shop
+  expect screen has "Body 1"
+  click "More"
+  expect screen has "Body 2"
+  expect screen has "No actions here"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -1067,6 +1096,8 @@ page Home at "/"
   'E112: modal not bound to state': ['E112', 'page P at "/"\n  view\n    modal\n      text "x"\n'],
   'E013: tabs with a child that is not a tab': ['E013', 'page P at "/"\n  view\n    tabs\n      text "x"\n'],
   'E114: fields without a model': ['E114', 'page P at "/"\n  state d = {}\n  view\n    fields d\n'],
+  'E114: filling a slot the component lacks': ['E114', 'component C\n  view\n    slot\n\npage P at "/"\n  view\n    C\n      slot footer\n        text "x"\n'],
+  'E013: named slot in a layout': ['E013', 'layout L\n  view\n    slot side\n    slot\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],

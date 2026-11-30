@@ -804,6 +804,8 @@ class Checker {
         if (n.else) for (const c of n.else) this.vnode(c, ctx, scopes);
         return;
       case 'Slot':
+        if (n.children) { this.err('E013', `\`slot ${n.name || ''}\` with content only works directly under a component, to fill its \`slot ${n.name || ''}\`.`, undefined, n); return; }
+        if (n.name && ctx.kind !== 'Component') { this.err('E013', 'Named slots belong in a component\'s view.', undefined, n); return; }
         if (ctx.kind !== 'Layout' && ctx.kind !== 'Component' && !(ctx.kind === 'Page' && ctx.isParent)) this.err('E013', '`slot` only makes sense inside a layout, a component, or a page that other pages are `inside` (it marks where the content goes).', undefined, n);
         return;
       case 'Comp': {
@@ -815,7 +817,18 @@ class Checker {
           return;
         }
         n.decl = d;
-        if (n.children) for (const c of n.children) this.vnode(c, ctx, scopes);
+        if (n.children) for (const c of n.children) {
+          if (c.kind === 'Slot' && c.children) {
+            // Filling a named slot: the component must have it.
+            const slotNames = new Set();
+            const walk = (nodes) => { for (const x of nodes || []) { if (x.kind === 'Slot' && x.name) slotNames.add(x.name); walk(x.children); walk(x.then); walk(x.else); } };
+            walk(d.view);
+            const has = slotNames.has(c.name);
+            if (!c.name) this.err('E013', 'Name the slot to fill, like `slot footer`; other lines fill the main `slot`.', undefined, c);
+            else if (!has) this.err('E114', `${d.name} has no \`slot ${c.name}\`.`, 'Add `slot ' + c.name + '` to its view, or put these lines directly under the component.', c);
+            for (const x of c.children) this.vnode(x, ctx, scopes);
+          } else this.vnode(c, ctx, scopes);
+        }
         for (const a of n.args) {
           const p = d.takes.find((t) => t.name === a.name);
           if (!p) { const s = suggest(a.name, d.takes.map((t) => t.name)); this.err('E114', `${d.name} doesn't take "${a.name}".`, s ? `Did you mean "${s}"?` : `It takes: ${d.takes.map((t) => t.name).join(', ') || 'nothing'}.`, a); }
