@@ -5,6 +5,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Typed AI**: `ask ai "..." -> Model` and `-> list of Model` return validated models. Cluub sends the exact JSON shape with each field's rules, validates the reply with the model, and retries up to 2 times with the error fed back. New compiler errors **E118** (`->` target is not a model) and **E119** (more than one result form).
+- **Deterministic AI tests**: `cluub test --record-ai` saves real AI replies in `tests/ai-replies.json`; `cluub test` replays them offline.
 - Docs: a **Speed** section on the roadmap (automatic data preloading, server rendering, compiled reactivity, automatic caching, fast AI and public benchmarks).
 
 ### Fixed

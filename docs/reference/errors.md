@@ -31,6 +31,8 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e115">**E115**</span> | Duplicate route or action name | Rename the duplicate. |
 | <span id="e116">**E116**</span> | Unknown layout | Declare the layout or fix its name. |
 | <span id="e117">**E117**</span> | Api or action called while a view is drawn | Views only show data. Load it into `state` in `when loaded` or an action, then show the state. |
+| <span id="e118">**E118**</span> | Typed AI result is not a model | `ask ai "..." -> X` needs a declared model (or `list of` one). Fix the name, declare `model X`, or use `as text` for a plain value. |
+| <span id="e119">**E119**</span> | More than one result form in `ask ai` | Keep one of `-> Model`, `as Type`, `as one of [...]`. |
 | <span id="e120">**E120**</span> | Test-only statement used outside a test | Move the statement into a test. |
 | <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |

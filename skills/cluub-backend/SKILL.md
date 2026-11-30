@@ -19,7 +19,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 - All business rules live here. Express them as `require <condition>, "<message>"` at the top of the action.
 - Use `fail "<message>" status 403|404|409` for rule violations that are not input validation. These messages are shown to users, even in production: never include secrets or internals.
 - One responsibility per service; split when it passes ~8 actions (W103) or an action passes ~25 statements (W102).
-- AI: `ask ai` only in services. Prefer structured output (`as Model`, `as one of [...]`). Never hard-code keys; developers use `cluub ai set <provider>`, apps that bill users set `aiKeys "user"`.
+- AI: `ask ai` only in services. Prefer typed output (`-> Model`, `-> list of Model`, `as one of [...]`); it is validated and retried. Record real replies for tests with `cluub test --record-ai` (replayed from `tests/ai-replies.json`). Never hard-code keys; developers use `cluub ai set <provider>`, apps that bill users set `aiKeys "user"`.
 
 ## Apis (`api/`)
 - Thin: validate shape with typed `with` parameters, then call one service action. No business logic.

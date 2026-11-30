@@ -204,7 +204,9 @@ Every test gets fresh in-memory stores, a fake AI and no network.
 ## 8. AI
 ```
 let summary = ask ai "Summarize: {text}"
-let contact = ask ai "Extract the contact from: {email}" as Contact     # structured, validated
+let contact = ask ai "Extract the contact from: {email}" -> Contact     # typed: validated, retried up to 2 times (E118 if not a model)
+let people = ask ai "Every contact in: {email}" -> list of Contact
+let n = ask ai "How many? {text}" as number                             # plain JSON value
 let kind = ask ai "Bug or feature? {report}" as one of ["bug", "feature"]
 let fr = ask ai "Translate to French: {t}" using "openai" with system "You are a translator"
 ```

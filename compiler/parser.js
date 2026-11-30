@@ -625,8 +625,9 @@ class Parser {
             this.next(); this.next();
             const n = this.node('AskAi', t, { prompt: this.add(), as: null, oneOf: null, using: null, system: null });
             for (;;) {
-              if (this.isName('as') && this.isName('one', 1) && this.isName('of', 2)) { this.p += 3; n.oneOf = this.add(); }
-              else if (this.eat('as')) n.as = this.type();
+              if (this.isName('as') && this.isName('one', 1) && this.isName('of', 2)) { this.p += 3; if (n.as || n.oneOf) n.conflict = true; n.oneOf = this.add(); }
+              else if (this.eat('as')) { if (n.as) n.conflict = true; n.as = this.type(); }
+              else if (this.isOp('->')) { n.arrowAt = this.next(); if (n.as || n.oneOf) n.conflict = true; n.as = this.type(); n.typed = true; }
               else if (this.eat('using')) n.using = this.add();
               else if (this.isName('with') && this.isName('system', 1)) { this.p += 2; n.system = this.add(); }
               else break;

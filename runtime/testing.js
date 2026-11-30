@@ -1,5 +1,5 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
-// fake AI, no network) and, when it renders a page, a headless frontend wired
+// fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
 import { createBackendR, instantiate, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
@@ -22,9 +22,11 @@ function findParent(nodes, target, tag, stack = []) {
   return undefined;
 }
 
-export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult } = {}) {
+// aiReplies: recorded replies ([{ prompt, system?, reply }]) answered before the fake AI.
+// recordAI: call the real provider instead of the fake AI and report each reply to onAIReply.
+export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl } = {}) {
   const settings = {};
-  const R = createBackendR({ env, settings, fakeAI: true });
+  const R = createBackendR({ env, settings, fakeAI: !recordAI, aiReplies: recordAI ? null : aiReplies, onAIReply, fetchImpl });
   const prog = instantiate(serverCode, R);
   Object.assign(settings, prog.app.settings);
   const clientProg = clientCode ? instantiate(clientCode, makeR({ h })) : null;

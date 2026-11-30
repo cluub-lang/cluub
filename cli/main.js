@@ -14,7 +14,7 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['no-generate', 'help'];
+  const BOOLEAN = ['no-generate', 'help', 'record-ai'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
@@ -37,6 +37,8 @@ ${bold('Start')}
 ${bold('Quality')}
   cluub check                                       Find errors and get suggestions
   cluub test [filter] [--no-generate]               Generate and run tests (frontend + backend)
+  cluub test --record-ai                            Run tests against the real AI and save replies
+                                                    in tests/ai-replies.json (replayed by \`cluub test\`)
   cluub explain [--for po|ba|qa|dev] [--out file]   Explain the project in plain English
 
 ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)')}
@@ -228,8 +230,17 @@ async function test() {
   const { runTests } = await import('../runtime/testing.js');
   const { loadEnv } = await import('../runtime/node.js');
   let lastFile = null;
+  // Recorded AI replies make AI features deterministic in tests (see docs/guide/ai.md).
+  const repliesFile = path.join(root, 'tests', 'ai-replies.json');
+  let aiReplies = null;
+  if (fs.existsSync(repliesFile)) {
+    try { aiReplies = JSON.parse(fs.readFileSync(repliesFile, 'utf8')).replies || []; } catch (e) { throw new Error(`tests/ai-replies.json is not valid JSON: ${e.message}`); }
+  }
+  const recorded = [];
+  if (flags['record-ai']) console.log(dim('Recording: AI calls go to the real provider (this uses your API key).'));
   const res = await runTests({
     serverCode: r.server, clientCode: r.client, env: loadEnv(root), filter: args[0],
+    aiReplies, recordAI: !!flags['record-ai'], onAIReply: (entry) => recorded.push(entry),
     onResult: (t) => {
       if (t.file !== lastFile) { console.log(`\n${bold(t.file)}`); lastFile = t.file; }
       console.log(`  ${t.ok ? green('✓') : red('✗')} ${t.name} ${dim(`${t.ms}ms`)}`);
@@ -237,6 +248,14 @@ async function test() {
     },
   });
   console.log(`\n${res.failed ? red(bold(`✗ ${res.failed} failed`)) + ', ' : ''}${green(`${res.passed} passed`)} ${dim(`in ${res.ms}ms`)}`);
+  if (flags['record-ai']) {
+    const key = (x) => JSON.stringify([x.prompt, x.system || null]);
+    const merged = new Map((aiReplies || []).map((x) => [key(x), x]));
+    for (const x of recorded) merged.set(key(x), x);
+    fs.mkdirSync(path.dirname(repliesFile), { recursive: true });
+    fs.writeFileSync(repliesFile, JSON.stringify({ replies: [...merged.values()] }, null, 2) + '\n');
+    console.log(`${green('✓')} Saved ${recorded.length} AI repl${recorded.length === 1 ? 'y' : 'ies'} in tests/ai-replies.json. Plain \`cluub test\` now replays them.`);
+  } else if (aiReplies) console.log(dim(`Replayed recorded AI replies from tests/ai-replies.json.`));
   if (res.failed) process.exit(1);
 }
 

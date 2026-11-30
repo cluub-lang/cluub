@@ -350,9 +350,9 @@ export function pathRegex(path) {
   return new RegExp(`^${src}$`);
 }
 
-export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchImpl } = {}) {
+export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchImpl, aiReplies = null, onAIReply = null } = {}) {
   const R = makeR({ env });
-  const ai = createAI({ env, settings, fake: fakeAI, fetchImpl, userKey: () => requestContext()?.aiKey || null });
+  const ai = createAI({ env, settings, fake: fakeAI, fetchImpl, replies: aiReplies, onReply: onAIReply, userKey: () => requestContext()?.aiKey || null });
   R.ai = { ask: (p, o) => ai.ask(p, o, R.models) };
   return R;
 }

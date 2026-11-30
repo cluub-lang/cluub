@@ -87,6 +87,20 @@ class Checker {
     if (!CAMEL.test(name)) this.err('E103', `The ${what} "${name}" should be camelCase (start lowercase, no underscores).`, `Rename it to "${camel(name)}".`, at, name.length);
   }
 
+  // `ask ai ... -> Model` and `-> list of Model` must name a model, so the reply can be validated.
+  aiResultType(ty) {
+    const inner = ty.name === 'list' ? ty.of : ty;
+    const d = inner && this.decls.get(inner.name);
+    if (d?.kind === 'Model') return;
+    const name = inner?.name ?? ty.name;
+    const models = [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name);
+    const s = suggest(name, models);
+    const builtin = BUILTIN_TYPES.includes(name);
+    this.err('E118', builtin ? `\`-> ${name}\` needs a model, but "${name}" is a built-in type.` : `\`-> ${name}\`: "${name}" is not a model.`,
+      builtin ? 'Typed AI returns a model. Declare `model Answer` with the fields you want, or use `as ' + name + '` for a plain value.'
+        : s ? `Did you mean "${s}"?` : `Declare it with \`model ${name}\`${models.length ? `, or use one of: ${models.join(', ')}` : ''}.`, inner || ty, name.length);
+  }
+
   checkType(ty) {
     if (!ty) return;
     if (!BUILTIN_TYPES.includes(ty.name) && !(this.decls.get(ty.name)?.kind === 'Model')) {
@@ -367,7 +381,9 @@ class Checker {
         if (UI.includes(ctx.kind)) this.err('E204', 'AI can only be called from a service, not from the UI.',
           'Move this into a service action and call it through an api. This keeps your AI keys secret and your UI simple.', e);
         this.expr(e.prompt, ctx, scopes);
-        if (e.as) this.checkType(e.as);
+        if (e.conflict) this.err('E119', '`ask ai` can only have one result form.', 'Use one of `-> Model`, `as Model` or `as one of [...]`, not several.', e.arrowAt || e);
+        if (e.typed) this.aiResultType(e.as);
+        else if (e.as) this.checkType(e.as);
         if (e.oneOf) this.expr(e.oneOf, ctx, scopes);
         if (e.using) this.expr(e.using, ctx, scopes);
         if (e.system) this.expr(e.system, ctx, scopes);

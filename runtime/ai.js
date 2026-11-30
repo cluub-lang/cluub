@@ -1,6 +1,7 @@
 // Cluub AI: one `ask ai` for every provider. Zero dependencies (uses fetch).
 //   ask ai "Summarize {text}"
-//   ask ai "Extract the contact" as Contact
+//   ask ai "Extract the contact" -> Contact      (typed: validated, retried on a bad reply)
+//   ask ai "List the tasks" -> list of Task
 //   ask ai "Is this a bug or a feature?" as one of ["bug", "feature"]
 //   ask ai "Translate {t}" using "openai"        (or "ollama:llama3.2", "claude:claude-sonnet-5-5")
 import { AIError, AIKeyRequired } from './errors.js';
@@ -19,7 +20,11 @@ export const USER_KEY_PROVIDERS = ['claude', 'openai', 'gemini'];
 //   "user":   each end user's own key, sent with their request; required
 //   "either": the end user's key when they gave one, otherwise the server key
 // userKey() returns { provider, key } for the current request, or null.
-export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, userKey = () => null } = {}) {
+// Recorded replies make AI deterministic in tests:
+//   replies: [{ prompt, system?, reply }]  answers matched by exact prompt (and system); used before any provider
+//   onReply(entry):                        called with every real reply, so `cluub test --record-ai` can save it
+// With fake: true, a prompt that has no recording gets the built-in fake answer (never the network).
+export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, userKey = () => null, replies = null, onReply = null } = {}) {
   const doFetch = fetchImpl || globalThis.fetch;
 
   function pick(using) {
@@ -95,55 +100,98 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     return j.message?.content ?? '';
   }
 
+  // One reply for one prompt: a recording, else null in fake mode, else the provider.
+  async function answer(prompt, system, using) {
+    const hit = replies?.find((r) => r.prompt === prompt && (r.system || null) === (system || null));
+    if (hit) return String(hit.reply);
+    if (fake) return null;
+    const reply = await complete(prompt, system, using);
+    onReply?.({ prompt, ...(system ? { system } : {}), reply });
+    return reply;
+  }
+
   return {
     fake,
     async ask(prompt, opts = {}, models = {}) {
       prompt = String(prompt ?? '');
-      if (opts.oneOf) return askOneOf(prompt, opts, complete, fake);
-      if (opts.as) return askStructured(prompt, opts, models, complete, fake);
-      if (fake) return `AI reply to: ${prompt.slice(0, 60)}`;
-      return complete(prompt, opts.system, opts.using);
+      if (opts.oneOf) return askOneOf(prompt, opts, answer);
+      if (opts.as) return askStructured(prompt, opts, models, answer);
+      return (await answer(prompt, opts.system, opts.using)) ?? `AI reply to: ${prompt.slice(0, 60)}`;
     },
   };
 }
 
-async function askOneOf(prompt, opts, complete, fake) {
+async function askOneOf(prompt, opts, answer) {
   const options = opts.oneOf.map(String);
-  if (fake) return options[0];
-  const answer = (await complete(`${prompt}\n\nAnswer with exactly one of these options and nothing else: ${options.join(', ')}`, opts.system, opts.using)).trim();
-  const exact = options.find((o) => o.toLowerCase() === answer.toLowerCase().replace(/[."']/g, ''));
+  const reply = await answer(`${prompt}\n\nAnswer with exactly one of these options and nothing else: ${options.join(', ')}`, opts.system, opts.using);
+  if (reply === null) return options[0];
+  const said = reply.trim();
+  const exact = options.find((o) => o.toLowerCase() === said.toLowerCase().replace(/[."']/g, ''));
   if (exact) return exact;
-  const loose = options.find((o) => answer.toLowerCase().includes(o.toLowerCase()));
+  const loose = options.find((o) => said.toLowerCase().includes(o.toLowerCase()));
   if (loose) return loose;
-  throw new AIError(`The AI answered "${answer.slice(0, 80)}", which is not one of: ${options.join(', ')}.`);
+  throw new AIError(`The AI answered "${said.slice(0, 80)}", which is not one of: ${options.join(', ')}.`);
+}
+
+function describeField(f, models) {
+  const t = f.type;
+  const JSONTYPE = { number: 'number', bool: 'true or false', email: 'email address string', url: 'URL string', date: 'ISO date string' };
+  const d = t.name === 'list' ? `array of ${t.of ? (models[t.of.name] ? `${t.of.name} objects` : JSONTYPE[t.of.name] || 'strings') : 'values'}`
+    : models[t.name] ? `${t.name} object` : JSONTYPE[t.name] || 'string';
+  const rules = [];
+  if (f.required) rules.push('required');
+  if (f.oneOf) rules.push(`one of ${f.oneOf.map((x) => JSON.stringify(x)).join(', ')}`);
+  if (f.min != null) rules.push(`min ${f.min}`);
+  if (f.max != null) rules.push(`max ${f.max}`);
+  return `"${f.name}": ${d}${rules.length ? ` (${rules.join(', ')})` : ''}`;
 }
 
 export function describeType(type, models) {
-  if (type.name === 'list') return `a JSON array of ${describeType(type.of, models)}`;
+  if (type.name === 'list') return `a JSON array of ${describeType(type.of || { name: 'text' }, models)}`;
   const M = models[type.name];
-  if (M) return `a JSON object with fields { ${M.def.fields.map((f) => `"${f.name}": ${f.type.name === 'list' ? 'array' : f.type.name}${f.oneOf ? ` (one of ${f.oneOf.join('/')})` : ''}`).join(', ')} }`;
+  if (M) {
+    const nested = M.def.fields.map((f) => (f.type.name === 'list' ? f.type.of : f.type)).filter((t) => t && models[t.name] && t.name !== type.name);
+    const extra = [...new Set(nested.map((t) => t.name))].map((n) => `; each ${n} object has { ${models[n].def.fields.map((f) => describeField(f, models)).join(', ')} }`).join('');
+    return `a JSON object with exactly these fields { ${M.def.fields.map((f) => describeField(f, models)).join(', ')} }${extra}`;
+  }
   return { number: 'a JSON number', bool: 'true or false', text: 'a JSON string' }[type.name] || 'JSON';
 }
 
-async function askStructured(prompt, opts, models, complete, fake) {
-  const build = (data) => {
-    const M = models[opts.as.name];
-    if (opts.as.name === 'list') { const IM = models[opts.as.of?.name]; return (data || []).map((x) => (IM ? new IM(x) : x)); }
-    return M ? new M(data) : data;
+export const AI_RETRIES = 2;
+
+// Parse and validate one reply against the wanted type. Throws a readable message the AI can act on.
+function build(raw, type, models) {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+  let data;
+  try { data = JSON.parse(cleaned); } catch { throw new Error('the reply was not valid JSON'); }
+  const one = (M, x, where) => {
+    try { return new M(x); } catch (e) { throw new Error(`${where}${e.message}`); }
   };
-  if (fake) {
-    const M = models[opts.as.name];
-    if (opts.as.name === 'list') { const IM = models[opts.as.of?.name]; return IM ? [IM.sample()] : []; }
-    return M ? M.sample() : opts.as.name === 'number' ? 0 : '';
+  if (type.name === 'list') {
+    if (!Array.isArray(data)) throw new Error('expected a JSON array');
+    const IM = models[type.of?.name];
+    return data.map((x, i) => (IM ? one(IM, x, `item ${i + 1}: `) : x));
   }
+  const M = models[type.name];
+  if (M) return one(M, data, '');
+  if (type.name === 'number' && typeof data !== 'number') throw new Error('expected a JSON number');
+  return data;
+}
+
+async function askStructured(prompt, opts, models, answer) {
   const instruction = `${prompt}\n\nReply with only ${describeType(opts.as, models)}. No explanation, no markdown.`;
-  let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await complete(attempt ? `${instruction}\n\nYour previous reply was invalid: ${lastErr}. Fix it.` : instruction, opts.system, opts.using);
-    try {
-      const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
-      return build(JSON.parse(cleaned));
-    } catch (e) { lastErr = e.message; }
+  const label = opts.as.name === 'list' ? `list of ${opts.as.of?.name}` : opts.as.name;
+  let lastErr, lastReply;
+  for (let attempt = 0; attempt <= AI_RETRIES; attempt++) {
+    const ask = attempt ? `${instruction}\n\nYour previous reply was:\n${lastReply.slice(0, 2000)}\n\nIt was rejected: ${lastErr}. Reply again with corrected JSON only.` : instruction;
+    const raw = await answer(ask, opts.system, opts.using);
+    if (raw === null) {
+      if (attempt) break; // replaying: the retry was never recorded
+      const M = models[opts.as.name];
+      if (opts.as.name === 'list') { const IM = models[opts.as.of?.name]; return IM ? [IM.sample()] : []; }
+      return M ? M.sample() : opts.as.name === 'number' ? 0 : '';
+    }
+    try { return build(raw, opts.as, models); } catch (e) { lastErr = e.message; lastReply = raw; }
   }
-  throw new AIError(`The AI did not return valid ${opts.as.name} data: ${lastErr}`);
+  throw new AIError(`The AI did not return a valid ${label} after ${AI_RETRIES + 1} tries: ${lastErr}.`);
 }

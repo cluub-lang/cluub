@@ -5,7 +5,8 @@
 | `cluub new <name> [--template app\|ai-chat\|blank]` | Create a project |
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
 | `cluub check` | Errors, warnings and suggestions without running anything |
-| `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests |
+| `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |
+| `cluub test --record-ai` | Run the tests against the real AI provider and save every reply in `tests/ai-replies.json` ([recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)) |
 | `cluub explain [--for po\|ba\|qa\|dev] [--out file]` | Plain-English overview of the project |
 | `cluub make "<request>" [--using claude\|openai\|gemini\|ollama]` | AI writes or changes code; files are written only if the project compiles |
 | `cluub build` | Compile to `dist/` (`dist/server.js` + `dist/public/`) |

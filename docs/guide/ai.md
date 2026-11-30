@@ -18,7 +18,7 @@ let reply = ask ai """
   """
 ```
 
-## Structured output: `as Model`
+## Typed AI: `-> Model`
 
 ```cluub
 model Contact
@@ -28,10 +28,10 @@ model Contact
 
 service LeadService
   action extract(emailBody: text) -> Contact
-    return ask ai "Extract the sender's contact details from: {emailBody}" as Contact
+    return ask ai "Extract the sender's contact details from: {emailBody}" -> Contact
 ```
 
-Cluub tells the AI the exact JSON shape, parses the reply, **validates it with the model's rules**, and retries once if it doesn't match. You get a real `Contact` or a precise `AIError`. `as list of Contact` works too.
+Cluub tells the AI the exact JSON shape, parses the reply, **validates it with the model's rules**, and retries up to twice, feeding back the exact error, if it doesn't match. You get a real `Contact` or a precise `AIError`. `-> list of Contact` works too, and the compiler rejects `->` with anything that is not a model (E118). `as Contact` is the older spelling and behaves the same.
 
 ## Classification: `as one of`
 
@@ -61,7 +61,9 @@ If no provider is set, Cluub uses the first one with a key in `.env`, then falls
 
 ## AI and tests
 
-Tests never call a real AI. `ask ai` returns a predictable fake (`as Model` returns a valid sample), so AI features are tested for free and offline.
+Tests never call a real AI. `ask ai` returns a predictable fake (`-> Model` returns a valid sample), so AI features are tested for free and offline.
+
+To test with real answers, run `cluub test --record-ai` once: it calls your provider and saves every reply in `tests/ai-replies.json`. After that, `cluub test` replays them, deterministic, offline and free. See [Recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests).
 
 ## AI that writes Cluub: `cluub make`
 

@@ -90,6 +90,8 @@ export const CODES = {
   E115: 'Duplicate route or action name',
   E116: 'Unknown layout',
   E117: 'Api or action called while a view is drawn',
+  E118: 'Typed AI result is not a model',
+  E119: 'More than one result form in `ask ai`',
   E120: 'Test-only statement used outside a test',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',

@@ -1,4 +1,4 @@
-# AI: structured extraction with `as Model`
+# AI: structured extraction with `-> Model`
 
 ## Problem
 
@@ -6,7 +6,7 @@ You receive free text (sales emails, support requests, CVs) and need **data**: a
 
 ## Solution
 
-Describe the result as a **model** and write `ask ai "…" as Lead`. Cluub tells the AI the exact shape, parses the reply, validates it with the model's rules, and retries once if it doesn't fit.
+Describe the result as a **model** and write `ask ai "…" -> Lead`. Cluub tells the AI the exact shape, parses the reply, validates it with the model's rules, and retries (up to twice, with the exact error) if it doesn't fit.
 
 **`models/lead.clb`**
 
@@ -49,7 +49,7 @@ service LeadService
 
       Email:
       {emailText}
-      """ as Lead
+      """ -> Lead
     let existing = Leads.where(l => l.email is lead.email)
     if existing is not empty
       return Leads.update(existing.first.id, lead)
@@ -135,7 +135,7 @@ page Inbox at "/"
 
 ## How it works
 
-* **`as Lead` turns the AI into a typed function.** Cluub appends an instruction describing the JSON shape (`"name": text, "email": email, "interest": text (one of buy/support/partnership/other), …`) to your prompt, so you only describe the *meaning* of the fields.
+* **`-> Lead` turns the AI into a typed function.** Cluub appends an instruction describing the JSON shape (`"name": text, "email": email, "interest": text (one of buy/support/partnership/other), …`) to your prompt, so you only describe the *meaning* of the fields.
 * **The model's rules validate the reply.** A malformed email, an `interest` outside the list or a negative budget is rejected exactly like bad user input. If the first reply is invalid JSON or breaks a rule, Cluub asks once more and includes the error. If the second reply is also invalid you get an `AIError` (status 502), never a half-filled object.
 * **Optional fields mean "not mentioned".** `company: text?`, `phone: text?` and `budget: number?` may be missing. Make a field required only when every input really contains it; otherwise the AI is pushed to invent a value, or the reply fails validation.
 * **Defaults fill gaps.** If the reply leaves out `interest` or `urgent`, the model defaults (`"other"`, `false`) apply.
@@ -172,15 +172,17 @@ test "the page lists the extracted lead"
 
 **What the fake AI returns.** In tests, `ask ai … as Lead` returns a valid **sample** built from the model: text fields become `"Sample name"`, `"Sample company"` and so on, emails become `user@example.com`, numbers their `min` (here `0`), bools `true`, and `one of` fields their first option (`"buy"`). The sample is the same for every prompt, which is why both emails in the second test count as the same sender. The tests check *your* logic (validation, de-duplication, the page); check extraction quality with a real key.
 
+**Test with real replies.** Run `cluub test --record-ai` once with a key; it saves the real replies in `tests/ai-replies.json`, and every later `cluub test` replays them. Edit a recorded `reply` to break a rule (say, `"email": "none"`) and you have a deterministic test of the retry and error path.
+
 ## Variations and pitfalls
 
-* **Lists of things:** `as list of ActionItem` returns several validated items, for example every task mentioned in meeting notes. In tests it returns a list with one sample item, so write tests that work with one item, and use hand-made `ActionItem(...)` values for anything else.
+* **Lists of things:** `-> list of ActionItem` returns several validated items, for example every task mentioned in meeting notes. In tests it returns a list with one sample item, so write tests that work with one item, and use hand-made `ActionItem(...)` values for anything else.
 
 ```cluub
 service NotesService
   action actionItems(notes: text) -> list of ActionItem
     about "Every task mentioned in the meeting notes"
-    return ask ai "List every action item in these notes: {notes}" as list of ActionItem
+    return ask ai "List every action item in these notes: {notes}" -> list of ActionItem
 ```
 
 * **Field names guide the AI.** `budget` plus "a number in euros" in the prompt works better than a vague `amount`.

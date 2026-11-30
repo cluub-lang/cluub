@@ -57,7 +57,7 @@ for (const [name, src] of Object.entries(examples)) {
 // things a page doesn't show (e.g. `uses Orders`), so only syntax and
 // structural errors count; unknown-name errors are allowed in snippets.
 console.log('\nDocs code samples');
-const SNIPPET_OK = new Set(['E104', 'E105', 'E106', 'E107', 'E108', 'E109', 'E116', 'E101']);
+const SNIPPET_OK = new Set(['E104', 'E105', 'E106', 'E107', 'E108', 'E109', 'E116', 'E101', 'E118']);
 const mdFiles = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === 'node_modules' || e.name.startsWith('.')) continue; const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.name.endsWith('.md')) mdFiles.push(f); } };
 walk(path.join(ROOT, 'docs'));

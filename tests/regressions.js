@@ -235,6 +235,20 @@ service TagService
 test "one sample"
   expect TagService.tags().count is 1
 `,
+  'typed AI: -> Model and -> list of Model use the fake AI in tests': `model Contact
+  name: text, required
+  email: email, required
+
+service ContactService
+  action one(t: text) -> Contact
+    return ask ai "Extract the contact from {t}" -> Contact
+  action many(t: text) -> list of Contact
+    return ask ai "Extract every contact from {t}" -> list of Contact
+
+test "typed results"
+  expect ContactService.one("x").email has "@"
+  expect ContactService.many("x").count is 1
+`,
   'generated button test survives navigation': `page Home at "/"
   action next()
     go to "/other"
@@ -268,6 +282,9 @@ page Home at "/"
 `],
   'E117: sleep inside a view': ['E117', 'page Home at "/"\n  view\n    text "{sleep(5)}"\n'],
   'E117: component calls its callback while drawing': ['E117', 'component Card\n  takes onPick: action\n  view\n    text "{onPick()}"\n'],
+  'E118: typed AI with an unknown model': ['E118', 'model Contact\n  name: text\n\nservice S\n  action a() -> text\n    return ask ai "x" -> Contakt\n', 'Contact'],
+  'E118: typed AI with a built-in type': ['E118', 'service S\n  action a() -> text\n    return ask ai "x" -> text\n'],
+  'E119: typed AI with two result forms': ['E119', 'model Contact\n  name: text\n\nservice S\n  action a() -> text\n    return ask ai "x" as one of ["a"] -> Contact\n'],
   'E203: uses inside a component': ['E203', 'component Card\n  uses Something\n  view\n    text "x"\n'],
   'W107: layout without slot': ['W107', 'layout Main\n  view\n    header\n      text "x"\n'],
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
@@ -344,6 +361,34 @@ export async function runRegressions(ok, bad) {
     const ai = createAI({ env: { CLUUB_AI: 'ollama' }, settings: { ai: 'claude' }, fetchImpl: async (url) => { seen = url; throw new Error('down'); } });
     try { await ai.ask('hi', {}); } catch { /* expected */ }
     String(seen).includes('11434') ? ok('CLUUB_AI in the environment overrides app.clb') : bad('CLUUB_AI in the environment overrides app.clb', `called ${seen}`);
+  }
+  // Typed AI: a reply that fails model validation is retried with the errors fed back; it gives up after 3 tries.
+  {
+    const { createBackendR, instantiate } = await import('../runtime/core.js');
+    const r = compile({ 'main.clb': 'model Contact\n  name: text, required\n  email: email, required\n\nservice S\n  action a() -> Contact\n    return ask ai "who" -> Contact\n' });
+    const run = async (replies) => {
+      const prompts = [];
+      const fetchImpl = async (url, init) => { const b = JSON.parse(init.body); prompts.push(b.messages.at(-1).content); return new Response(JSON.stringify({ message: { content: replies[prompts.length - 1] } }), { status: 200 }); };
+      const R = createBackendR({ env: { CLUUB_AI: 'ollama' }, fetchImpl });
+      instantiate(r.server, R);
+      try { return { value: await R.ai.ask('who', { as: { name: 'Contact' } }), prompts }; } catch (e) { return { error: e.message, prompts }; }
+    };
+    const a = await run(['{"name": "Ada", "email": "not an email"}', '```json\n{"name": "Ada", "email": "ada@example.com"}\n```']);
+    const good = a.value?.email === 'ada@example.com' && a.prompts.length === 2 && a.prompts[0].includes('"email": email address string (required)') && a.prompts[1].includes('rejected') && a.prompts[1].includes('not an email');
+    good ? ok('typed AI retries with the validation error') : bad('typed AI retries with the validation error', JSON.stringify(a));
+    const b = await run(['nope', '{}', '[]']);
+    (b.error?.includes('after 3 tries') && b.prompts.length === 3) ? ok('typed AI gives up after 3 tries') : bad('typed AI gives up after 3 tries', JSON.stringify(b));
+  }
+  // Recorded AI replies: recordAI reports real replies, and runTests replays them instead of the fake AI.
+  {
+    const r = compile({ 'main.clb': 'service S\n  action hi() -> text\n    return ask ai "Say hi"\n\ntest "replayed"\n  expect S.hi() is "Hello from the recording"\n' });
+    const recorded = [];
+    const fetchImpl = async () => new Response(JSON.stringify({ message: { content: 'Hello from the recording' } }), { status: 200 });
+    const rec = await runTests({ serverCode: r.server, env: { CLUUB_AI: 'ollama' }, recordAI: true, fetchImpl, onAIReply: (x) => recorded.push(x) });
+    const fake = await runTests({ serverCode: r.server });
+    const replay = await runTests({ serverCode: r.server, aiReplies: recorded });
+    (rec.passed === 1 && recorded[0]?.prompt === 'Say hi' && fake.failed === 1 && replay.passed === 1)
+      ? ok('AI replies are recorded and replayed in tests') : bad('AI replies are recorded and replayed in tests', JSON.stringify({ rec: rec.results, recorded, fake: fake.failed, replay: replay.results }));
   }
   // AI provider specs keep everything after the first colon, and the Ollama error names OLLAMA_HOST.
   {

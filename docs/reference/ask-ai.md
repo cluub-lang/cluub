@@ -1,11 +1,11 @@
 # Ask AI
 
-`ask ai` sends a prompt to a language model and gives back its answer: as text, as a validated model, as a list, or as one of a fixed set of options. The same line works with Claude, OpenAI, Gemini and Ollama. It has no dependencies; requests are made with `fetch`.
+`ask ai` sends a prompt to a language model and gives back its answer: as text, as a typed and validated model (`-> Model`), as a list, or as one of a fixed set of options. The same line works with Claude, OpenAI, Gemini and Ollama. It has no dependencies; requests are made with `fetch`.
 
 ## Syntax
 
 ```text
-ask ai PROMPT [as TYPE | as one of LIST] [using PROVIDER] [with system SYSTEM]
+ask ai PROMPT [-> MODEL | -> list of MODEL | as TYPE | as one of LIST] [using PROVIDER] [with system SYSTEM]
 ```
 
 `ask ai` is an expression, usually on the right of `let` or `return`. The options can come in any order after the prompt.
@@ -18,7 +18,8 @@ model Contact
 service Assistant
   action examples(note: text, report: text, t: text)
     let summary = ask ai "Summarize in one sentence: {note}"
-    let contact = ask ai "Extract the contact from: {note}" as Contact
+    let contact = ask ai "Extract the contact from: {note}" -> Contact
+    let people = ask ai "Extract every contact from: {note}" -> list of Contact
     let tags = ask ai "List 3 tags for: {note}" as list of text
     let kind = ask ai "Bug or feature? {report}" as one of ["bug", "feature"]
     let french = ask ai "Translate to French: {t}" using "openai" with system "You are a translator"
@@ -28,6 +29,7 @@ service Assistant
 | Part | Value | Effect |
 |---|---|---|
 | prompt | any expression (converted to text) | The user message. Triple-quoted text is convenient for long prompts. |
+| `-> MODEL` | a model or `list of` a model | **Typed AI**: the result is a validated model (or list of models); bad replies are retried. |
 | `as TYPE` | a type: `text`, `number`, `bool`, a model, `list of T` | Ask for JSON and parse it into that type. |
 | `as one of LIST` | a list expression | The answer is exactly one entry of the list. |
 | `using SPEC` | text: `"provider"` or `"provider:model"` | Choose the provider (and model) for this call. |
@@ -62,6 +64,37 @@ service Summaries
     return ask ai prompt with system "You write short, factual summaries."
 ```
 
+## Typed AI: `-> Model`
+
+`ask ai "..." -> Model` reads like an action's return type: the AI becomes a function that returns a `Model`. Cluub:
+
+1. tells the model the exact JSON shape, field by field, with each field's rules (`required`, `one of`, `min`, `max`);
+2. parses the reply and builds the model, so **every model rule is checked**;
+3. if the reply is not JSON or breaks a rule, asks again with the previous reply and the exact error, **up to 2 retries** (3 tries in all);
+4. returns the model, or fails with `The AI did not return a valid Contact after 3 tries: <reason>.`
+
+```cluub
+model Ticket
+  title: text, required, max 80
+  priority: text, one of ["low", "normal", "high"]
+  tags: list of text = []
+
+service Triage
+  action classify(email: text) -> Ticket
+    return ask ai "Turn this support email into a ticket: {email}" -> Ticket
+  action split(email: text) -> list of Ticket
+    return ask ai "One ticket per problem in: {email}" -> list of Ticket
+```
+
+The compiler checks the target, so mistakes are caught before the app runs:
+
+| Code | When | Example |
+|---|---|---|
+| **E118** | `->` names something that is not a model (a typo, or a built-in type such as `text`) | `ask ai "x" -> Contakt` → *"Contakt" is not a model. Did you mean "Contact"?* |
+| **E119** | more than one result form on one call | `ask ai "x" as one of ["a"] -> Contact` |
+
+`-> Model` and `as Model` behave the same at runtime; `->` is the typed form and only accepts models. Use `as` for plain values such as `as number` or `as list of text`.
+
 ## Structured answers: `as Type`
 
 With `as Type`, Cluub appends an instruction to the prompt and parses the reply as JSON:
@@ -74,10 +107,10 @@ Reply with only <description>. No explanation, no markdown.
 
 | Type | Description sent to the model | How the reply is used |
 |---|---|---|
-| a model | `a JSON object with fields { "name": text, "tags": array, "tier": text (one of free/pro) }` | Built into the model and **validated** (all rules apply). |
+| a model | `a JSON object with exactly these fields { "name": string (required), "tags": array of strings, "tier": string (one of "free", "pro") }` | Built into the model and **validated** (all rules apply). |
 | `list of Model` | `a JSON array of a JSON object with fields {...}` | Each item built and validated. |
 | `list of text` (or other) | `a JSON array of a JSON string` | Parsed; items are not validated. |
-| `number` | `a JSON number` | Parsed JSON, not checked. |
+| `number` | `a JSON number` | Parsed JSON; must be a number. |
 | `bool` | `true or false` | Parsed JSON, not checked. |
 | `text` | `a JSON string` | Parsed JSON. The reply must be quoted JSON text. |
 | other types | `JSON` | Parsed JSON. |
@@ -90,11 +123,13 @@ Parsing steps:
 
 ### Retries
 
-If parsing or validation fails, Cluub asks once more, adding `Your previous reply was invalid: <reason>. Fix it.` to the prompt. After two failed attempts the call fails with:
+If parsing or validation fails, Cluub asks again (up to 2 retries), adding the previous reply and `It was rejected: <reason>. Reply again with corrected JSON only.` to the prompt. After three failed tries the call fails with:
 
 ```text
-The AI did not return valid Contact data: <reason>
+The AI did not return a valid Contact after 3 tries: <reason>.
 ```
+
+For a list, the reason names the item: `item 2: email must be a valid email address`.
 
 ```cluub
 model Ticket
@@ -104,10 +139,10 @@ model Ticket
 
 service Triage
   action classify(email: text) -> Ticket
-    return ask ai "Turn this support email into a ticket: {email}" as Ticket
+    return ask ai "Turn this support email into a ticket: {email}" -> Ticket
 ```
 
-If the model answers with `"priority": "urgent"`, the first attempt fails with `priority must be one of: low, normal, high`, the second attempt includes that message, and a valid reply returns a `Ticket`.
+If the model answers with `"priority": "urgent"`, the first try fails with `priority must be one of: low, normal, high`, the second try includes that message, and a valid reply returns a `Ticket`.
 
 ## Choices: `as one of [...]`
 
@@ -196,6 +231,28 @@ test "classification uses the first option in tests"
   expect Classifier.kind("It crashes") is "bug"
 ```
 
+### Recorded replies: deterministic AI tests
+
+The fake AI tests your logic. To test against **real** answers without paying for them on every run, record them once:
+
+```bash
+cluub test --record-ai
+```
+
+This runs the tests with the real provider (your key from `.env`) and saves every prompt and reply in `tests/ai-replies.json`. From then on, plain `cluub test` **replays** those replies: no network, no key, the same result every time. Replays go through the same parsing, validation and retries as live replies, so a recorded bad reply still exercises your error handling.
+
+```json
+{
+  "replies": [
+    { "prompt": "Bug or feature? It crashes\n\nAnswer with exactly one of these options and nothing else: bug, feature", "reply": "bug" }
+  ]
+}
+```
+
+* A reply is matched by its exact prompt (the full text Cluub sends, including the added instruction) and `with system` text. Prompts without a recording get the fake AI.
+* Commit the file so CI replays the same answers. Edit a `reply` by hand to test an edge case, such as a reply that breaks a model rule.
+* Recording again replaces replies with the same prompt and keeps the others. Recordings never contain keys.
+
 ## AI errors
 
 Every failure is an `AIError`: HTTP status **502**, code `ai`. In a page the message appears as a toast; in code you can `try` / `catch` it. The messages below reach the browser under `cluub dev`; under `cluub start` an api answers `The AI service is not available right now. Please try again.` and the full message goes to the server log (see [Runtime errors](/reference/runtime-errors#development-vs-production-messages)). `catch` in a service always sees the full message.
@@ -211,7 +268,7 @@ Every failure is an `AIError`: HTTP status **502**, code `ai`. In a page the mes
 | `openai returned <status>: <detail>.` | Any other error status. |
 | `Claude declined this request: <explanation>` (or `Claude declined this request.`) | Claude refused. |
 | `The AI answered "...", which is not one of: a, b.` | `as one of` could not match. |
-| `The AI did not return valid Contact data: <reason>` | `as Type` failed twice. |
+| `The AI did not return a valid Contact after 3 tries: <reason>.` | `-> Model` or `as Type` failed three times. |
 
 ```cluub
 service SafeSummaries
@@ -226,7 +283,7 @@ service SafeSummaries
 ## Edge cases & limits
 
 * `as text` expects a JSON string (with quotes). Leave out `as` to get plain text.
-* `as number` and `as bool` are parsed but not type-checked; `as list of text` items are not checked either.
+* `as bool` is parsed but not type-checked; `as list of text` items are not checked either. Use `-> Model` when the shape matters.
 * A spec is split at the first `:` only, so model names that contain colons work: `using "ollama:llama3.2:3b"` uses the model `llama3.2:3b`.
 * No streaming, no conversation history, no tool use: each `ask ai` is one request and one reply.
 * There is no per-call temperature or token setting.
