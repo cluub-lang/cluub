@@ -219,7 +219,7 @@ The server refuses to start:
 ```
 
 ```text
-✗ Could not load storage/todos.json for store Todos: done must be a yes/no value (got "maybe"). Fix the file, or move it away to start empty.
+✗ Could not load storage/todos.json for store Todos: done must be a yes/no value (got "maybe"). If the model changed, add an `upgrade` block to the store (see "Store upgrades" in the docs), or fix the file.
 ```
 
 **Causes:**
@@ -230,7 +230,7 @@ The server refuses to start:
 **Fix:**
 
 1. Back up the file first: `cp storage/todos.json storage/todos.json.bak`.
-2. Repair the JSON, or update the records. Adding a default to the new field (`priority: text = "normal"`) is usually easiest, because loading fills in missing fields with their defaults. To start empty, move the file away.
+2. Repair the JSON, or update the records, or add an [`upgrade`](/reference/store#upgrades) block to the store. Adding a default to the new field (`priority: text = "normal"`) is usually easiest, because loading fills in missing fields with their defaults. To start empty, move the file away.
 3. Start the server again. Always edit store files with the server stopped: a running server overwrites the file on its next write.
 
 A leftover `storage/todos.json.tmp` is from an interrupted write. It's safe to delete.

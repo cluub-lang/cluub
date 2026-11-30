@@ -16,7 +16,7 @@ let contact = ask ai "Extract the contact from: {email}" as Contact
 - `as one of [...]` returns **exactly one** of the options, never free text.
 - `as SomeModel` returns a real, **validated** model.
 
-`ask ai` is only allowed in services (error **E204** in a page or component), so your API keys stay on the server and the UI stays simple. Every call is awaited for you. See [ask ai](/reference/ask-ai) and the [AI guide](/guide/ai).
+`ask ai` only runs on the server, in services (or apis and clients), never in a page or component (error **E204**), so your API keys stay on the server and the UI stays simple. Every call is awaited for you. See [ask ai](/reference/ask-ai) and the [AI guide](/guide/ai).
 
 ## Choose a provider
 
@@ -102,7 +102,7 @@ model TicketDraft
   message: text, required, min 10, max 2000
 ```
 
-With `as TicketDraft`, Cluub sends the model the exact JSON shape (field names, types and allowed values), parses the reply, **validates it with the model's rules**, and retries once with the error if it doesn't fit. You get a real `TicketDraft`, or a clear `AIError`. You never parse JSON yourself. (`as list of TicketDraft` works too.)
+With `as TicketDraft`, Cluub sends the model the exact JSON shape (field names, types and allowed values), parses the reply, **validates it with the model's rules**, and retries with the error (up to twice) if it doesn't fit. You get a real `TicketDraft`, or a clear `AIError`. You never parse JSON yourself. (`as list of TicketDraft` works too.)
 
 Why a separate model instead of `as Ticket`? A `Ticket` also has a status, priority, summary and resolution, and we don't want the AI to invent those from an email. The draft contains exactly what we want extracted.
 
@@ -290,7 +290,7 @@ POST /api/tickets 200 3ms
 Import an email without a key and the page shows a toast with the same message, while the server logs:
 
 ```text
-✗ TicketApi.importEmail: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.
+✗ TicketApi.importEmail: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code. (at services/triage-service.clb:27)
 POST /api/tickets/import 502 1ms
 ```
 
@@ -298,8 +298,8 @@ That's the "AI or network problem" status from chapter 4. Under `cluub dev` the 
 
 ## Recap
 
-- `ask ai "..."` returns text; `as one of [...]` returns one of the options; `as Model` returns a validated model (Cluub describes the shape, parses, validates and retries once).
-- `ask ai` is only allowed in services; keys live in `.env` and never in code (E401).
+- `ask ai "..."` returns text; `as one of [...]` returns one of the options; `as Model` returns a validated model (Cluub describes the shape, parses, validates and retries up to twice).
+- `ask ai` only runs on the server, never in the UI; keys live in `.env` and never in code (E401).
 - Pick a provider in `app.clb` with `ai "claude"` (or `openai`, `gemini`, `ollama`).
 - Put AI in its own service and use it from others with `uses`.
 - Validate before calling AI, and use `try ... catch` where the app should keep working without it.

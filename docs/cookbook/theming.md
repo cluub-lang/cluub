@@ -94,7 +94,7 @@ page Pricing at "/"
 
 ## How it works
 
-* **Variables restyle everything.** The built-in theme draws every element from a handful of CSS variables: `--bg`, `--surface`, `--text`, `--muted`, `--border`, `--primary`, `--primary-text`, `--danger`, `--success`, `--radius`, `--gap` and `--font`. Override them in `:root` and buttons, inputs, cards, badges, links and the focus ring all follow.
+* **Variables restyle everything.** The built-in theme draws every element from a handful of CSS variables: `--bg`, `--surface`, `--text`, `--muted`, `--border`, `--control-border`, `--primary`, `--primary-text`, `--danger`, `--success`, `--radius`, `--gap` and `--font`. Override them in `:root` and buttons, inputs, cards, badges, links and the focus ring all follow.
 * **Your file loads last.** If `theme.css` exists at the project root, `cluub dev` and `cluub build` copy it to `/assets/theme.css` and link it *after* the built-in theme, so your rules win at equal specificity. `cluub dev` also reloads the page when you save it.
 * **Dark mode.** The built-in theme switches its variables under `@media (prefers-color-scheme: dark)`. Override the same variables inside the same media query, as above, or your light brand color will be used on a dark background.
 * **`style` is a fixed word.** `style primary` (filled brand button), `style danger` (red), `style ghost` (transparent, brand-colored text) and `style muted` (gray text) become CSS classes of the same name.

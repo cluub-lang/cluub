@@ -49,7 +49,7 @@ page Orders at "/orders"
 
 **Drawing.** When a page with `layout Main` is drawn, Cluub draws the page's view inside a `<main class="cluub-page">` element, then draws the layout's view with that element in place of `slot`. Without a layout, the `<main>` element is drawn on its own. The layout is drawn again on every redraw of the page, so it is always current.
 
-**Where `slot` can go.** Anywhere in the layout's view, including inside containers (`section`, `row`, `column`, `box`…) and inside `if` blocks. `slot` anywhere other than a layout is [E013](/reference/errors#e013): `` `slot` only makes sense inside a layout (it marks where the page goes). ``
+**Where `slot` can go.** Anywhere in the layout's view, including inside containers (`section`, `row`, `column`, `box`…) and inside `if` blocks. `slot` anywhere other than a layout, a [component](/reference/component#state-and-slots) or a page that other pages are `inside` is [E013](/reference/errors#e013): `` `slot` only makes sense inside a layout, a component, or a page that other pages are `inside` (it marks where the content goes). ``
 
 **Exactly one `slot`.** A layout without `slot` would hide every page that uses it, and a layout with two would show each page twice. Both compile, but give warning [W107](/reference/errors#w107): ``Layout Main has no `slot`, so pages that use it will not appear.`` or `Layout Main has 2 slots, so pages that use it will appear 2 times.`
 
@@ -66,14 +66,14 @@ page Orders at "/orders"
 | Code | Message (example) | Fix |
 |---|---|---|
 | [E012](/reference/errors#e012) | `` `takes` is not allowed inside a layout. `` (hint: `A layout can contain: about, view.`) | Layouts take no data. Move data-driven parts into the page. |
-| [E013](/reference/errors#e013) | `` `slot` only makes sense inside a layout (it marks where the page goes). `` | Remove `slot` from pages and components. |
+| [E013](/reference/errors#e013) | `` `slot` only makes sense inside a layout, a component, or a page that other pages are `inside` (it marks where the content goes). `` | Remove `slot` from pages that no other page is `inside`. |
 | [E013](/reference/errors#e013) | `` `sidebar` is not a view element. `` | Use a listed element (for example `nav` or `section`). |
 | [E101](/reference/errors#e101) | `"Main" is declared twice (…)` | Rename one layout. |
 | [E102](/reference/errors#e102) | `"main" should be PascalCase (…)` | Rename. |
 | [E112](/reference/errors#e112) | `` `input` must be bound to page state so it can store what the user types. `` | Put inputs in pages. |
 | [E113](/reference/errors#e113) | ``An event must call an action, like `on click save` or `on click remove(todo.id)`.`` | Use `link` instead of a button handler. |
 | [E116](/reference/errors#e116) | `Unknown layout "Mian".` (reported on the page) | Fix the page's `layout` line or declare the layout. |
-| [W107](/reference/errors#w107) | ``Layout Main has no `slot`, so pages that use it will not appear.`` / `Layout Main has 2 slots, so pages that use it will appear 2 times.` (hint: ``Keep exactly one `slot`.``) | Keep exactly one `slot`. |
+| [W107](/reference/errors#w107) | ``Layout Main has no `slot`, so pages that use it will not appear.`` / `Layout Main has 2 slots, so pages that use it will appear 2 times.` (hints: ``Add a `slot` line where the page content should go.`` / ``Keep exactly one `slot`.``) | Keep exactly one `slot`. |
 | [E301](/reference/errors#e301) | `A layout belongs in the "ui/layouts" folder, but "Main" is in ui/pages/main.clb.` | Move it. |
 
 ## Examples

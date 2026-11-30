@@ -77,7 +77,7 @@ Inside an api route these errors become a 502 response unless your service catch
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `at` but found the text "https://…".`` (hint: ``Clients look like `client Weather at "https://api.example.com"`.``) | Write `client Name at "https://..."`. |
 | [E010](/reference/errors#e010) | `A path must be plain text like "/todos/{id}".` | Route paths cannot contain expressions other than `{param}`. |
-| [E012](/reference/errors#e012) | `` `query` is not allowed inside a client. `` (hint: `A client can contain: about, header, get, post, put, patch, delete.`) | Use one of the listed members. |
+| [E012](/reference/errors#e012) | `` `query` is not allowed inside a client. `` (hint: `A client can contain: about, import, extern, header, get, post, put, patch, delete.`) | Use one of the listed members. |
 | [E012](/reference/errors#e012) | `` `an indented block` is not allowed inside a client. `` | Client routes have no body. Remove the indented code and put logic in a service. |
 | [E103](/reference/errors#e103) | `The route "Get_forecast" should be camelCase (…)` | Rename the route. |
 | [E105](/reference/errors#e105) | `Unknown type "nmber".` | Fix the parameter type. |

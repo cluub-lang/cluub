@@ -161,7 +161,7 @@ Components may use other components and models (as property types, or `Model(...
 | [E105](/reference/errors#e105) | `"OrderCrad" is not a component.` / `Unknown type "Ordr".` | Fix the name. |
 | [E112](/reference/errors#e112) | `` `input` must be bound to page state so it can store what the user types. `` | Put inputs in the page, or give the input an `on change` handler that calls an action property. |
 | [E113](/reference/errors#e113) | ``An event must call an action, like `on click save` or `on click remove(todo.id)`.`` | Call an action property. |
-| [E114](/reference/errors#e114) | `OrderCard needs "order".` / `OrderCard doesn't take "item".` (hint: `Did you mean "order"?`) | Match the `takes` list. |
+| [E114](/reference/errors#e114) | `OrderCard needs "order".` / `OrderCard doesn't take "item".` (hint: `It takes: order, onCancel.`, or `Did you mean ...?` for a near miss) | Match the `takes` list. |
 | [E201](/reference/errors#e201) | `` `go to` navigates between pages, so it only works in pages and tests. `` | Use a `link`, or an action property that navigates in the page. |
 | [E203](/reference/errors#e203) | `Components cannot use dependencies.` | Remove `uses`; let the page load the data and pass it in with `takes`. |
 | [E301](/reference/errors#e301) | `A component belongs in the "ui/components" folder, but "OrderCard" is in ui/pages/orders.clb.` | Move it. |

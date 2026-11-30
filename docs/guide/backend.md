@@ -63,8 +63,8 @@ api OrderApi at "/api/orders"
 Cluub checks every parameter **before** your code runs:
 
 ```json
-POST /api/orders {"total": "abc"}
-400 {"error": {"code": "invalid", "field": "total", "message": "total must be a number (got \"abc\")"}}
+POST /api/orders {"customerId": "c1", "total": "abc"}
+400 {"error": {"message": "total must be a number (got \"abc\")", "code": "invalid", "field": "total"}}
 ```
 
 Errors map to status codes automatically: validation → 400, `fail` → 400 (or its status), `get` on a missing item → 404, AI or network problems → 502, and anything unexpected → 500 with the details logged on the server, never leaked to users in production.

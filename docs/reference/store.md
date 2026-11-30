@@ -67,12 +67,12 @@ Orders.update("1", {total: 0})   # this saves it
 
 **Persistence (`saved in`).** When the app runs with `cluub dev` or `cluub start`:
 
-1. At startup, if the file exists, every record is loaded and validated with the model. If the file is not valid JSON or a record breaks a rule, the server refuses to start with `Could not read storage/orders.json for store Orders: … Fix or delete the file.`
+1. At startup, if the file exists, every record is loaded and validated with the model. If the file is not valid JSON, the server refuses to start with `Could not load storage/orders.json for store Orders: … Fix the file, or move it away to start empty.`; if a record breaks a rule, the message ends with ``If the model changed, add an `upgrade` block to the store (see "Store upgrades" in the docs), or fix the file.`` instead.
 2. After every `add`, `update`, `remove` and `clear`, the whole store is written to the file (to a temporary file first, then renamed, so a crash cannot leave half a file). Missing folders are created.
 
 The file is a JSON array of objects, one per item, each with its `id`.
 
-**In tests every store is in memory and empty**, even if it has `saved in`. Each test starts with fresh stores, so tests never touch your data files.
+**In tests every store is in memory and starts empty** (apart from its `seed` items), even if it has `saved in`. Each test starts with fresh stores, so tests never touch your data files.
 
 **Layer rules.** Only a `service` may list a store in `uses` ([E201](/reference/errors#e201) otherwise). Tests may use stores directly without `uses`. Calling a store method that does not exist is [E107](/reference/errors#e107). Store calls cannot appear inside a quick `x => ...` function ([E108](/reference/errors#e108)); the function you pass to `where` can only look at the item it is given.
 
@@ -179,7 +179,7 @@ service OrderService
 * **What runs in SQL.** Conditions on the item's own fields (`o.status`, `o.total`, `o.id`) joined with `and`, `or` and `not`: `is` (also `is nothing`), `is one of [...]`, `<`, `>`, `<=`, `>=` on numbers, `has` on text, and a bool field on its own (`o.rush`). The value side can be anything that doesn't mention the item: a parameter, `env.X`, a calculation.
 * **Always the same answer.** Parts SQL can't express (a nested field, a function call, text compared with `<`) are left to the app, and the condition is checked again on every row the database returns. Results never differ from an in-memory store; only the speed does.
 * **`index on`** creates a database index on those fields (several fields make one combined index). Add one for fields you filter on often. JSON stores ignore indexes.
-* **`unique on email`** refuses `add` or `update` when another item already has that value (empty and missing values don't count): `Order with this email already exists` (409). SQLite and PostgreSQL also back it with a unique index, so two requests at the same moment can't both win. Adding `unique on` to a store whose saved data already has duplicates stops startup with a message naming the field.
+* **`unique on email`** refuses `add` or `update` when another item already has that value (empty and missing values don't count): `Order with this email already exists` (409). SQLite and PostgreSQL also back it with a unique index, so two requests at the same moment can't both win. In SQLite, PostgreSQL and MongoDB, adding `unique on` to a store whose saved data already has duplicates stops startup with a message naming the field; JSON stores load such data as it is and only check new changes.
 * Fields must be in the model (**E109**) and hold one value: text, number, bool, email, url, date or id (**E126**).
 
 ## Sorting and paging
@@ -205,7 +205,7 @@ service OrderService
 
 * **Order.** `sortBy` gives the value to sort on. Items without a value (`nothing`) come last, also with `descending: yes`. Items with the same value keep the order they were added in, and without `sortBy` the order is the order they were added in. Text sorts by character code (`"B"` before `"a"`), the same everywhere.
 * **What runs in SQL.** A plain field (`sortBy: o => o.total`) becomes `ORDER BY`; `skip` and `take` become `LIMIT` / `OFFSET` when the `where` condition runs completely in SQL (see [what runs in SQL](#queries-and-indexes)). Otherwise the database still filters what it can and the app sorts and pages the rest, so the answer is the same in every store; only the speed differs.
-* **Paging.** `skip` and `take` are whole numbers from 0; anything else fails with 400 (`` `take` must be a whole number from 0 ``). Pass the page number from the api: `skip: page * 20, take: 20`.
+* **Paging.** `skip` and `take` are whole numbers from 0; anything else fails with 400 (`` `take` must be a whole number from 0, not -1 ``). Pass the page number from the api: `skip: page * 20, take: 20`.
 
 ## PostgreSQL stores
 
@@ -278,7 +278,7 @@ Cluub speaks the MongoDB protocol itself (OP_MSG and BSON, MongoDB 5.0 or newer;
 * **Address.** `mongodb://user:password@host:port/database`, with `?authSource=admin` when the user was created in `admin` (as with the Docker image's root user) and `?tls=true` to encrypt (`tlsInsecure=true` skips the certificate check). Without a database name the data goes to `cluub`. `mongodb+srv://` addresses and replica set lists are not supported yet; give one host.
 * **Sign-in.** SCRAM-SHA-256.
 * **Queries.** `where` and `list` become MongoDB filters and an aggregation (`$match`, `$sort`, `$skip`, `$limit`) with the same rules as SQL: only parts that give exactly the app's answer, nothing sorts last. `index on` and `unique on` create MongoDB indexes (`unique on` ignores empty values).
-* **No transactions.** A `transaction` block that uses a MongoDB store fails with 500 (`MongoDB stores can not be used inside a transaction block yet`). Upgrades write item by item, so a failure part way can leave some items upgraded; the check before writing catches most problems.
+* **No transactions.** A `transaction` block that uses a MongoDB store fails with 500 (``MongoDB stores can not be used inside a `transaction` block yet.``). Upgrades write item by item, so a failure part way can leave some items upgraded; the check before writing catches most problems.
 
 ## Upgrades
 
@@ -309,7 +309,7 @@ store Orders holds Order saved in "storage/orders.json"
 
 * **Versions.** The store remembers the last upgrade it ran: a JSON file becomes `{"version": 2, "items": [...]}`, and SQLite and PostgreSQL keep it in a `_cluub_versions` table. On start, only the upgrades above that number run, in order. A store saved before it had any upgrades counts as version 0.
 * **Add, never edit.** Number upgrades 1, 2, 3, ... and put each new one at the end. Once an upgrade has run on real data, don't change or renumber it; add another one instead (**E124** if they're out of order).
-* **All or nothing.** After the steps run, every row is checked against the model. If any row still doesn't fit, the server doesn't start and nothing is written: `Could not upgrade storage/orders.json (store Orders) from version 0 to 2: Order "1" doesn't fit the model after upgrading: Order has no field "legacy". Add `remove legacy` (or `rename legacy to ...`) to a new upgrade block. Nothing was changed.` SQLite and PostgreSQL upgrades run in one transaction.
+* **All or nothing.** After the steps run, every row is checked against the model. If any row still doesn't fit, the server doesn't start and nothing is written: ``Could not upgrade storage/orders.json (store Orders) from version 0 to 2: Order "1" doesn't fit the model after upgrading: Order has no field "legacy". Add `remove legacy` (or `rename legacy to ...`) to a new upgrade block. Nothing was changed.`` SQLite and PostgreSQL upgrades run in one transaction.
 * **Backups.** A JSON store keeps the file it upgraded from as `storage/orders.json.v0.bak`. Delete it once you're happy.
 * **Newer data.** If the saved data is at a higher version than the program knows (you rolled back to an older release), the server refuses to start rather than misread it.
 * **Only saved stores.** A store without `saved in` starts empty every time, so `upgrade` on it is **E124**. Fields that steps write (`rename ... to`, `fill`, `change`) must be in the model (**E109**).
@@ -320,12 +320,12 @@ store Orders holds Order saved in "storage/orders.json"
 | Code | Message (example) | Fix |
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `holds` but found the end of the line.`` (hint: ``Stores look like `store Todos holds Todo`.``) | Add `holds ModelName`. |
-| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about, upgrade, index, unique.`) | A store body may only have `about`, `upgrade`, `index on` and `unique on`. |
+| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about, upgrade, index, unique, seed.`) | A store body may only have `about`, `upgrade`, `index on`, `unique on` and `seed`. |
 | [E101](/reference/errors#e101) | `"Orders" is declared twice (…)` | Rename one. |
 | [E102](/reference/errors#e102) | `"orders" should be PascalCase (…)` | Rename the store. |
 | [E105](/reference/errors#e105) | `Store Orders holds "Ordr", which is not a model.` (hint: `Did you mean "Order"?`) | Hold a declared model. |
 | [E106](/reference/errors#e106) | `OrderService uses Orders but doesn't declare it.` | Add `uses Orders` to the service. |
-| [E107](/reference/errors#e107) | `Orders has no store method "fetch".` (hint: `Available: all, find, get, add, update, remove, where, count, clear.`) | Use one of the listed methods. |
+| [E107](/reference/errors#e107) | `Orders has no store method "fetch".` (hint: `Available: all, find, get, add, update, remove, where, count, clear, list.`) | Use one of the listed methods. |
 | [E108](/reference/errors#e108) | `Orders.get is missing the value for "id".` | Pass the argument. |
 | [E201](/reference/errors#e201) | `A backend api (OrderApi) can't use the data layer directly (Orders is a store).` | Call a service from the api; let the service use the store. |
 | [E126](/reference/errors#e126) | ``"tags" is a list, which can't be indexed.`` | Index single-value fields only. |

@@ -133,4 +133,4 @@ To test with real answers, run `cluub test --record-ai` once: it calls your prov
 cluub make "add a page that lists customers with a search box"
 ```
 
-Cluub sends the AI the language reference plus your project, **compiles what comes back**, feeds any errors back to the AI (up to 3 rounds), and writes files only when the whole project compiles. Because the language is small and the structure is enforced, AI-written code looks like everyone else's.
+Cluub sends the AI the language reference plus your project, **compiles what comes back**, feeds any errors back to the AI (up to 3 attempts in all), and writes files only when the whole project compiles. Because the language is small and the structure is enforced, AI-written code looks like everyone else's.

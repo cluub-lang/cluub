@@ -175,7 +175,7 @@ test "the page confirms a successful sign-up"
   expect screen has "You're on the list, Ada!"
 ```
 
-`cluub test` also generates tests for every model rule (`name` too short, `email` invalid, `plan` not allowed), for the `require`, and a test that types *"Sample text"* into each input and clicks **Join the waitlist**.
+`cluub test` also generates tests for every model rule (`name` too short, `email` invalid, `plan` not allowed), for the `require`, and a test that the page renders. It doesn't generate a click test for **Join the waitlist**, because the button has a `disabled` rule; the two page tests above cover it.
 
 ## Variations and pitfalls
 

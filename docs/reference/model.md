@@ -34,9 +34,9 @@ fieldName: type [= default] [, rule ["custom message"]]...
 | `, one of [...]` | The value must equal one of the listed values. | No | none |
 | `"message"` after a rule | Replaces the built-in message for that rule only. | No | built-in message |
 
-**Types:** `text`, `number`, `bool`, `email`, `url`, `date`, `id`, `any`, `list of T`, the name of another model, and any of these followed by `?` to mean "may be `nothing`". See [Types](/reference/types).
+**Types:** `text`, `number`, `bool`, `email`, `url`, `date`, `id`, `file`, `any`, `list of T`, the name of another model, and any of these followed by `?` to mean "may be `nothing`". See [Types](/reference/types).
 
-**Empty values.** When a field is not given, has no default and is not `required`, it starts as: `""` for `text`, `email`, `url`, `date` and `id`; `0` for `number`; `false` for `bool`; `[]` for lists; `nothing` for `any`, nested models and every optional (`?`) field.
+**Empty values.** When a field is not given, has no default and is not `required`, it starts as: `""` for `text` and `id`; `0` for `number`; `false` for `bool`; `[]` for lists; `nothing` for `email`, `url`, `date`, `any`, nested models and every optional (`?`) field.
 
 **The `id` field.** Every model also has an optional `id` that you do not declare. If you pass one, it is turned into text (`id: 5` becomes `"5"`). Stores assign it automatically when you `add` a value.
 
@@ -59,7 +59,7 @@ Positional values are also accepted and fill fields in declaration order (`Custo
 **Order of checks**, for each field in declaration order:
 
 1. If the field was not given, use the default (evaluated now) or the empty value for its type.
-2. If the value is missing: fail with the `required` message if the field is required. Missing means not given (and no default), `nothing`, text that is empty after trimming, or, for a required list, an empty list. If the field is not required, the remaining checks are skipped; blank text is kept as is for `text`, `id` and `any` fields, and becomes `nothing` for every other type (so `""` sent for an optional `number?` becomes `nothing`).
+2. If the value is missing: fail with the `required` message if the field is required. Missing means not given (and no default), `nothing`, text that is empty after trimming, or, for a required list, an empty list. If the field is not required, the remaining checks are skipped (a list that is not `required` is never missing, so its `min` is still checked, even when it was not given); blank text is kept as is for `text`, `id` and `any` fields, and becomes `nothing` for every other type (so `""` sent for an optional `number?` becomes `nothing`).
 3. Check and convert the type: numbers given as text (`"42"`) become numbers; for `text` and `id`, numbers become text; for `bool`, `"true"`/`"yes"` and `"false"`/`"no"` become booleans; a plain object given for a nested model field is turned into that model (and validated); each item of a `list of T` is checked as a `T`.
 4. Check `min`, then `max`, then `one of`.
 
@@ -76,7 +76,7 @@ The first failing check stops creation. Only one message is reported, never a li
 | `Model(...)` in any code | when the call runs |
 | `Store.add`, `Store.update` | the item (or merged item) is rebuilt and checked |
 | Api parameters typed as a model | before the route body runs, error 400 |
-| `ask ai "..." as Model` | the AI's JSON is checked; invalid data is retried once |
+| `ask ai "..." as Model` | the AI's JSON is checked; invalid data is retried up to twice |
 | Loading a `saved in` file | each record is checked when the server starts |
 
 **Errors and statuses.** A broken rule throws a `ValidationError` (status 400, code `invalid`, and `field` set to the field name). In an api it becomes a 400 response; on a page it appears as a toast; in a test you match it with `expect ... fails with "..."`.
@@ -110,7 +110,7 @@ For list items the label includes the position: `scores[2] must be a number (got
 | [E101](/reference/errors#e101) | `"Customer" is declared twice (first as a model in models/customer.clb:1).` | Rename one declaration. |
 | [E102](/reference/errors#e102) | `"customer" should be PascalCase (start with a capital letter, no underscores).` | Rename the model. |
 | [E103](/reference/errors#e103) | `The field "first_name" should be camelCase (start lowercase, no underscores).` | Rename to `firstName`. |
-| [E105](/reference/errors#e105) | `Unknown type "strng".` (hint: `Did you mean "text"?`) | Use a built-in type or a declared model. |
+| [E105](/reference/errors#e105) | `Unknown type "strng".` (hint: `Types are: text, number, bool, email, date, id, any, list, action, url, file or a model name.`) | Use a built-in type or a declared model. |
 | [E108](/reference/errors#e108) | `Customer only has 2 fields.` | Too many positional values in a model call. |
 | [E109](/reference/errors#e109) | `Customer has no field "nme".` (hint: `Did you mean "name"?`) | Fix the field name in the call. |
 | [E115](/reference/errors#e115) | `Field "email" appears twice.` | Remove or rename the duplicate. |
@@ -179,7 +179,7 @@ test "required works for numbers too"
 * **`min` and `max` on `email`, `url`, `date` and `id`** count characters, like text.
 * **Defaults are not checked against types at compile time.** `count: number = "x"` compiles and fails at runtime.
 * **Fields cannot be named `about`**, because a line starting with `about` is read as the model description.
-* **No computed fields, methods, uniqueness constraints or cross-field rules.** Put such checks in a service with `require`.
+* **No computed fields, methods, uniqueness constraints or cross-field rules.** Put such checks in a service with `require` (or use `unique on` in a [store](/reference/store)).
 * **Return types are not enforced.** An action declared `-> Customer` can return anything; only creating a `Customer(...)` validates.
 
 ## See also

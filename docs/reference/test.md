@@ -50,7 +50,7 @@ A test has a name and a body; there are no other members. The body can use every
 
 **Isolation.** Each test gets its own backend:
 
-* every store is empty and in memory (even stores with `saved in`), and ids start at `"1"`;
+* every store is in memory (even stores with `saved in`) and starts empty apart from its `seed` items, and ids start at `"1"`;
 * the AI is fake: `ask ai "..."` returns `"AI reply to: "` followed by the first 60 characters of the prompt, `as one of [...]` returns the first option, `as Model` returns a sample value of that model, `as list of T` returns `[]`, and `as number` returns `0`;
 * clients check their arguments like in production, then return `nothing` without sending anything;
 * values from `.env` are available as `env.X`, but the AI stays fake.
@@ -256,7 +256,7 @@ test "server validation appears on screen"
 
 * **Clients cannot be faked.** After checking their arguments they always return `nothing` in tests, and there is no way to provide a canned response or a custom AI answer.
 * **`click` and `type` match by text.** `click` finds buttons and links by the text they contain (the first match wins, so `click "Add"` can hit "Add to cart"). `type` finds inputs by placeholder only; inputs without a placeholder, checkboxes and selects cannot be driven.
-* **Only click events.** There is no way to press Enter, submit a form, change a checkbox or pick from a select.
+* **Only click events.** There is no way to press Enter, change a checkbox or pick from a select. A form is submitted only by clicking its `type "submit"` button.
 * **`render` replaces path parameters with `1`.** To open `/orders/7`, use `go to "/orders/7"`.
 * **`screen` is plain text**: it cannot tell headings from buttons or check styles and attributes.
 * **No setup/teardown blocks, test groups, skipping or parallel runs.** Repeat the setup lines, or put them in a service action.

@@ -173,7 +173,7 @@ page Chat at "/"
 * **Save after the AI answers.** Both messages are added only after `ask ai` returned. If the call fails (no key, provider down: a 502 `AIError`, shown to users in production as *"The AI service is not available right now"*), nothing is saved and the conversation stays consistent.
 * **The page restores the draft on failure.** It clears the input immediately so the UI feels fast, puts the text back in `catch problem`, and re-raises with `fail problem.message` to show the toast.
 * **Actions can call actions.** `ask(question)` fills `draft` and calls `send()`, so starter buttons reuse the exact same path.
-* **The bubble is a component.** `class "bubble {message.role}"` gives `bubble user` or `bubble assistant`, and three CSS rules do the rest. Components have no state, so the page keeps the messages.
+* **The bubble is a component.** `class "bubble {message.role}"` gives `bubble user` or `bubble assistant`, and three CSS rules do the rest. Components have no dependencies, so the page loads and keeps the messages.
 
 ## Test it
 

@@ -89,7 +89,7 @@ Containers take **no** primary argument; put content in child lines.
 |---|---|---|
 | `divider` | `<hr>` | No argument. |
 | `spinner` | `<div class="spinner" role="status" aria-label="Loading">` | No argument. Show it while data loads; screen readers announce "Loading" (override with `label`). |
-| `slot` | the current page | Layouts only. Takes nothing. |
+| `slot` | the current page (or a component's content) | Layouts, components, and pages that other pages are `inside`. Takes nothing. |
 
 The classes `row`, `col`, `card`, `grid`, `badge` and `spinner` are styled by the built-in theme. A `style` or `class` property is added after the default class.
 
@@ -187,7 +187,7 @@ Binding rules:
 
 * Screen readers need a name for each field. An `input` or `select` uses its `placeholder` as its accessible name (`aria-label`) unless you give `label "..."`. A `checkbox` has no placeholder, so give it a `label` property or wrap it in a `label` element.
 * The bound expression must start with page **state** or a page loop variable: `input draft`, `input user.name`, `input todo.title` inside `for todo in todos`. Anything else is error **E112**, unless the element has an `on` handler (then it is a display-only field that still runs your handler).
-* Components and layouts cannot bind inputs (E112), because they have no state.
+* Layouts cannot bind inputs (E112), because they have no state. A component can bind its own `state`, but not a property from `takes` (E112).
 * With `type "number"` the typed text is converted with JavaScript `Number`, so an empty field stores `0`. Only the literal `type "number"` triggers this conversion.
 * Every other input stores text.
 * `multiline` renders `<textarea>` with the same binding.
@@ -418,7 +418,7 @@ The key is kept in the browser only (`sessionStorage`, or `localStorage` when *R
 
 ## `slot`
 
-`slot` marks where a layout puts the current page. It is only valid inside a `layout` (anywhere else: E013). The page's view is inserted as `<main class="cluub-page">...</main>` at that spot.
+`slot` marks where a layout puts the current page. It is also valid in a component (its [slots](/reference/component#state-and-slots)) and in a page that other pages are [`inside`](/reference/page#pages-inside-pages); anywhere else it is E013. The page's view is inserted as `<main class="cluub-page">...</main>` at that spot.
 
 ```cluub
 layout Main

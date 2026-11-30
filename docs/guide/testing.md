@@ -15,7 +15,7 @@ Every run, Cluub **reads your code and writes tests for it** into `tests/generat
 | A service action | it works with valid input |
 | An api route | a missing parameter gives 400 and names the field; text where a number is expected gives 400; GET routes respond |
 | A page | it renders and shows its headings |
-| A button | typing sample text into the page's inputs and clicking it doesn't crash the page |
+| A button (without `disabled`) | typing sample text into the page's inputs and clicking it doesn't crash the page |
 
 Generated tests are ordinary Cluub, so QA can read them:
 
@@ -23,11 +23,11 @@ Generated tests are ordinary Cluub, so QA can read them:
 test "TodoService.add: rejects title = 'xx'"
   expect TodoService.add(title: "xx") fails with "Title must be at least 3 characters"
 
-test "Home page: the Add button works"
+test "Home page: the Summarize with AI button works"
   render Home
-  type "Sample text" into "What needs doing?"
-  click "Add"
-  expect screen has "My todos"
+  type "Sample text" into "Add a todo and press Enter"
+  click "Summarize with AI"
+  expect screen is not nothing
 ```
 
 ## Writing your own
@@ -44,7 +44,7 @@ test "toggling a missing todo says so"
 
 test "a user can add a todo"
   render Home
-  type "Call the bank" into "What needs doing?"
+  type "Call the bank" into "Add a todo and press Enter"
   click "Add"
   expect screen has "Call the bank"
 
@@ -69,9 +69,9 @@ test "the api checks input"
 tests/todo.test.clb
   ✗ a user can add a todo
       Expected screen has "Call the bank"
-      got:      "Todos My todos What needs doing? Add"
+      got:      "Todos What needs doing? Add a todo and press Enter Add Nothing here yet."
       expected: has "Call the bank"
-      at tests/todo.test.clb:14
+      at tests/todo.test.clb:13
 ```
 
 ```text

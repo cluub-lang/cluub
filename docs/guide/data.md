@@ -32,7 +32,7 @@ Wrong data fails with a precise, user-ready message:
 | `Customer(name: "A", email: "ada@example.com")` | name must be at least 2 characters |
 | `Customer(name: "Ada")` | We need an email to send receipts *(the custom `required` message)* |
 | `Customer(name: "Ada", email: "nope")` | email must be a valid email address *(a custom message only replaces the rule it follows)* |
-| `Customer(nme: "Ada")` | Customer has no field "nme". Did you mean "name"? |
+| `Customer(nme: "Ada")` | Customer has no field "nme". *(compile error E109, with the hint: Did you mean "name"?)* |
 
 ## Stores (data layer)
 

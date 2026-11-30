@@ -171,7 +171,7 @@ page Board at "/"
 * **Action properties are callbacks.** The page passes its own action by name, `onAdvance: advance`. Inside the component, `on click onAdvance(task.id)` calls it with the id, which runs the page's `advance(id)`, which talks to the API and reloads `tasks`.
 * **Callbacks pass straight through.** `TaskColumn` doesn't know what "advance" means; it hands `onAdvance: onAdvance` to each `TaskCard`. Components can use other components without declaring anything.
 * **Defaults make properties optional.** `tone: text = "plain"` lets most `StatTile`s skip it; the "done" tile passes `tone: "good"`, which becomes the CSS class `stat good`.
-* **Components are stateless.** They can't declare `state`, `uses` or `when loaded` (error E203 for dependencies). All data comes in through `takes`, so a component shows the same thing for the same inputs: easy to reuse and nothing to keep in sync.
+* **Components don't load data.** They can't declare `uses` (error E203) or `when loaded`. All data comes in through `takes`, so a component shows the same thing for the same inputs: easy to reuse and nothing to keep in sync. (A component may keep a little `state` of its own, such as whether it is expanded; these ones don't need any.)
 * **Derived values are computed at the call site.** `value: tasks.where(t => t.status is "done").count` is evaluated by the page on every redraw, so the tiles and columns always match `tasks`.
 * **Logic stays in the service.** "todo → doing → done" lives in `TaskService.advance`; the card only decides which label to show.
 
@@ -202,7 +202,7 @@ There's no `render` for a single component; components are tested through the pa
 
 ## Variations and pitfalls
 
-* **No internal state.** A component can't remember "expanded" or "menu open". Keep that in the page (`state openId = ""`) and pass it in (`open: openId is task.id`) together with an action to change it.
+* **Small UI state can live in the component.** `state open = false` and an action that flips it give each card its own "expanded" switch, one copy per card. When the page needs to know (say, only one card open at a time), keep it in the page instead (`state openId = ""`) and pass it in (`open: openId is task.id`) together with an action to change it.
 * **Keep components dumb.** Components can't call apis (`uses` isn't allowed). If a card needs data, the page loads it and passes it in.
 * **Callback names.** Start action properties with `on` (`onAdvance`, `onRemove`) so it's obvious they're callbacks, and pass ids rather than whole objects when the page only needs to find the item.
 * **Layouts are components for pages.** For a header and footer on every page, use a `layout` with `slot` instead; see the [layout reference](/reference/layout).

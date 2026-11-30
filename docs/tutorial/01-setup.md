@@ -19,7 +19,7 @@ cluub new helpdesk --template blank
 Then open http://localhost:3000. Edit any .clb file and the page reloads.
 ```
 
-There are three templates. `app` (the default) is a finished todo app and `ai-chat` is a chat assistant. We use `blank` because we want to build everything ourselves. It gives you the folder structure and one page. See [Install & first app](/guide/install) for the others.
+There are four templates. `app` (the default) is a finished todo app, `ai-chat` is a chat assistant and `showcase` is a team task board that uses most of the language. We use `blank` because we want to build everything ourselves. It gives you the folder structure and one page. See [Install & first app](/guide/install) for the others.
 
 ## Look around
 
@@ -29,8 +29,11 @@ cd helpdesk
 
 ```text
 helpdesk/
+├── .claude/skills/     # Claude skills for working on a Cluub project
 ├── .env.example        # where AI keys will go (chapter 6)
-├── .gitignore          # ignores dist/, storage/ and .env
+├── .gitignore          # ignores dist/, storage/, .env and node_modules/
+├── CLAUDE.md           # project notes for AI assistants
+├── package.json
 ├── app.clb             # the app's name and settings
 ├── models/             # data shapes and their rules
 ├── data/               # stores: where models are saved

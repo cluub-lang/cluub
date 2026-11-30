@@ -10,11 +10,11 @@ Every term used in the Cluub language, CLI and docs, in alphabetical order. Each
 
 **api**: A declaration in `api/` that exposes service actions as HTTP routes: `api TodoApi at "/api/todos"`. Apis may only use services (layer rule). Their parameters are validated before your code runs. See [Services & APIs](/guide/backend) and the [api reference](/reference/api).
 
-**app**: The single declaration in `app.clb` that names the project (PascalCase) and holds the settings `about`, `port`, `ai`, `aiModel` and `lang`. An unknown setting is warning W108, and a second `app` is error E101.
+**app**: The single declaration in `app.clb` that names the project (PascalCase) and holds the settings `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload` and `theme`. An unknown setting is warning W108, and a second `app` is error E101.
 
 **ask ai**: The expression that calls a language model: `ask ai "Summarize {text}"`. It can be followed by `as Model`, `as one of [...]`, `using "provider"` and `with system "..."`. It's only allowed in the backend (E204). See [AI](/guide/ai).
 
-**as Model / as one of**: Modifiers on `ask ai` that make the reply structured. `as Contact` parses the reply as JSON and validates it against the model, retrying once. `as one of ["bug", "feature"]` always returns exactly one of the options.
+**as Model / as one of**: Modifiers on `ask ai` that make the reply structured. `as Contact` parses the reply as JSON and validates it against the model, retrying up to twice. `as one of ["bug", "feature"]` always returns exactly one of the options.
 
 ## B
 
@@ -30,7 +30,7 @@ Every term used in the Cluub language, CLI and docs, in alphabetical order. Each
 
 **client**: A declaration in `network/` that describes an outside HTTP API, with a base URL, headers and typed routes. It belongs to the **network layer**, and services use it. In tests, client calls return `nothing`. See the [client reference](/reference/client).
 
-**component**: A reusable, stateless piece of UI in `ui/components/`. It receives data with `takes`, has a `view`, and may not `uses` anything (E203). It's used from a page as `TodoItem todo: t, onRemove: remove`. See [Pages & components](/guide/frontend).
+**component**: A reusable piece of UI in `ui/components/`. It receives data with `takes`, has a `view`, may keep its own UI `state`, and may not `uses` anything (E203). It's used from a page as `TodoItem todo: t, onRemove: remove`. See [Pages & components](/guide/frontend).
 
 **crash message**: The text `This page hit an error while drawing: …` that the runtime shows in place of a page whose view threw an error. See [Troubleshooting](/guide/troubleshooting).
 
@@ -58,7 +58,7 @@ Every term used in the Cluub language, CLI and docs, in alphabetical order. Each
 
 **fail**: The statement that stops an action with an error: `fail "Free accounts can order up to 500" status 403`. The default status is 400.
 
-**fake AI**: The stand-in for `ask ai` used by every test. It returns `AI reply to: <prompt start>` for text, a valid sample for `as Model`, an empty list for `as list of`, and the first option for `as one of`. It never touches the network. See [Testing strategy](/guide/testing-strategy#fake-ai-and-the-no-network-rule).
+**fake AI**: The stand-in for `ask ai` used by every test. It returns `AI reply to: <prompt start>` for text, a valid sample for `as Model`, a list with one sample for `as list of`, and the first option for `as one of`. It never touches the network. See [Testing strategy](/guide/testing-strategy#fake-ai-and-the-no-network-rule).
 
 **file store**: A store with `saved in "path.json"`. It loads when the server starts, keeps every record in memory, and writes the whole JSON file atomically on each change, relative to the project root. See [Deployment](/guide/deployment#data-file-stores-and-backups).
 
@@ -134,11 +134,11 @@ Every term used in the Cluub language, CLI and docs, in alphabetical order. Each
 
 **service**: A declaration in `services/` that holds business logic and AI calls. It `uses` stores, clients and other services (but not in a circle, E202). See [Services & APIs](/guide/backend).
 
-**slot**: The view line in a layout that marks where the page's content goes. Using it outside a layout is E013.
+**slot**: The view line that marks where inner content goes: the page in a layout, the inner page in a page that others sit `inside`, or the caller's lines in a component (`slot name` for a named place). Using it anywhere else is E013.
 
-**state**: Data owned by a page that the view displays: `state draft = ""`. Assigning to it re-renders the page. Inputs bind to state (E112).
+**state**: Data owned by a page (or a component) that the view displays: `state draft = ""`. Assigning to it re-renders the page. Inputs bind to state (E112).
 
-**store**: A declaration in `data/` that keeps records of one model, in memory or in a JSON file. Methods: `all`, `find`, `get`, `add`, `update`, `remove`, `where`, `count`, `clear`. It belongs to the **data layer**. See the [store reference](/reference/store).
+**store**: A declaration in `data/` that keeps records of one model, in memory, in a JSON file, or in SQLite, PostgreSQL, MySQL or MongoDB. Methods: `all`, `find`, `get`, `add`, `update`, `remove`, `where`, `count`, `clear`. It belongs to the **data layer**. See the [store reference](/reference/store).
 
 **style**: A view property that applies a theme variant: `style primary | danger | ghost | muted`.
 

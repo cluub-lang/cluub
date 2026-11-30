@@ -4,6 +4,8 @@ Every number on this page was measured on one machine, with the scripts describe
 
 ::: info Test machine
 Apple M3 (8 cores), 16 GB RAM, macOS 27.3, Node.js 24.21, Cluub 0.1.0, measured on 2026-11-23 (after the security fixes that went into 0.1.0). Other work was running on the machine, and the load generator ran on the same machine as the server, so treat throughput numbers as lower bounds. No numbers were measured in a browser.
+
+The code has changed a little since: the templates now have slightly different line and test counts (the `app` template has 159 lines, `ai-chat` runs 23 tests), and `runtime/core.js` is now about 58 KB. The tables show the sizes as they were when measured.
 :::
 
 ## Compile time

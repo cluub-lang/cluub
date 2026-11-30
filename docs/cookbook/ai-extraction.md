@@ -135,8 +135,8 @@ page Inbox at "/"
 
 ## How it works
 
-* **`-> Lead` turns the AI into a typed function.** Cluub appends an instruction describing the JSON shape (`"name": text, "email": email, "interest": text (one of buy/support/partnership/other), …`) to your prompt, so you only describe the *meaning* of the fields.
-* **The model's rules validate the reply.** A malformed email, an `interest` outside the list or a negative budget is rejected exactly like bad user input. If the first reply is invalid JSON or breaks a rule, Cluub asks once more and includes the error. If the second reply is also invalid you get an `AIError` (status 502), never a half-filled object.
+* **`-> Lead` turns the AI into a typed function.** Cluub appends an instruction describing the JSON shape (`"name": string (required), "email": email address string (required), "interest": string (one of "buy", "support", "partnership", "other"), …`) to your prompt, so you only describe the *meaning* of the fields.
+* **The model's rules validate the reply.** A malformed email, an `interest` outside the list or a negative budget is rejected exactly like bad user input. If a reply is invalid JSON or breaks a rule, Cluub asks again and includes the error, up to two more times. If the third reply is also invalid you get an `AIError` (status 502), never a half-filled object.
 * **Optional fields mean "not mentioned".** `company: text?`, `phone: text?` and `budget: number?` may be missing. Make a field required only when every input really contains it; otherwise the AI is pushed to invent a value, or the reply fails validation.
 * **Defaults fill gaps.** If the reply leaves out `interest` or `urgent`, the model defaults (`"other"`, `false`) apply.
 * **The result is a real `Lead`**, so it goes straight into the store. `Leads.where(l => l.email is lead.email)` finds an earlier lead from the same sender and `Leads.update(...)` refreshes it instead of creating a duplicate.

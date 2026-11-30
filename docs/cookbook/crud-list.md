@@ -185,7 +185,7 @@ test "the page adds, edits and deletes"
 
 ## Variations and pitfalls
 
-* **Placeholders double as test handles.** `type "…" into "Title"` picks the first input whose placeholder *contains* "Title". Give the edit inputs different placeholders ("Edit title") so tests and screen readers can tell them apart.
+* **Placeholders double as test handles.** `type "…" into "Title"` picks the first input whose placeholder *contains* "Title", ignoring case. Give the edit inputs different placeholders ("Edit title") so tests and screen readers can tell them apart.
 * **Confirm before deleting.** There is no built-in confirm dialog. Use a second state value: the first click sets `confirmingId = bookmark.id`, and inside `if confirmingId is bookmark.id` show a "Really delete?" button that calls `remove`.
 * **Persist it.** Change the store line to `store Bookmarks holds Bookmark saved in "storage/bookmarks.json"`; nothing else changes. See [Persisting data to a JSON file](/cookbook/json-file-store).
 * **Move the card into a component** once it grows. See [Reusable components with action callbacks](/cookbook/reusable-components).

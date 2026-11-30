@@ -72,7 +72,7 @@ service Name
 
 **Layer rules.** A service may use stores, clients and other services ([E201](/reference/errors#e201) for apis or pages). Using a dependency without listing it in `uses` is [E106](/reference/errors#e106). Services may not depend on each other in a circle ([E202](/reference/errors#e202)). `ask ai` and `env.X` are allowed. `go to` is not ([E201](/reference/errors#e201)), and test statements (`expect`, `render`, `request`, `screen`…) are not ([E120](/reference/errors#e120)).
 
-**Calls inside quick functions.** Calls to a dependency cannot go inside `x => ...` ([E108](/reference/errors#e108): `Calls to Orders can't go inside a quick 'x => ...' function.`). Use a `for` loop.
+**Calls inside quick functions.** Calls to a dependency cannot go inside `x => ...` ([E108](/reference/errors#e108): ``Calls to Orders can't go inside a quick `x => ...` function.``). Use a `for` loop.
 
 **Folder and naming.** Services live in `services/` ([E301](/reference/errors#e301)). The service name is PascalCase; action, parameter and `let` names are camelCase ([E103](/reference/errors#e103)).
 

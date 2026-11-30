@@ -1,6 +1,6 @@
 # Contributing
 
-Cluub is small on purpose. The compiler is about 2,200 lines and the runtime about 1,000, all dependency-free JavaScript that one person can read in an afternoon. This page explains how the pieces fit together, how to run the self-test, and exactly which files to touch for the most common changes.
+Cluub is small on purpose. The compiler is about 3,100 lines and the runtime about 4,000, all dependency-free JavaScript that one person can read in a day or two. This page explains how the pieces fit together, how to run the self-test, and exactly which files to touch for the most common changes.
 
 ## Repository layout
 
@@ -22,7 +22,7 @@ Cluub is small on purpose. The compiler is about 2,200 lines and the runtime abo
 | `runtime/errors.js`, `runtime/messages.js` | runtime error classes and shared message templates |
 | `runtime/theme.css` | the built-in theme |
 | `cli/cluub.js` | the `cluub` command |
-| `templates/` | `app`, `ai-chat` and `blank` starters (`_gitignore` and `_env.example` are renamed on copy, and `{{AppName}}` is replaced) |
+| `templates/` | `app`, `ai-chat`, `blank` and `showcase` starters (`_gitignore` and `_env.example` are renamed on copy, and `{{AppName}}` is replaced) |
 | `editors/cluub.tmLanguage.json` | TextMate grammar, also used for highlighting in these docs |
 | `docs/` | this VitePress site and the playground (`docs/.vitepress/theme/`) |
 | `LANGUAGE.md` | the complete language reference, also sent to the AI by `cluub make` |
@@ -61,8 +61,9 @@ It runs, in order:
 3. **Docs code samples.** Every ```` ```cluub ```` block in `docs/**/*.md` and `LANGUAGE.md` is compiled on its own (see [Docs conventions](#docs-conventions)).
 4. **Tutorial.** Every declaration in `docs/tutorial/*.md`, with later versions replacing earlier ones, must build into one working project whose tests pass.
 5. **Reference coverage.** Every declaration keyword has a page `docs/reference/<keyword>.md`, and every view element, property, event, built-in, store method, type and error code appears in its reference page.
-6. **Regressions** (`tests/regressions.js`). Small Cluub programs whose own `test` blocks must pass (one per fixed bug), programs that must report a specific diagnostic (`E117`, `W107`, `W108`, ...), and direct checks of runtime pieces such as the `.env` parser and AI provider selection.
-7. **Theme.** Every CSS class the runtime emits exists in `theme.css`.
+6. **Claude skills.** Every skill in `skills/` and `.claude/skills/` has a valid `name` and `description` header.
+7. **Regressions** (`tests/regressions.js`). Small Cluub programs whose own `test` blocks must pass (one per fixed bug), programs that must report a specific diagnostic (`E117`, `W107`, `W108`, ...), and direct checks of runtime pieces such as the `.env` parser and AI provider selection.
+8. **Theme.** Every CSS class the runtime emits exists in `theme.css`.
 
 It exits with code 1 if anything fails. Run it before every pull request.
 
@@ -112,16 +113,16 @@ Say you want `slug(text)`.
 
 ## Adding a diagnostic code
 
-Say you want a warning W107 for a page with more than 10 state values.
+Say you want a warning W109 for a page with more than 10 state values.
 
 | Step | File | Change |
 |---|---|---|
-| 1 | `compiler/diagnostics.js` | Add `W107: 'Page has too much state'` to `CODES`. `cluub errors` and `cluub errors W107` pick it up automatically |
-| 2 | `compiler/checker.js` | Report it where the information is available, for example in `dPage`: `this.warn('W107', message, hint, d)`. Use `this.err` for errors (they block the build) and `this.info` for suggestions. In the lexer or parser, throw with `this.fail(message, hint, token, 'E0xx')` instead |
+| 1 | `compiler/diagnostics.js` | Add `W109: 'Page has too much state'` to `CODES`. `cluub errors` and `cluub errors W109` pick it up automatically |
+| 2 | `compiler/checker.js` | Report it where the information is available, for example in `dPage`: `this.warn('W109', message, hint, d)`. Use `this.err` for errors (they block the build) and `this.info` for suggestions. In the lexer or parser, throw with `this.fail(message, hint, token, 'E0xx')` instead |
 | 3 | `docs/reference/errors.md` | Add a row with the code, the problem and the fix (coverage self-test) |
 | 4 | `LANGUAGE.md` | Mention it if it enforces a language rule |
 | 5 | `docs/.vitepress/theme/examples.js` | Only if you change what the "See an error" example reports |
-| 6 | `tests/regressions.js` | Add an entry to `diagnostics`: `'W107: …': ['W107', '<program>']`. The self-test fails if the code isn't reported |
+| 6 | `tests/regressions.js` | Add an entry to `diagnostics`: `'W109: …': ['W109', '<program>']`. The self-test fails if the code isn't reported |
 | 7 | — | `node tests/run.js`, and check the message by hand with a tiny project |
 
 **Message style:** the message says what is wrong in plain English and names the thing (`"Mailer" is listed in uses but never used.`). The hint says how to fix it, with code in backticks. Always pass a location (`file`, `line`, `col`, and `length` for the caret).
@@ -142,7 +143,7 @@ Add a failing case to `tests/regressions.js` first: a small program with a `test
 ## Docs conventions
 
 * Pages use `# Title`, a short intro, `##` sections, tables where they help, and a **See also** list at the end. Links use VitePress paths without `.md`: `/guide/testing`, `/reference/cli`.
-* **Every ```` ```cluub ```` block is compiled by the self-test.** Each block compiles on its own. Unknown-name errors (E101, E104–E109, E116) are tolerated, so a snippet may reference a model it doesn't show. Syntax and structural errors fail the run. Blocks are wrapped automatically when they start with:
+* **Every ```` ```cluub ```` block is compiled by the self-test.** Each block compiles on its own. Unknown-name errors (E101, E104–E109, E116, E118, E121) are tolerated, so a snippet may reference a model it doesn't show. Syntax and structural errors fail the run. Blocks are wrapped automatically when they start with:
 
 | Block starts with | It is wrapped in |
 |---|---|

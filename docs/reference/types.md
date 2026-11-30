@@ -164,7 +164,7 @@ Api route parameters are validated with the same type rules (rules such as `min`
 * Create a model with named values: `Customer(name: "Ada")`. Positional values fill fields in order.
 * Every model has an optional `id`, always stored as text.
 * Unknown field names fail at compile time (E109) or, for data from requests or the AI, at runtime: `Customer has no field "x"`.
-* Creating a model from something other than named values fails: `Customer must be created from named values, like Customer(name: ...)`.
+* Building a model from data that is not an object (for example `Customers.add(5)`) fails: `Customer must be created from named values, like Customer(name: ...)`.
 * A store's `update(id, changes)` merges the changes into the current value and validates the result again.
 
 ## Message reference

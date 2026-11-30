@@ -42,8 +42,8 @@ Anyone with a terminal can describe a change:
 cluub make "add a due date to todos and show overdue ones in red"
 ```
 
-The AI gets the full language reference and your current project. Cluub **compiles its answer**, sends the errors back until it compiles (up to 3 tries), and only then writes files. Then `cluub test` regenerates and runs every test. The structure rules mean AI output follows the same layers and naming as human code, so reviews stay easy.
+The AI gets the full language reference and your current project. Cluub **compiles its answer**, sends the errors back until it compiles (up to 3 tries in all), and only then writes files. Then `cluub test` regenerates and runs every test. The structure rules mean AI output follows the same layers and naming as human code, so reviews stay easy.
 
 ## Working with AI coding assistants
 
-Point Claude, ChatGPT or any assistant at `LANGUAGE.md` (the complete reference, about 250 lines). The language is small and consistent, so assistants rarely guess wrong, and when they do, the compiler explains what to fix.
+Point Claude, ChatGPT or any assistant at `LANGUAGE.md` (the complete reference, about 330 lines). The language is small and consistent, so assistants rarely guess wrong, and when they do, the compiler explains what to fix.

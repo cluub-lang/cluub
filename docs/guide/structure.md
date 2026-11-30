@@ -13,7 +13,8 @@ my-app/
 ├── ui/
 │   ├── pages/           # screens with state and actions      (UI layer)
 │   ├── components/      # reusable display pieces
-│   └── layouts/         # header/footer around pages
+│   ├── layouts/         # header/footer around pages
+│   └── themes/          # optional: named `theme` declarations
 ├── tests/               # your tests
 │   └── generated/       # tests Cluub writes (rewritten on every `cluub test`)
 ├── .env                 # secrets (never committed)

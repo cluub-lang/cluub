@@ -66,7 +66,7 @@ Bodies are read as bytes and decoded once, so non-ASCII text (`café crème`) ar
 | `client` (outside API) failure | 502 | `cluub start`: `An outside service is not available right now. Please try again.` · `cluub dev`: the real reason |
 | Any other exception (a bug) | 500 | `cluub start`: `Something went wrong on the server.` · `cluub dev`: `Unexpected error in TodoApi.add: <message>` |
 
-The full error is always printed in the server log, for example `✗ TodoApi.summary: No API key for claude. Add ANTHROPIC_API_KEY=... to your .env file`. Under `cluub dev`, the first stack lines are printed too. Messages you write with `fail` are meant for users, so they're always shown. Don't put internal details in them.
+The full error is always printed in the server log, for example `✗ TodoApi.summary: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.` Under `cluub dev`, a bug also prints its first stack lines. Messages you write with `fail` are meant for users, so they're always shown. Don't put internal details in them.
 
 ### File stores write atomically and load safely
 

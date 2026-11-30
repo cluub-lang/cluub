@@ -28,7 +28,7 @@ error E105 ui/pages/shop.clb:14:12
 
 ## Suggestions that teach good design
 
-* **W102**: *Action "checkout" has 31 statements. Split it into smaller actions that each do one thing (Single Responsibility Principle).*
+* **W102**: *Action "checkout" has 31 statements.* Hint: split it into smaller actions that each do one thing (Single Responsibility Principle).
 * **W103**: *OrderService has 11 actions. Large services are hard to test and change.*
 * **W101**: *"Mailer" is listed in `uses` but never used.*
 * **E401**: *This looks like a secret key written directly in the code. Put it in the .env file and read it with env.MY_KEY.*
@@ -40,8 +40,10 @@ error E105 ui/pages/shop.clb:14:12
 | Invalid input to an api | `400` *"total must be a number (got "abc")"* with the field name |
 | `require` fails | `400` with your message |
 | Missing item | `404` *"Order "17" was not found"* |
-| AI without a key | `502` *"No API key for claude. Add ANTHROPIC_API_KEY=... to your .env file"* |
-| Outside API down | `502` *"Weather.forecast failed: GET https://… returned 503"* |
+| AI without a key | `502` *"No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code."* |
+| Outside API down | `502` *"Weather.forecast failed: GET https://… returned 503 Service Unavailable"* |
 | A bug in your code | `500` *"Something went wrong on the server."* to users; full details in the server log |
+
+In production, AI and outside-API errors also reach users as a short, safe message (*"The AI service is not available right now. Please try again."*); the details go to the server log. Messages from `require`, `fail` and validation are always shown.
 
 In the browser, these messages appear automatically as a toast. You don't write any error-handling code unless you want to (`try … catch`).

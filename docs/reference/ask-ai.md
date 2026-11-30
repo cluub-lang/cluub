@@ -91,7 +91,7 @@ The compiler checks the target, so mistakes are caught before the app runs:
 
 | Code | When | Example |
 |---|---|---|
-| **E118** | `->` names something that is not a model (a typo, or a built-in type such as `text`) | `ask ai "x" -> Contakt` → *"Contakt" is not a model. Did you mean "Contact"?* |
+| **E118** | `->` names something that is not a model (a typo, or a built-in type such as `text`) | `ask ai "x" -> Contakt` → *`-> Contakt`: "Contakt" is not a model.* (hint: *Did you mean "Contact"?*) |
 | **E119** | more than one result form on one call | `ask ai "x" as one of ["a"] -> Contact` |
 
 `-> Model` and `as Model` behave the same at runtime; `->` is the typed form and only accepts models. Use `as` for plain values such as `as number` or `as list of text`.
@@ -186,7 +186,7 @@ Reply with only <description>. No explanation, no markdown.
 | Type | Description sent to the model | How the reply is used |
 |---|---|---|
 | a model | `a JSON object with exactly these fields { "name": string (required), "tags": array of strings, "tier": string (one of "free", "pro") }` | Built into the model and **validated** (all rules apply). |
-| `list of Model` | `a JSON array of a JSON object with fields {...}` | Each item built and validated. |
+| `list of Model` | `a JSON array of a JSON object with exactly these fields {...}` | Each item built and validated. |
 | `list of text` (or other) | `a JSON array of a JSON string` | Parsed; items are not validated. |
 | `number` | `a JSON number` | Parsed JSON; must be a number. |
 | `bool` | `true or false` | Parsed JSON, not checked. |
@@ -288,7 +288,7 @@ Each request times out after **120 seconds**. A timeout is reported like a netwo
 
 ## Fake AI in tests
 
-`cluub test` never calls a real model. Every `ask ai` returns a predictable value instead, whatever keys are configured:
+`cluub test` never calls a real model (unless you run `cluub test --record-ai`). Every `ask ai` without a [recorded reply](#recorded-replies-deterministic-ai-tests) returns a predictable value instead, whatever keys are configured:
 
 | Call | Fake result |
 |---|---|
@@ -363,7 +363,7 @@ service SafeSummaries
 * `as text` expects a JSON string (with quotes). Leave out `as` to get plain text.
 * `as bool` is parsed but not type-checked; `as list of text` items are not checked either. Use `-> Model` when the shape matters.
 * A spec is split at the first `:` only, so model names that contain colons work: `using "ollama:llama3.2:3b"` uses the model `llama3.2:3b`.
-* No streaming, no conversation history, no tool use: each `ask ai` is one request and one reply.
+* No conversation history: each `ask ai` is one request and one reply (plus one per tool step with `with tools`). For a reply in pieces, use [`stream ai`](#streaming-stream-ai).
 * There is no per-call temperature or token setting.
 
 ## See also

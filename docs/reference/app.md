@@ -30,13 +30,14 @@ Each setting is a name followed by a value on one line. `app Name` with no setti
 | `ai "provider"` | Default AI provider for every `ask ai` that has no `using`. One of `"claude"`, `"openai"`, `"gemini"`, `"ollama"` (`"anthropic"` and `"google"` also work). Add a model after a colon: `"claude:claude-sonnet-5-5"`. | No | see below |
 | `aiKeys "server"` | Whose AI keys pay: `"server"` (your key from `.env` or the environment), `"user"` (each end user's own key, required; your key is never used) or `"either"` (the user's key when they added one, else yours). See [Your own AI keys](/guide/ai-keys). Any other value is warning W108. | No | `"server"` |
 | `aiModel "model-id"` | Model to use with the `ai` provider, as an alternative to the colon form. | No | the provider's default model |
-| `rateLimit "100 per minute"` | Api requests allowed per visitor address. Over the limit the server answers **429** with a `Retry-After` header. Pages, files and `/health` don't count. See [Limits](#limits). | No | no limit |
+| `rateLimit "100 per minute"` | Api requests and uploads allowed per visitor address. Over the limit the server answers **429** with a `Retry-After` header. Pages, other files and `/health` don't count. See [Limits](#limits). | No | no limit |
 | `aiLimit "20 per hour"` | `ask ai` and `stream ai` calls allowed per signed-in user (or per visitor address when nobody is signed in). | No | no limit |
 | `theme "Brand"` | The [theme](/reference/theme) the app starts with (a visitor's own choice from `use theme` wins). | No | the built-in light/dark theme |
 | `maxUpload "10 MB"` | The largest file an [`upload`](/reference/view-elements#upload) may send (`KB`, `MB` or `GB`). Larger ones get **413**. | No | `"10 MB"` |
+| `lang "fr"` | The language of the pages: the `lang` attribute of the built `index.html`. | No | `"en"` |
 | `aiBudget "2000 per day"` | `ask ai` and `stream ai` calls allowed for the whole app. Calls paid with an end user's own key (`aiKeys "user"` or `"either"`) don't count. | No | no limit |
 
-No other settings exist. Any other name gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
+No other settings exist. Any other name, or a badly written value for `aiKeys`, a limit or `maxUpload`, gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
 
 ## Limits
 
@@ -72,12 +73,12 @@ Each limit is a whole number, `per`, and `second`, `minute`, `hour` or `day`; an
 **Which AI provider and model are used** for an `ask ai`, from highest priority to lowest:
 
 1. `using "provider[:model]"` on that `ask ai`;
-2. the app's `ai` setting;
-3. the `CLUUB_AI` environment variable;
+2. the `CLUUB_AI` environment variable (what `cluub ai use` sets in `.env`);
+3. the app's `ai` setting;
 4. the first provider whose API key is present in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, in that order);
 5. `ollama` (local, no key).
 
-The model comes from the `:model` part if given, else `aiModel` (when the provider is the one named in `ai`), else `CLUUB_<PROVIDER>_MODEL` (for example `CLUUB_CLAUDE_MODEL`), else the provider's default. Keys are never written in `app.clb`: they come from `.env`. A missing key fails the AI call at runtime with `No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.` In tests the AI is always fake, whatever this setting says.
+The model comes from the `:model` part if given, else `aiModel` (when the provider is the one named in `ai`), else `CLUUB_<PROVIDER>_MODEL` (for example `CLUUB_CLAUDE_MODEL`), else the provider's default. Keys are never written in `app.clb`: they come from `.env`. A missing key fails the AI call at runtime with `No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.` In tests the AI is fake (or replays [recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)), whatever this setting says, unless you run `cluub test --record-ai`.
 
 **Compile-time checks.** Only one `app` per project ([E101](/reference/errors#e101)). The name must be PascalCase ([E102](/reference/errors#e102)). Unknown settings give W108. The app must be in a file at the project root ([E301](/reference/errors#e301)). Text that looks like an API key is rejected ([E401](/reference/errors#e401)), so a key can never be committed through `app.clb`. Setting values are checked like other expressions: unknown names are reported ([E105](/reference/errors#e105)).
 
@@ -95,7 +96,7 @@ The model comes from the `:model` part if given, else `aiModel` (when the provid
 | [E105](/reference/errors#e105) | `I don't know what "claude" is.` | Quote text values: `ai "claude"`. |
 | [E301](/reference/errors#e301) | `An app belongs in the "project root (app.clb)" folder, but "ShopApp" is in config/app.clb.` | Move it to `app.clb` at the root. |
 | [E401](/reference/errors#e401) | `This looks like a secret key written directly in the code.` | Put the key in `.env`. |
-| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`. |
+| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload`, `theme`. |
 
 ## Examples
 

@@ -24,7 +24,7 @@ layout Main
 
 - `header`, `nav` and `footer` are **containers**: their indented children go inside them.
 - `link "Queue" to "/queue"` navigates to another page without reloading the browser.
-- `slot` marks where the page goes. It's only allowed in a layout (error E013 elsewhere).
+- `slot` marks where the page goes. It's only allowed in a layout, a component, or a page that other pages sit `inside` (error E013 elsewhere).
 
 A page opts in with one line, `layout Main`.
 
@@ -105,7 +105,7 @@ component TicketRow
           button "Start", on click onStart(ticket.id), style ghost
 ```
 
-`takes ticket: Ticket, onStart: action` lists what the component needs: a ticket to show, and an action to call when someone clicks **Start**. Components have **no state and no dependencies** (error E203 if you add `uses`). They display what they're given, and the page that uses them owns the data. This "smart page, simple component" split keeps components reusable and easy to test.
+`takes ticket: Ticket, onStart: action` lists what the component needs: a ticket to show, and an action to call when someone clicks **Start**. Components have **no dependencies** (error E203 if you add `uses`); at most they keep a little `state` of their own, like whether a panel is open. They display what they're given, and the page that uses them owns the data. This "smart page, simple component" split keeps components reusable and easy to test.
 
 `onStart(ticket.id)` calls the action the page passed in, with the ticket's id. `row` lays its children out side by side, and `badge` is a small label.
 
@@ -208,14 +208,14 @@ If someone opens `/tickets/99`, `TicketApi.one` fails with 404 and the toast say
 
 ## The layer rule in action
 
-Try something that isn't allowed. In `ui/pages/queue.clb`, change `uses TicketApi` to `uses TicketService` and `TicketApi.queue()` in `when loaded` to `TicketService.queue()`. Save:
+Try something that isn't allowed. In `ui/pages/queue.clb`, change `uses TicketApi` to `uses TicketApi, TicketService` and `TicketApi.queue()` in `when loaded` to `TicketService.queue()`. Save:
 
 ```text
-error E201 ui/pages/queue.clb:5:8
+error E201 ui/pages/queue.clb:5:19
   A UI page (Queue) can't use the service layer directly (TicketService is a service).
    4 |   layout Main
-   5 |   uses TicketService
-     |        ^^^^^^^^^^^^^
+   5 |   uses TicketApi, TicketService
+     |                   ^^^^^^^^^^^^^
   hint: Pages talk to the backend only through an `api`. Flow: page → api → service → store/client.
 ```
 
@@ -249,7 +249,7 @@ In the browser:
 - A **layout** wraps pages; `slot` is where the page goes; a page opts in with `layout Main`.
 - A **page** has a URL, `uses` apis, `state`, `when loaded`, `action`s and a `view`. Changing state updates the view.
 - `input x` is two-way bound to state `x`. Events (`on click save`) call actions. Server errors appear as toasts automatically.
-- A **component** `takes` data and actions, and has no state or dependencies.
+- A **component** `takes` data and actions, and has no dependencies.
 - Path parameters (`at "/tickets/{id}"`) are available by name.
 - Pages can only reach the backend through an api (E201).
 

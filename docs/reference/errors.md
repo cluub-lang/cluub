@@ -11,7 +11,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e005">**E005**</span> | Unexpected character | Remove the character. Text uses double quotes. |
 | <span id="e006">**E006**</span> | Symbol operator used where Cluub uses a word | Use is, is not, and, or, not. |
 | <span id="e010">**E010**</span> | Unexpected token / syntax error | Read the message: it says what was expected and what was found. |
-| <span id="e011">**E011**</span> | Unknown top-level declaration | A file contains declarations: model, store, client, service, api, page, component, layout, test, app. |
+| <span id="e011">**E011**</span> | Unknown top-level declaration | A file contains declarations: app, model, store, client, service, api, page, component, layout, theme, test. |
 | <span id="e012">**E012**</span> | Unknown member inside a declaration | Each declaration kind allows specific members; the hint lists them. |
 | <span id="e013">**E013**</span> | Unknown view element | Use a known element, or a Capitalized component name. |
 | <span id="e101">**E101**</span> | Duplicate declaration | Rename one of the declarations. |
@@ -28,7 +28,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e112">**E112**</span> | `input`/`checkbox` must be bound to state | Declare page state and bind the input to it. |
 | <span id="e113">**E113**</span> | Event handler must be an action call | Events call actions: on click save or on click remove(item.id). |
 | <span id="e114">**E114**</span> | Wrong component properties | Pass the properties the component takes. |
-| <span id="e115">**E115**</span> | Duplicate route or action name | Rename the duplicate. |
+| <span id="e115">**E115**</span> | Duplicate route or action name | Rename the duplicate. Also shown for a field written twice in a model and for two routes with the same method and path. |
 | <span id="e116">**E116**</span> | Unknown layout | Declare the layout or fix its name. |
 | <span id="e117">**E117**</span> | Api or action called while a view is drawn | Views only show data. Load it into `state` in `when loaded` or an action, then show the state. |
 | <span id="e118">**E118**</span> | Typed AI result is not a model | `ask ai "..." -> X` needs a declared model (or `list of` one). Fix the name, declare `model X`, or use `as text` for a plain value. |
@@ -38,13 +38,13 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e122">**E122**</span> | AI tool is not a service action | `with tools` lists service actions only, written `OrderService.find`. Wrap store or client calls in a service action. |
 | <span id="e123">**E123**</span> | Page guard is not fixed | A page guard runs in the browser, so its role must be fixed text (`for role "admin"` or `["admin", "staff"]`) and `else go to` a fixed path to another page. Check data-dependent rules in the api route. |
 | <span id="e124">**E124**</span> | Store upgrade is not valid | `upgrade N` blocks belong to stores that are `saved in` a file, are numbered upwards (1, 2, 3, ...), have at least one step, and `change` takes a quick function such as `t => number(t)`. See [Store upgrades](/reference/store#upgrades). |
-| <span id="e125">**E125**</span> | Sign-in provider route is not valid | `oauth` routes name a supported provider (`google`, `github`), have a fixed path, live in an api without a guard, and `then go to` a fixed path in the app. A test's `sign in with google as {...}` needs an api with an `oauth google` route. |
+| <span id="e125">**E125**</span> | Sign-in provider route is not valid | `oauth` routes name a supported provider (`google`, `github`, `microsoft`, `okta`), have a fixed path, live in an api without a guard, and `then go to` a fixed path in the app. A test's `sign in with google as {...}` needs an api with an `oauth google` route. |
 | <span id="e126">**E126**</span> | Field can not be indexed | `index on` and `unique on` take fields of the stored model that hold one value: text, number, bool, email, url, date or id. Lists and nested models can't be indexed. |
 | <span id="e127">**E127**</span> | Seed item is not the stored model | Each line of a store's `seed` block creates one item of the model the store holds, like `Plan(name: "Free")`. |
 | <span id="e128">**E128**</span> | Nested page is not valid | A page `inside` another names an existing page (pages can nest any number of levels, but never inside themselves), its path starts with that page's path, and the outer page has a `slot` to draw it in. |
 | <span id="e130">**E130**</span> | Component styles are not valid | A component's `css` block is fixed text in triple quotes holding plain CSS rules: no `{expressions}`, `<`, `\`, `@import` or nested rules, and every `{` closed. See [scoped styles](/reference/component#scoped-styles). |
 | <span id="e129">**E129**</span> | Theme token is not valid | A `theme` line names a design token (see [theme](/reference/theme)) and gives it fixed text such as `"#7c3aed"` or `"12px"`; `mode` is `"light"` or `"dark"`. |
-| <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. |
+| <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. Some statements belong to one layer: `notify`, `send email` and `transaction` in a service, `go to` and `stream ... into` in a page, `use theme` in a page or component. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |
 | <span id="e204">**E204**</span> | AI called from the UI layer | Call AI from a service and expose it through an api. |
@@ -58,6 +58,6 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="w105">**W105**</span> | State is never used | Remove the unused state or show it. |
 | <span id="w106">**W106**</span> | Page has no view | Add a view block. |
 | <span id="w107">**W107**</span> | Layout without exactly one slot | Put one `slot` where the page should appear. With none the page is hidden; with two it appears twice. |
-| <span id="w108">**W108**</span> | Unknown app setting | Use one of `about`, `port`, `ai`, `aiModel`; other settings are ignored. |
+| <span id="w108">**W108**</span> | Unknown app setting | Use one of `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload`, `theme`; other settings are ignored. Also shown for a badly written value (`aiKeys` other than "server", "user" or "either", a limit not like "20 per hour", `maxUpload` not like "10 MB"), which is ignored too. |
 
 Codes starting with **E** are errors (the build stops). **W** codes are warnings. Suggestions use W104.

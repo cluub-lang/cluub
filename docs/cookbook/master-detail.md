@@ -177,7 +177,7 @@ test "adding a book opens its new page"
   expect screen has "by Frank Herbert"
 ```
 
-`render BookDetail` opens the page with every path parameter set to `"1"`, so the first test adds a book (which gets id `1`) before rendering. Use `go to "/books/42"` when you need a specific URL.
+`render BookDetail` opens the page with every path parameter set to `"1"`, so the detail page test adds a book (which gets id `1`) before rendering. Use `go to "/books/42"` when you need a specific URL.
 
 ## Variations and pitfalls
 
@@ -185,7 +185,7 @@ test "adding a book opens its new page"
 * **Edit on the detail page.** Add `state editing = false` and an `action save()` that calls a `put` route, then set `book` to the returned value. The [CRUD recipe](/cookbook/crud-list) shows the routes.
 * **Nested resources** work the same way: `page Chapter at "/books/{bookId}/chapters/{chapterId}"` gives you both names.
 * **Delete and go back:** call the delete route, then `go to "/"`.
-* **Query strings aren't available to pages.** Only `{name}` path segments become values; `?tab=notes` is ignored by the router.
+* **Query strings are separate from the path.** Only `{name}` segments become path parameters; `?tab=notes` is read with `query.tab` (for example `state tab = query.tab or "details"`).
 
 ## See also
 

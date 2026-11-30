@@ -76,7 +76,7 @@ A name is looked up in this order; the first match wins:
 4. Page path parameters (`{id}` in `page X at "/x/{id}"`).
 5. The declaration's own actions.
 6. Declarations: models anywhere; services, stores, clients and apis only if listed in `uses` (E106 otherwise). In tests, every non-UI declaration is available without `uses`.
-7. Built-ins: `now`, `today`, `round`, `text`, `number`, `uuid`, `json`, `random`, `sleep`, `env`, `screen`.
+7. [Built-ins](/reference/builtins): `now`, `today`, `round`, `text`, `number`, `uuid`, `json`, `random`, `sleep`, `env`, `user`, `query`, `screen` and the others listed there.
 
 Because locals come first, `let text = "x"` hides the built-in `text(...)` in that block. An unknown name is E105 with a "Did you mean" suggestion.
 

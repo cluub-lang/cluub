@@ -69,7 +69,7 @@ test "a post gets a slug"
 
 * **Server only.** npm packages run in the backend. Pages get results through an api.
 * **Keep externs small.** Declare only the functions you use, with the narrowest types; an `extern` is the contract the rest of the app relies on.
-* **Missing package.** If the package is not installed, the call fails with ``needs the npm package "slugify", which is not loaded. Run `npm install slugify` ``, and `cluub build` warns when it is not in `package.json`.
+* **Missing package.** If the package is not installed, the app and the tests don't start: ``The npm package "slugify" is not installed. Run `npm install slugify` in the project.`` `cluub build` warns when it is not in `package.json`.
 
 ## See also
 

@@ -99,7 +99,7 @@ api AuthApi at "/api/auth"
 ```
 
 * **Two addresses.** `GET /api/auth/google` sends the visitor to Google. Google sends them back to `GET /api/auth/google/callback`, which runs the route body with `profile` and then redirects to the `then go to` path (default `/`). Link to the first one from a page: `link "Sign in with Google" to "/api/auth/google"`.
-* **`profile`** has `provider` (`"google"` or `"github"`), `id` (the account id at the provider, as text), `email` (only when the provider has verified it, else `nothing`), `name` and `picture`. Match accounts on `id`; an email address can change hands.
+* **`profile`** has `provider` (`"google"`, `"github"`, `"microsoft"` or `"okta"`), `id` (the account id at the provider, as text), `email` (only when the provider has verified it, else `nothing`), `name` and `picture`. Match accounts on `id`; an email address can change hands.
 * **The body decides.** It runs like any route body, so it can look the user up, create an account, refuse with `fail`, and `sign in` the account (through a service). Nobody is signed in unless the body does it.
 * **Setup.** Create an OAuth app in the [Google Cloud console](https://console.cloud.google.com/apis/credentials) or under GitHub **Settings → Developer settings → OAuth Apps**, with the callback address `https://your-site/api/auth/google/callback`. Put its keys in `.env`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`). Set `CLUUB_URL` to your public address, such as `https://shop.example.com`; production refuses to start without it. In development the address comes from the request (`http://localhost:3000`).
 * **Security.** Cluub uses the authorization code flow with PKCE. The state and the PKCE verifier travel in a signed, HttpOnly cookie that lasts 10 minutes and is only sent to the callback address, so a reply that doesn't match the browser that started the sign-in is refused. Tokens from the provider are used once to read the profile and never stored.
@@ -150,7 +150,7 @@ Only when every parameter is valid do the services get created and the body run.
 | No route matches the path | 404 | `No api route matches GET /api/nope` |
 | A route matches the path but not the method | 405 | `POST is not allowed on /api/orders/1. Use GET or DELETE.` |
 
-Errors with status 500 or more are also printed on the server console. In production the server additionally answers 413 for bodies over 1 MB and 400 `Request body must be valid JSON.` for broken JSON.
+Errors with status 500 or more are also printed on the server console. The Node server (`cluub dev`, `cluub start`) also answers 413 for bodies over 1 MB, 415 for a body that is not sent as `application/json`, and 400 `Request body must be valid JSON.` for broken JSON.
 
 ### Which requests reach the api
 
@@ -180,7 +180,7 @@ A page lists the api in `uses` and calls `OrderApi.place(customerId: "1", total:
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `at` but found …`` (hint: ``APIs look like `api TodoApi at "/api/todos"`.``) | Add `at "/api/..."`. |
 | [E010](/reference/errors#e010) | `A path must be plain text like "/todos/{id}".` | Use plain text paths; `{name}` only for parameters. |
-| [E012](/reference/errors#e012) | `` `fetch` is not allowed inside a api. `` (hint: ``Did you mean `patch`?``) | Use `get`, `post`, `put`, `patch`, `delete`, `about` or `uses`. |
+| [E012](/reference/errors#e012) | `` `fetch` is not allowed inside an api. `` (hint: ``Did you mean `patch`?``) | Use `get`, `post`, `put`, `patch`, `delete`, `oauth`, `about` or `uses`. |
 | [E103](/reference/errors#e103) | `The route "List_all" should be camelCase (…)` | Rename. |
 | [E104](/reference/errors#e104) | `Unknown dependency "OrderServce".` | Fix the name. |
 | [E106](/reference/errors#e106) | `OrderApi uses OrderService but doesn't declare it.` | Add `uses OrderService`. |

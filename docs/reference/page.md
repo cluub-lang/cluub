@@ -113,7 +113,7 @@ page Billing at "/settings/billing" inside Settings
     text "Billing: {tab}"
 ```
 
-* **The outer page stays.** Moving between `/settings/profile` and `/settings/billing` keeps `Settings` open: its state is kept and its `when loaded` doesn't run again. Going to a page outside `Settings` closes it.
+* **The outer page stays.** Moving between `/settings/profile` and `/settings/billing` keeps `Settings` open: its state is kept and its `when loaded` doesn't run again. Going to a page outside `Settings` closes it. Going from `/settings` itself to a page inside it opens a fresh `Settings` (its state starts again).
 * **Paths.** An inner page's path starts with the outer page's path (**E128** otherwise), and the outer page's view has a `slot` (**E128**). Both pages can use the path's `{parameters}`.
 * **Shared parts.** The outermost page's layout wraps everything. A page's own guard applies; without one, the guard of the nearest outer page that has one applies. The inner page's title is used.
 * **More levels.** An inner page can have pages inside it too (`Profile` inside `Settings` inside `Account`). Each outer page stays open while the visitor moves between pages inside it, and closes when they leave it; going from `/account/settings/profile` to `/account/orders` keeps `Account` and closes `Settings`. A page can't end up inside itself (**E128**).
@@ -203,9 +203,9 @@ State is not kept when you leave a page and come back.
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `at` but found …`` (hint: ``Pages look like `page Home at "/"`.``) | Give the page a path. |
 | [E010](/reference/errors#e010) | ``Expected `=` but found the end of the line.`` (hint: ``State needs a starting value, e.g. `state count = 0`.``) | Give every state a starting value. |
-| [E010](/reference/errors#e010) | ``Expected `loaded` but found `opened`.`` | The only `when` block is `when loaded`. |
+| [E010](/reference/errors#e010) | ``Expected `loaded` but found `opened`.`` | The `when` blocks are `when loaded` and `when "Name" changes`. |
 | [E012](/reference/errors#e012) | `` `takes` is not allowed inside a page. `` (hint lists: about, uses, layout, title, state, when, action, view) | Use a page member. |
-| [E013](/reference/errors#e013) | `` `paragraph` is not a view element. `` / `` `slot` only makes sense inside a layout (it marks where the page goes). `` | Use a listed element. |
+| [E013](/reference/errors#e013) | `` `paragraph` is not a view element. `` / `` `slot` only makes sense inside a layout, a component, or a page that other pages are `inside` (it marks where the content goes). `` | Use a listed element. |
 | [E103](/reference/errors#e103) | `The state "Bad_name" should be camelCase (…)` | Rename. |
 | [E105](/reference/errors#e105) | `"OrderCrad" is not a component.` / `I don't know what "ordrs" is.` | Fix the name. |
 | [E106](/reference/errors#e106) | `Orders uses OrderApi but doesn't declare it.` | Add `uses OrderApi`. |

@@ -62,7 +62,7 @@ Every part of the logo that carries meaning (face, the white **uu** eyes, letter
 
 ### Colour-blind check
 
-The cat doesn't depend on colour at all: the white **uu** eyes stand out from the blue face by brightness, not hue, so they read the same in greyscale, so it reads the same in greyscale and for every type of colour vision. The palette itself was checked with the Machado (2009) colour-vision simulation (CIEDE2000 ΔE between colours; above about 10 is clearly different):
+The cat doesn't depend on colour at all: the white **uu** eyes stand out from the blue face by brightness, not hue, so they read the same in greyscale and for every type of colour vision. The palette itself was checked with the Machado (2009) colour-vision simulation (CIEDE2000 ΔE between colours; above about 10 is clearly different):
 
 | Vision | Blue / orange | Blue / green | Orange / green |
 |---|---|---|---|

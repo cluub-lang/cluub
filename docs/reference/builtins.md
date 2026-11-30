@@ -174,7 +174,7 @@ service Mailer
     return env.MAIL_FROM or "noreply@example.com"
 ```
 
-* Values come from the process environment, overlaid with the project's `.env` file (`NAME=value` lines; `#` lines are skipped; surrounding quotes are removed).
+* Values come from the project's `.env` file (`NAME=value` lines; `#` comments are skipped; surrounding quotes are removed) and the process environment. When both set a name, the process environment wins.
 * A missing name gives `nothing`, so `env.X or "default"` works.
 * Values are always text. Convert with `number(env.PORT)` when needed.
 * Allowed in services, apis, clients, app settings and tests. In pages, components and layouts it is error **E205**: secrets must not reach the browser.

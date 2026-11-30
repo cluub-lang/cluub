@@ -10,20 +10,22 @@ This page covers running a Cluub app outside your laptop: what `cluub build` pro
 dist/
 ├── start.mjs                      entry point: node dist/start.mjs
 ├── server.js                      your models, stores, services and apis
-├── runtime/                       node.js, core.js, ai.js, errors.js, messages.js
+├── runtime/                       node.js, core.js, ai.js, errors.js, messages.js, email.js,
+│                                  files.js, postgres.js, mysql.js, mongo.js
 ├── compiler/diagnostics.js        "did you mean" hints used by the runtime
 └── public/                        everything the browser can download
     ├── index.html                 page shell (no inline script)
     ├── assets/                    copy of your assets/ folder and theme.css (if present)
     └── _cluub/
         ├── boot.js                starts the client
-        ├── app.client.js          your pages, components, layouts and api client
-        ├── theme.css              the built-in theme
+        ├── app.client.js          models, components, layouts, api client (+ .map)
+        ├── pages/                 one file per page, loaded when it is opened (+ .map)
+        ├── theme.css, themes.css  the built-in theme and your `theme` declarations
         ├── runtime/               client.js, core.js, errors.js, messages.js, ai.js
         └── compiler/diagnostics.js
 ```
 
-The whole `dist/` folder is 144 KB on disk. The browser downloads 10 files, about 51 KB uncompressed, with no minification or bundling.
+The whole `dist/` folder is about 340 KB. To show the home page, the browser downloads 12 files, about 140 KB uncompressed, with no minification or bundling.
 
 **`dist/` is standalone.** It contains its own copy of the runtime, so a server only needs Node.js 18 or newer, not the Cluub toolchain:
 
@@ -132,7 +134,7 @@ store Todos holds Todo saved in "storage/todos.json"
 
 How the file store works:
 
-* Every file store is loaded **when the server starts**, and every record is validated against the model. A broken file, or a record that no longer matches the model, stops startup with `✗ Could not load storage/todos.json for store Todos: <reason>. Fix the file, or move it away to start empty.`
+* Every file store is loaded **when the server starts**, and every record is validated against the model. A broken file stops startup with `✗ Could not load storage/todos.json for store Todos: <reason>. Fix the file, or move it away to start empty.` A record that no longer matches the model stops it too, with a hint to add an `upgrade` block to the store.
 * All records stay in memory. Every write rewrites the whole file: first to `todos.json.tmp`, then an atomic rename over `todos.json`. A crash can leave a stray `.tmp` file, but never a half-written `todos.json`.
 * Changes you make to the file while the server runs are ignored, and the next write overwrites them.
 
@@ -172,7 +174,7 @@ When the project has a `Dockerfile` (from `cluub build --docker`), a second job 
 
 ## Health checks
 
-There is no built-in health route. `GET /health` returns 200 with `index.html` even when the backend is broken, so don't use it. Add an api route that touches your data:
+The built-in `GET /health` (see [Health check](#health-check) below) only says the process is running. For a probe that also reads your data, add an api route:
 
 ```cluub
 service HealthService
@@ -306,7 +308,7 @@ Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status":
 | Store size | the whole store is held in memory and rewritten on every write. Reads slow down as it grows: about 650 req/s for 2,100 records, see [Performance](/guide/performance) |
 | HTTPS, compression, CORS | not built in. Use a proxy |
 | Rate limiting | `rateLimit`, `aiLimit`, `aiBudget` in `app.clb` (per process); a proxy for several processes |
-| Authentication | none. See [Security](/guide/security) |
+| Authentication | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in and role guards; no SAML. See [Sign-in and roles](/guide/auth) |
 | Outgoing calls | `client` calls time out after 15 s, AI calls after 120 s |
 | Graceful shutdown | none. In-flight requests are dropped on stop, but store files stay whole |
 | Logs | api requests and server errors go to stdout/stderr (colored only in a terminal without `NO_COLOR`). Static files aren't logged |

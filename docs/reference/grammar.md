@@ -96,7 +96,7 @@ Cluub has no globally reserved words. A word such as `view` or `state` is a keyw
 program      = { NEWLINE } , { declaration , { NEWLINE } } ;
 
 declaration  = app | model | store | client | service | api
-             | page | component | layout | test ;
+             | page | component | layout | theme | test ;
 
 block(X)     = NEWLINE , INDENT , X , { X } , DEDENT ;
 about        = "about" , expression , NEWLINE ;
@@ -127,18 +127,30 @@ type         = NAME , [ "of" , type ] , [ "?" ] ;           (* "of" follows "lis
 ### store
 
 ```ebnf
-store        = "store" , NAME , "holds" , NAME , [ "saved" , "in" , expression ] ,
-               ( NEWLINE | block( about ) ) ;
+store        = "store" , NAME , "holds" , NAME ,
+               [ "saved" , "in" , [ "sqlite" | "postgres" | "mysql" | "mongo" ] , expression ] ,
+               ( NEWLINE | block( store_member ) ) ;
+store_member = about
+             | ( "index" | "unique" ) , "on" , NAME , { "," , NAME } , NEWLINE
+             | "seed" , block( expression , NEWLINE )
+             | "upgrade" , NUMBER , block( upgrade_step ) ;
+upgrade_step = ( "rename" , NAME , "to" , NAME
+               | "remove" , NAME
+               | "fill" , NAME , "with" , expression
+               | "change" , NAME , "with" , expression ) , NEWLINE ;
 ```
 
 ### client
 
 ```ebnf
-client       = "client" , NAME , "at" , expression , block( client_member ) ;
+client       = "client" , NAME , [ "at" , expression ] , block( client_member ) ;   (* "at" may be left out only by a client that imports npm packages *)
 client_member= about
              | "header" , expression , expression , NEWLINE
+             | "import" , NAME , "from" , "npm" , TEXT , NEWLINE
+             | "extern" , NAME , [ "(" , [ params ] , ")" ] , [ "->" , type ] , [ "from" , NAME ] , NEWLINE
              | route_head , NEWLINE ;
-route_head   = method , NAME , "at" , PATH , [ "with" , params ] , [ "->" , type ] ;
+route_head   = method , NAME , "at" , PATH , [ "with" , params ] , [ "->" , type ] , [ guard ] ;   (* no guard in a client *)
+guard        = "for" , ( "signed" , "in" | "role" , expression ) ;
 method       = "get" | "post" | "put" | "patch" | "delete" ;
 PATH         = TEXT ;     (* plain text; "{name}" marks a path parameter, not interpolation *)
 params       = param , { "," , param } ;
@@ -157,29 +169,38 @@ If the first statement of an action is `about …`, it becomes the action's desc
 ### api
 
 ```ebnf
-api          = "api" , NAME , "at" , PATH , block( about | uses | route ) ;
+api          = "api" , NAME , "at" , PATH , [ guard ] , block( about | uses | route | oauth ) ;
 route        = route_head , statements ;
+oauth        = "oauth" , NAME , "at" , PATH , [ "then" , "go" , "to" , expression ] , statements ;
 ```
 
 ### page
 
 ```ebnf
-page         = "page" , NAME , "at" , PATH , block( page_member ) ;
+page         = "page" , NAME , "at" , PATH , [ "inside" , NAME ] ,
+               [ guard , [ "else" , "go" , "to" , expression ] ] , block( page_member ) ;
 page_member  = about | uses
              | "layout" , NAME , NEWLINE
              | "title" , expression , NEWLINE
              | "state" , NAME , [ ":" , type ] , "=" , expression , NEWLINE
              | "when" , "loaded" , statements
+             | "when" , TEXT , "changes" , statements
              | action
              | "view" , view ;
 ```
 
-### component, layout and test
+### component, layout, theme and test
 
 ```ebnf
-component    = "component" , NAME , block( about | takes | "view" , view ) ;
+component    = "component" , NAME , block( component_member ) ;
+component_member = about | takes
+             | "state" , NAME , [ ":" , type ] , "=" , expression , NEWLINE
+             | action
+             | "css" , TEXT , NEWLINE
+             | "view" , view ;
 takes        = "takes" , params , NEWLINE ;
 layout       = "layout" , NAME , block( about | "view" , view ) ;
+theme        = "theme" , NAME , block( NAME , expression , NEWLINE ) ;   (* about, mode or a design token *)
 test         = "test" , TEXT , statements ;
 ```
 
@@ -199,6 +220,13 @@ statement    = "let" , NAME , "=" , expression , NEWLINE
              | "try" , statements , "catch" , [ NAME ] , statements
              | "log" , expression , NEWLINE
              | "go" , "to" , expression , NEWLINE
+             | "stream" , expression , "into" , NAME , NEWLINE
+             | "sign" , "in" , expression , NEWLINE
+             | "sign" , "out" , NEWLINE
+             | "send" , "email" , "to" , expression , { "," , ( "subject" | "text" ) , expression } , NEWLINE
+             | "notify" , TEXT , NEWLINE
+             | "use" , "theme" , expression , NEWLINE
+             | "transaction" , statements
              | about
              | test_statement
              | expression , NEWLINE ;
@@ -214,7 +242,9 @@ test_statement                                    (* only inside `test` (E120) *
              = "expect" , expression , [ "fails" , [ "with" , expression ] ] , NEWLINE
              | "render" , NAME , NEWLINE
              | "click" , expression , NEWLINE
-             | "type" , expression , "into" , expression , NEWLINE ;
+             | "type" , expression , "into" , expression , NEWLINE
+             | "upload" , TEXT , "into" , expression , NEWLINE
+             | "sign" , "in" , "with" , NAME , "as" , expression , NEWLINE ;
 ```
 
 * `try` without `catch` is a syntax error. If the `catch` name is omitted it is `error`.
@@ -227,9 +257,9 @@ view         = block( view_line ) ;
 
 view_line    = "for" , NAME , "in" , expression , view
              | view_if
-             | "slot" , NEWLINE                          (* layouts only *)
+             | "slot" , [ NAME ] , ( NEWLINE | view )      (* layouts, components and pages that others are inside *)
              | "on" , NAME , ( statements | expression , NEWLINE )   (* event block for the parent element *)
-             | COMPONENT , [ named_arg , { "," , named_arg } ] , NEWLINE
+             | COMPONENT , [ named_arg , { "," , named_arg } ] , ( NEWLINE | view )   (* the view fills its slots *)
              | element ;
 
 view_if      = "if" , expression , view , [ "else" , ( view_if | view ) ] ;
@@ -240,18 +270,22 @@ named_arg    = NAME , ":" , expression ;
 element      = content_tag , [ expression ] , { [ "," ] , property } , ( NEWLINE | view )
              | container_tag , { [ "," ] , property } , ( NEWLINE | view )
              | void_tag , { [ "," ] , property } , NEWLINE ;
+             (* "modal", "drawer", "tab" and "menu" also take a value, like a content_tag *)
 
 content_tag  = "heading" | "subheading" | "text" | "button" | "input" | "checkbox"
-             | "link" | "image" | "label" | "badge" | "item" | "select" ;
+             | "link" | "image" | "label" | "badge" | "item" | "select" | "upload"
+             | "table" | "chart" | "date" | "autocomplete" | "combobox" | "field" | "fields" ;
 container_tag= "row" | "column" | "card" | "box" | "header" | "footer"
-             | "nav" | "section" | "grid" | "list" | "form" ;
-void_tag     = "divider" | "spinner" ;
+             | "nav" | "section" | "grid" | "list" | "form"
+             | "modal" | "drawer" | "tabs" | "tab" | "menu" ;
+void_tag     = "divider" | "spinner" | "aikey" ;
 
 property     = "on" , NAME , expression                  (* NAME = click | change | enter | … *)
              | "multiline"
+             | "search" , [ expression ]
              | "style" , ( NAME | expression )
-             | ( "to" | "placeholder" | "type" | "disabled"
-               | "class" | "alt" | "options" ) , expression ;
+             | ( "to" | "placeholder" | "type" | "disabled" | "class" | "alt" | "options"
+               | "label" | "accept" | "columns" | "pageSize" | "min" | "max" ) , expression ;
 ```
 
 * An unknown element name is error **E013** with a suggestion. The parser reports it and continues with the next line, so one typo doesn't hide the rest of the file's problems.
@@ -293,13 +327,19 @@ primary      = NUMBER | TEXT
              | "{" , [ key , ":" , expression , { "," , key , ":" , expression } , [ "," ] ] , "}"
              | "(" , expression , ")"
              | "ask" , "ai" , additive , { ai_option }
+             | "stream" , "ai" , additive , { stream_option }
              | "request" , method , additive , [ "with" , additive ]   (* tests only *)
              | NAME ;
 key          = NAME | TEXT ;
 ai_option    = "as" , "one" , "of" , additive
              | "as" , type
+             | "->" , type
              | "using" , additive
-             | "with" , "system" , additive ;
+             | "with" , "system" , additive
+             | "with" , "tools" , NAME , "." , NAME , { "," , NAME , "." , NAME } ;
+stream_option= "using" , additive
+             | "with" , "system" , additive
+             | "then" , NAME , [ "(" , [ expression , { "," , expression } ] , ")" ] ;
 ```
 
 ### Precedence

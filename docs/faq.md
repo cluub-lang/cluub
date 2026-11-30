@@ -37,7 +37,7 @@ Because it *clubs* frontend, backend and AI into one language. The logo hides th
 
 ### Where is the source code, and is it open source?
 
-Cluub is MIT-licensed open source. The code lives at [github.com/cluub-lang/cluub](https://github.com/cluub-lang/cluub) and is published to npm as `cluub` and `create-cluub`.
+Cluub is MIT-licensed open source. The code lives at [github.com/cluub-lang/cluub](https://github.com/cluub-lang/cluub) and is published to npm as `@cluub-lang/cluub` (the `cluub` command) and `create-cluub`.
 
 ## The language
 
@@ -92,7 +92,7 @@ Yes, through a `client`: `import slugify from npm "slugify"` plus a typed `exter
 
 ### Does it support databases?
 
-Yes. A store can live in memory, in a JSON file, in SQLite (`saved in sqlite "storage/app.db"`, built into Node 22.13+) or in PostgreSQL (`saved in postgres env.DATABASE_URL`), with no packages to install. Simple `where` conditions run in the database, `index on` and `unique on` add indexes, `transaction` blocks make changes all or nothing, and `upgrade N` blocks update saved rows when a model changes. Services only talk to the store interface (`all`, `get`, `add`, ...), so switching from a JSON file to PostgreSQL is a one-line change. See [store](/reference/store).
+Yes. A store can live in memory, in a JSON file, in SQLite (`saved in sqlite "storage/app.db"`, built into Node 22.13+) in PostgreSQL (`saved in postgres env.DATABASE_URL`), MySQL (`saved in mysql env.MYSQL_URL`) or MongoDB (`saved in mongo env.MONGO_URL`), with no packages to install. Simple `where` conditions run in the database, `index on` and `unique on` add indexes, `transaction` blocks make changes all or nothing, and `upgrade N` blocks update saved rows when a model changes. Services only talk to the store interface (`all`, `get`, `add`, ...), so switching from a JSON file to PostgreSQL is a one-line change. See [store](/reference/store).
 
 ### Does it support authentication?
 
@@ -155,11 +155,11 @@ Claude (`ANTHROPIC_API_KEY`), OpenAI (`OPENAI_API_KEY`), Gemini (`GEMINI_API_KEY
 
 ### Do tests cost money or need a network connection?
 
-No. Tests use a fake AI: a predictable text reply, a valid sample for `as Model`, the first option for `as one of`. They never make network calls. A full template test run takes about 10 ms.
+No. Tests use a fake AI: a predictable text reply, a valid sample for `as Model`, the first option for `as one of`. They never make network calls. A full template test run takes a few tens of milliseconds.
 
 ### Is AI-written code (`cluub make`) safe to merge?
 
-It's compiled before anything is written. Files are only written if the whole project compiles, and the AI gets up to three tries to fix compile errors. Compiling proves structure and names, not intent, so review the diff and run `cluub test` as you would for a human change.
+It's compiled before anything is written. Files are only written if the whole project compiles, and the AI gets up to three tries in all to produce code that compiles. Compiling proves structure and names, not intent, so review the diff and run `cluub test` as you would for a human change.
 
 ## Working with Cluub
 
@@ -180,7 +180,7 @@ Syntax highlighting through the TextMate grammar in `editors/cluub.tmLanguage.js
 
 ### Can I eject to plain JavaScript?
 
-There is no eject command, but `dist/` is already standalone: it contains your compiled app plus a copy of the runtime, and `node dist/start.mjs` runs it with plain Node.js, without the Cluub toolchain. All of it is readable JavaScript with no dependencies (MIT licensed, about 1,000 lines of runtime). You could keep developing that output by hand, but you'd lose the compiler's checks, generated tests and `explain`, and the generated code isn't designed to be edited.
+There is no eject command, but `dist/` is already standalone: it contains your compiled app plus a copy of the runtime, and `node dist/start.mjs` runs it with plain Node.js, without the Cluub toolchain. All of it is readable JavaScript with no dependencies (MIT licensed, about 4,000 lines of runtime). You could keep developing that output by hand, but you'd lose the compiler's checks, generated tests and `explain`, and the generated code isn't designed to be edited.
 
 ### How fast is it?
 
@@ -217,7 +217,7 @@ Yes. Two packages are published: **[`@cluub-lang/cluub`](https://www.npmjs.com/p
 
 ### Where is the documentation hosted?
 
-At **[cluub-lang.github.io](https://cluub-lang.github.io/)**, published free by GitHub Pages and rebuilt automatically on every change to the code. The site is plain static files built with VitePress, so you can also host a copy anywhere (see [Contributing](/contributing#publishing-the-docs-site)). See [Contributing](/contributing#publishing-the-docs-site).
+At **[cluub-lang.github.io](https://cluub-lang.github.io/)**, published free by GitHub Pages and rebuilt automatically on every change to the code. The site is plain static files built with VitePress, so you can also host a copy anywhere (see [Contributing](/contributing#publishing-the-docs-site)).
 
 ### How do I report a bug or contribute?
 

@@ -72,7 +72,7 @@ cluub explain --for qa
 ...
 
 ### Generated tests
-- Ticket: can be created with valid values
+- TicketApi.queue: responds
 ...
 
 ### Edge cases to explore manually
@@ -140,8 +140,10 @@ dist/
     ├── index.html
     └── _cluub/
         ├── app.client.js      # your pages, components and layout
+        ├── pages/             # one file per page, loaded when it's opened
         ├── boot.js
         ├── theme.css
+        ├── themes.css
         ├── compiler/diagnostics.js
         └── runtime/           # the browser side of the runtime (ai, client, core, errors, messages)
 ```
@@ -182,7 +184,7 @@ A few things to know before you put it on a real server:
 - **Errors.** In production, users never see internal details. Unexpected errors return *"Something went wrong on the server."*, and AI problems, such as a missing key or a provider outage, return *"The AI service is not available right now. Please try again."* The details go to the server log:
 
   ```text
-  ✗ TicketApi.importEmail: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.
+  ✗ TicketApi.importEmail: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code. (at services/triage-service.clb:27)
   POST /api/tickets/import 502 5ms
   ```
 

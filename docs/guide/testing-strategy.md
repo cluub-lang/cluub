@@ -125,7 +125,7 @@ Tests never call a real AI provider or outside API. That keeps them free, fast a
 |---|---|
 | `ask ai "..."` | `"AI reply to: "` followed by the first 60 characters of the prompt |
 | `ask ai "..." as Contact` | a valid sample `Contact` built from the model's rules |
-| `ask ai "..." as list of Contact` | an empty list |
+| `ask ai "..." as list of Contact` | a list with one valid sample `Contact` |
 | `ask ai "..." as one of ["bug", "feature"]` | the first option, `"bug"` |
 | any `client` route | `nothing` |
 

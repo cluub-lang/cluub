@@ -266,7 +266,7 @@ layout Main
     footer
       text "© 2026"
 ```
-Components have no state and no dependencies; pages own data (smart page / simple component pattern).
+Components have no dependencies (only their own `state`); pages own data (smart page / simple component pattern).
 
 ### View elements
 Content: `heading`, `subheading`, `text`, `label`, `badge`, `item`, `button`, `link ... to`, `image`,

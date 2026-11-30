@@ -40,13 +40,18 @@ cluub ai remove claude
 ```text
 dist/
 ├── server.js                 # your backend as plain JavaScript
+├── start.mjs                 # runs the app with plain Node: node dist/start.mjs
+├── runtime/…                 # the server runtime (no third-party code)
 └── public/
     ├── index.html
     └── _cluub/
         ├── app.client.js     # your pages and components as plain JavaScript
         ├── app.client.js.map # source map back to the .clb files (lines only after `cluub build`)
+        ├── pages/…           # one file per page, loaded on first visit (apps with more than one page)
+        ├── boot.js
         ├── theme.css
-        └── runtime/…         # the ~1,000-line Cluub runtime (no third-party code)
+        ├── themes.css
+        └── runtime/…         # the ~2,000-line browser runtime (no third-party code)
 ```
 
 Deploy anywhere Node 18+ runs: copy the project and run `cluub start`.
