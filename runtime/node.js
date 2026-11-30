@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -196,7 +196,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
           ? `cluub_session=${r.session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`
           : `cluub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
       }
-      send(res, r.status, r.body);
+      if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
+      else send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
@@ -231,6 +232,20 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     server, port,
     close() { for (const cl of reloadClients) cl.end(); server.closeAllConnections?.(); return new Promise((r) => server.close(r)); },
   };
+}
+
+// A streamed reply (stream ai): plain text pieces as they arrive. The first piece is read before the
+// headers go out, so an error that happens right away still becomes a normal JSON error response.
+async function sendStream(res, stream, onError) {
+  const it = stream[Symbol.asyncIterator]();
+  let first;
+  try { first = await it.next(); }
+  catch (e) { const er = errorResponse(e, 'stream', false); onError(e); send(res, er.status, er.body); return; }
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'x-cluub-stream': '1', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' });
+  if (!first.done) res.write(first.value);
+  try { for (let n = await it.next(); !n.done; n = await it.next()) res.write(n.value); }
+  catch (e) { onError(e); }
+  res.end();
 }
 
 function send(res, status, body) {

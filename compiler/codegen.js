@@ -72,6 +72,7 @@ class Gen {
         }
         return `(await R.ai.ask(${this.expr(e.prompt, cx)}, {${o.join(', ')}}))`;
       }
+      case 'StreamAi': return `R.ai.stream(${this.expr(e.prompt, cx)}, {${[e.using ? `using: ${this.expr(e.using, cx)}` : '', e.system ? `system: ${this.expr(e.system, cx)}` : ''].filter(Boolean).join(', ')}})`;
       case 'Request': return `(await T.request(${S(e.method)}, ${this.expr(e.path, cx)}, ${e.body ? this.expr(e.body, cx) : 'null'}))`;
       case 'Call': return this.call(e, cx);
     }
@@ -143,6 +144,7 @@ class Gen {
       case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
       case 'Return': return `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
       case 'Require': return `${pad}if (!(${E(s.cond)})) throw new R.ValidationError(${E(s.message)});\n`;
+      case 'StreamInto': return `${pad}s.${s.target} = ''; $.touch();\n${pad}for await (const __piece of R.pieces(${E(s.call)})) { s.${s.target} += __piece; $.touch(); }\n`;
       case 'SignIn': return `${pad}R.signIn(${E(s.value)});\n`;
       case 'SignOut': return `${pad}R.signOut();\n`;
       case 'Fail': return `${pad}throw new R.Fail(${E(s.message)}, ${s.status ? E(s.status) : 400});\n`;

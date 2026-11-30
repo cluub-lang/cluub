@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, clbLocation, runInContext, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, runInContext, collect, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -73,7 +73,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
         }
         throw new TestFailure(`Expected this to fail${message ? ` with "${message}"` : ''}, but it succeeded.`, at);
       },
-      request: (method, path, body) => call(method, path, body),
+      request: async (method, path, body) => { const r = await call(method, path, body); return r.stream ? { status: r.status, body: await collect(r.stream) } : r; },
       async render(name) {
         const f = ui();
         const p = clientProg.pages.find((x) => x.name === name);

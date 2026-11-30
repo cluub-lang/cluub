@@ -400,6 +400,15 @@ class Parser {
         this.op(',', 'Write `require condition, "message shown when it is false"`.');
         s.message = this.expr(); this.endLine(); return s;
       }
+      case 'stream': {
+        if (this.isName('ai', 1)) break;
+        this.next();
+        const s = this.node('StreamInto', t, { call: this.expr() });
+        this.word('into', 'Write `stream ChatApi.reply(question) into answer`.');
+        const nt = this.peek();
+        s.target = this.name('a page state name'); s.targetAt = nt;
+        this.endLine(); return s;
+      }
       case 'sign': {
         if (!this.isName('in', 1) && !this.isName('out', 1)) break;
         this.next();
@@ -699,6 +708,20 @@ class Parser {
                   n.tools.push({ dep, action: this.name('an action name'), line: tt.line, col: tt.col, file: this.file });
                 } while (this.eat(','));
               }
+              else break;
+            }
+            return n;
+          }
+          break;
+        case 'stream':
+          if (this.isName('ai', 1)) {
+            this.next(); this.next();
+            const n = this.node('StreamAi', t, { prompt: this.add(), using: null, system: null });
+            for (;;) {
+              if (this.eat('using')) n.using = this.add();
+              else if (this.isName('with') && this.isName('system', 1)) { this.p += 2; n.system = this.add(); }
+              else if (this.isName('as') || this.isOp('->') || (this.isName('with') && this.isName('tools', 1)))
+                this.fail('`stream ai` streams plain text, so it takes only `using` and `with system`.', 'Use `ask ai ... -> Model` for typed answers or tools.');
               else break;
             }
             return n;

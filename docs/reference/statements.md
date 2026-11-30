@@ -187,6 +187,14 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `stream ... into`
+
+```text
+stream Api.route(args) into stateName
+```
+
+Page only. Calls the api and fills the page `state` with its reply piece by piece: it sets the state to `""`, then appends each piece of a [`stream ai`](/reference/ask-ai#streaming-stream-ai) reply as it arrives, redrawing the page each time. A route that returns ordinary JSON arrives as one piece. Errors show as a toast, like any api call.
+
 ## `sign in` / `sign out`
 
 ```text

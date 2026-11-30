@@ -96,6 +96,38 @@ The compiler checks the target, so mistakes are caught before the app runs:
 
 `-> Model` and `as Model` behave the same at runtime; `->` is the typed form and only accepts models. Use `as` for plain values such as `as number` or `as list of text`.
 
+## Streaming: `stream ai`
+
+`stream ai PROMPT [using SPEC] [with system TEXT]` asks the same way as `ask ai`, but the reply arrives in pieces as the model writes it. Return it from a service and an api, and fill page state with `stream ... into`:
+
+```cluub
+service ChatService
+  action reply(question: text) -> text
+    return stream ai "Answer briefly: {question}" with system "You are a helpful assistant"
+
+api ChatApi at "/api/chat"
+  uses ChatService
+  post reply at "/" with question: text
+    return ChatService.reply(question)
+
+page Chat at "/chat"
+  uses ChatApi
+  state question = ""
+  state answer = ""
+  action ask()
+    stream ChatApi.reply(question) into answer
+  view
+    input question, placeholder "Ask anything"
+    button "Ask" on click ask
+    text "{answer}"
+```
+
+* **Server.** An api route that returns a `stream ai` value answers with `Content-Type: text/plain` and the header `x-cluub-stream: 1`, writing each piece as it arrives. Nothing is sent to the provider until the stream is read. An error before the first piece becomes a normal JSON error response; an error later ends the reply early and is logged.
+* **Page.** `stream ChatApi.reply(question) into answer` empties `answer`, then appends each piece and redraws. It only works in a page, into a `state` (**E201**, **E110**). It also accepts an api that returns plain JSON, which arrives as one piece.
+* **Providers.** Claude, OpenAI, Gemini and Ollama streams are all supported, with the same keys and provider rules as `ask ai`.
+* **Plain text only.** `stream ai` takes no `as`, `->` or `with tools`; use `ask ai` for typed answers.
+* **Tests.** Calling the api directly (`ChatApi.reply("hi")`) or with `request` gives the whole text. The fake AI and recorded replies are replayed word by word, so `stream ... into` runs in page tests too; recording saves the full reply.
+
 ## Tools: `with tools`
 
 `with tools` lets the AI call your service actions to look things up or act, then answer:

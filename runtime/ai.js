@@ -76,28 +76,61 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     return json;
   }
 
+  // The HTTP request for one prompt, per provider. stream: ask for the reply in pieces.
+  function requestFor(provider, model, key, prompt, system, stream) {
+    const msgs = [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }];
+    if (provider === 'claude') return { url: 'https://api.anthropic.com/v1/messages', headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21' },
+      body: { model, max_tokens: 16000, ...(system ? { system } : {}), messages: [{ role: 'user', content: prompt }], ...(stream ? { stream: true } : {}) } };
+    if (provider === 'openai') return { url: 'https://api.openai.com/v1/chat/completions', headers: { authorization: `Bearer ${key}` }, body: { model, messages: msgs, ...(stream ? { stream: true } : {}) } };
+    if (provider === 'gemini') return { url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`, headers: { 'x-goog-api-key': key },
+      body: { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents: [{ role: 'user', parts: [{ text: prompt }] }] } };
+    return { url: `${env.OLLAMA_HOST || 'http://localhost:11434'}/api/chat`, headers: {}, body: { model, stream: !!stream, messages: msgs } };
+  }
+
   async function complete(prompt, system, using) {
     const { provider, model, key } = pick(using);
+    const rq = requestFor(provider, model, key, prompt, system, false);
+    const j = await post(rq.url, rq.headers, rq.body, provider);
     if (provider === 'claude') {
-      const j = await post('https://api.anthropic.com/v1/messages',
-        { 'x-api-key': key, 'anthropic-version': '2026-10-21' },
-        { model, max_tokens: 16000, ...(system ? { system } : {}), messages: [{ role: 'user', content: prompt }] }, provider);
       if (j.stop_reason === 'refusal') throw new AIError(`Claude declined this request${j.stop_details?.explanation ? `: ${j.stop_details.explanation}` : '.'}`);
       return (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     }
-    if (provider === 'openai') {
-      const j = await post('https://api.openai.com/v1/chat/completions', { authorization: `Bearer ${key}` },
-        { model, messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] }, provider);
-      return j.choices?.[0]?.message?.content ?? '';
-    }
-    if (provider === 'gemini') {
-      const j = await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key },
-        { ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents: [{ role: 'user', parts: [{ text: prompt }] }] }, provider);
-      return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-    }
-    const base = env.OLLAMA_HOST || 'http://localhost:11434';
-    const j = await post(`${base}/api/chat`, {}, { model, stream: false, messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] }, provider);
+    if (provider === 'openai') return j.choices?.[0]?.message?.content ?? '';
+    if (provider === 'gemini') return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
     return j.message?.content ?? '';
+  }
+
+  // The reply in pieces as the provider sends them (SSE for Claude, OpenAI and Gemini; NDJSON for Ollama).
+  async function* streamComplete(prompt, system, using) {
+    const { provider, model, key } = pick(using);
+    const rq = requestFor(provider, model, key, prompt, system, true);
+    let res;
+    try { res = await doFetch(rq.url, { method: 'POST', headers: { 'content-type': 'application/json', ...rq.headers }, body: JSON.stringify(rq.body), signal: AbortSignal.timeout?.(120000) }); }
+    catch (e) { throw new AIError(provider === 'ollama' ? `Could not reach Ollama at ${env.OLLAMA_HOST || 'http://localhost:11434'}. Start it with \`ollama serve\`, or set CLUUB_AI=claude in .env.` : `Could not reach ${provider}: ${e.message}`); }
+    if (!res.ok) {
+      const text = await res.text();
+      let json; try { json = JSON.parse(text); } catch { json = null; }
+      const detail = json?.error?.message || json?.error || text.slice(0, 200);
+      throw new AIError(`${provider} returned ${res.status}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}.${res.status === 401 ? ' Check that your API key is correct.' : res.status === 429 ? ' You hit a rate limit; wait a moment and try again.' : ''}`);
+    }
+    const piece = (j) => (provider === 'claude' ? (j.type === 'content_block_delta' && j.delta?.type === 'text_delta' ? j.delta.text : j.type === 'error' ? (() => { throw new AIError(`claude stream failed: ${j.error?.message || 'unknown error'}`); })() : '')
+      : provider === 'openai' ? j.choices?.[0]?.delta?.content || ''
+      : provider === 'gemini' ? (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('')
+      : j.message?.content || '');
+    const decoder = new TextDecoder();
+    let buf = '';
+    for await (const bytes of res.body) {
+      buf += decoder.decode(bytes, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        let line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (provider !== 'ollama') { if (!line.startsWith('data:')) continue; line = line.slice(5).trim(); }
+        if (!line || line === '[DONE]') continue;
+        let j; try { j = JSON.parse(line); } catch { continue; }
+        const text = piece(j);
+        if (text) yield text;
+      }
+    }
   }
 
   // One reply for one prompt: a recording, else null in fake mode, else the provider.
@@ -110,8 +143,24 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     return reply;
   }
 
+  // A recording or the fake AI, replayed word by word so streaming code paths run in tests too.
+  async function* words(text) { for (const w of String(text).match(/\S+\s*|\s+/g) || []) yield w; }
+  async function* streamReply(prompt, opts) {
+    const hit = replies?.find((r) => r.prompt === prompt && (r.system || null) === (opts.system || null));
+    if (hit) { yield* words(hit.reply); return; }
+    if (fake) { yield* words(`AI reply to: ${prompt.slice(0, 60)}`); return; }
+    let full = '';
+    for await (const piece of streamComplete(prompt, opts.system, opts.using)) { full += piece; yield piece; }
+    onReply?.({ prompt, ...(opts.system ? { system: opts.system } : {}), reply: full });
+  }
+
   return {
     fake,
+    // `stream ai`: an async iterable of text pieces. Nothing is sent until someone reads it.
+    stream(prompt, opts = {}) {
+      prompt = String(prompt ?? '');
+      return { cluubStream: true, [Symbol.asyncIterator]: () => streamReply(prompt, opts)[Symbol.asyncIterator]() };
+    },
     async ask(prompt, opts = {}, models = {}) {
       prompt = String(prompt ?? '');
       if (opts.tools?.length) return askWithTools(prompt, opts, models, answer);

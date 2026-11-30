@@ -317,6 +317,37 @@ test "passwords"
   expect checkPassword("s3cret", hash)
   expect not checkPassword("other", hash)
 `,
+  'stream ai: api streams, page fills state piece by piece': `service ChatService
+  action reply(question: text) -> text
+    return stream ai "Answer briefly: {question}"
+
+api ChatApi at "/api/chat"
+  uses ChatService
+  post reply at "/" with question: text
+    return ChatService.reply(question)
+
+page Home at "/"
+  uses ChatApi
+  state question = "hi"
+  state answer = ""
+  action ask()
+    stream ChatApi.reply(question) into answer
+  view
+    button "Ask" on click ask
+    text "{answer}"
+
+test "the api returns the whole text when called directly"
+  expect ChatApi.reply("hi") is "AI reply to: Answer briefly: hi"
+
+test "request collects the stream"
+  let r = request post "/api/chat" with {question: "hi"}
+  expect r.body has "Answer briefly"
+
+test "the page shows the streamed answer"
+  render Home
+  click "Ask"
+  expect screen has "AI reply to: Answer briefly: hi"
+`,
   'generated button test survives navigation': `page Home at "/"
   action next()
     go to "/other"
@@ -362,6 +393,8 @@ page Home at "/"
   'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
   'E122: AI tool that is a store': ['E122', 'model Item\n  name: text\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a() -> text\n    return ask ai "x" with tools Items.all\n'],
   'E106: AI tool service not in uses': ['E106', 'service T\n  action b() -> text\n    return "b"\n\nservice S\n  action a() -> text\n    return ask ai "x" with tools T.b\n'],
+  'E204: stream ai in a page': ['E204', 'page Home at "/"\n  action a()\n    let x = stream ai "hi"\n  view\n    text "x"\n'],
+  'E110: stream into an unknown state': ['E110', 'api A at "/api/a"\n  get one at "/"\n    return "x"\n\npage Home at "/"\n  uses A\n  action a()\n    stream A.one() into answer\n  view\n    text "x"\n'],
   'E203: uses inside a component': ['E203', 'component Card\n  uses Something\n  view\n    text "x"\n'],
   'W107: layout without slot': ['W107', 'layout Main\n  view\n    header\n      text "x"\n'],
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
@@ -592,6 +625,46 @@ test "npm functions"
     const b = await check('service S\n  action a() -> text\n    return "mine"\n\napi H at "/health"\n  uses S\n  get one at "/"\n    return S.a()\n');
     fsm.rmSync(dir, { recursive: true, force: true });
     (a.status === 'ok' && b === 'mine') ? ok('/health answers ok; an api route at /health wins') : bad('/health answers ok; an api route at /health wins', JSON.stringify([a, b]));
+  }
+  // Streaming: provider stream formats are parsed, recorded, and served as chunked text by the server.
+  {
+    const { createAI } = await import('../runtime/ai.js');
+    const body = (lines) => new Response(new ReadableStream({ start(c) { for (const l of lines) c.enqueue(new TextEncoder().encode(l)); c.close(); } }), { status: 200 });
+    const formats = {
+      claude: ['event: message_start\ndata: {"type":"message_start"}\n\n', 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}\n\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}\n\n'],
+      openai: ['data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n', 'data: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n'],
+      gemini: ['data: {"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}\n\n', 'data: {"candidates":[{"content":{"parts":[{"text":"lo"}]}}]}\n\n'],
+      ollama: ['{"message":{"content":"Hel"},"done":false}\n{"message":{"con', 'tent":"lo"},"done":false}\n{"done":true}\n'],
+    };
+    const env = { ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k', GEMINI_API_KEY: 'k' };
+    const got = {};
+    for (const [provider, lines] of Object.entries(formats)) {
+      const recorded = [];
+      const ai = createAI({ env, fetchImpl: async () => body(lines), onReply: (x) => recorded.push(x) });
+      const pieces = [];
+      for await (const p of ai.stream('hi', { using: provider })) pieces.push(p);
+      got[provider] = pieces.join('|') + (recorded[0]?.reply === 'Hello' ? '' : ' (not recorded)');
+    }
+    Object.values(got).every((v) => v === 'Hel|lo') ? ok('stream ai parses Claude, OpenAI, Gemini and Ollama streams') : bad('stream ai parses Claude, OpenAI, Gemini and Ollama streams', JSON.stringify(got));
+
+    const http = await import('node:http'), fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const fakeOllama = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/x-ndjson' }); res.write('{"message":{"content":"one "}}\n'); setTimeout(() => { res.end('{"message":{"content":"two"}}\n{"done":true}\n'); }, 30); });
+    await new Promise((r) => fakeOllama.listen(0, r));
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-stream-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), 'x');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'service S\n  action r(q: text) -> text\n    return stream ai q\n\napi A at "/api/a"\n  uses S\n  post r at "/" with q: text\n    return S.r(q)\n' }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_AI=ollama\nOLLAMA_HOST=http://127.0.0.1:${fakeOllama.address().port}\n`);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    try {
+      const res = await fetch(`http://127.0.0.1:${srv.server.address().port}/api/a`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"q":"hi"}' });
+      const chunks = [];
+      for await (const b of res.body) chunks.push(new TextDecoder().decode(b));
+      (res.headers.get('x-cluub-stream') === '1' && chunks.join('') === 'one two' && chunks.length >= 2)
+        ? ok('the server streams stream ai replies as chunked text') : bad('the server streams stream ai replies as chunked text', JSON.stringify({ h: res.headers.get('x-cluub-stream'), chunks }));
+    } finally { await srv.close(); fakeOllama.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // AI tools: the AI calls service actions through the JSON protocol; arguments are validated; fake AI skips tools.
   {

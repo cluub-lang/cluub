@@ -133,6 +133,7 @@ console.log(\`Running at http://localhost:\${srv.port}\`);
 import program from '/_cluub/app.client.js';
 const request = async (method, url, body, extra = {}) => {
   const res = await fetch(url, { method, headers: { ...extra, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (res.headers.get('x-cluub-stream')) return { status: res.status, stream: (async function* () { const d = new TextDecoder(); for await (const b of res.body) yield d.decode(b, { stream: true }); })() };
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };

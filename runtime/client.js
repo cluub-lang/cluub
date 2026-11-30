@@ -112,7 +112,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         if (q.toString()) url += `?${q}`;
         const res = await request(r.method, url, body, aiKeyHeaders());
         if (res.status >= 400) throw new ApiError(res.body?.error?.message || `Request failed (${res.status})`, res.status, res.body);
-        return res.body;
+        return res.stream || res.body; // a streamed reply (stream ai) is an async iterable of text pieces
       };
     }
   }

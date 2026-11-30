@@ -388,6 +388,12 @@ class Checker {
       case 'Return': if (s.value) this.expr(s.value, ctx, scopes); break;
       case 'Require': this.expr(s.cond, ctx, scopes); this.expr(s.message, ctx, scopes); break;
       case 'Fail': this.expr(s.message, ctx, scopes); if (s.status) this.expr(s.status, ctx, scopes); break;
+      case 'StreamInto':
+        if (ctx.kind !== 'Page') this.err('E201', '`stream ... into` fills page state, so it only works in a page.', 'In a service or api, return the `stream ai` value instead.', s);
+        else if (!ctx.states.has(s.target)) this.err('E110', `"${s.target}" is not a state of this page.`, `Declare it first: \`state ${s.target} = ""\`.`, s.targetAt, s.target.length);
+        else ctx.usedStates.add(s.target);
+        this.expr(s.call, ctx, scopes);
+        break;
       case 'SignIn': case 'SignOut':
         if (UI.includes(ctx.kind)) this.err('E205', `\`sign ${s.kind === 'SignIn' ? 'in' : 'out'}\` only works on the server, not in the UI.`, 'Call an api route that signs the user in or out.', s);
         if (s.value) this.expr(s.value, ctx, scopes);
@@ -440,6 +446,12 @@ class Checker {
         ctx.inLambda--;
         return;
       }
+      case 'StreamAi':
+        if (UI.includes(ctx.kind)) this.err('E204', 'AI can only be called from a service, not from the UI.', 'Return `stream ai ...` from a service, call it through an api, and use `stream Api.route(...) into state` in the page.', e);
+        this.expr(e.prompt, ctx, scopes);
+        if (e.using) this.expr(e.using, ctx, scopes);
+        if (e.system) this.expr(e.system, ctx, scopes);
+        return;
       case 'AskAi':
         if (UI.includes(ctx.kind)) this.err('E204', 'AI can only be called from a service, not from the UI.',
           'Move this into a service action and call it through an api. This keeps your AI keys secret and your UI simple.', e);

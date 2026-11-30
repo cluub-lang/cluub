@@ -33,6 +33,34 @@ service LeadService
 
 Cluub tells the AI the exact JSON shape, parses the reply, **validates it with the model's rules**, and retries up to twice, feeding back the exact error, if it doesn't match. You get a real `Contact` or a precise `AIError`. `-> list of Contact` works too, and the compiler rejects `->` with anything that is not a model (E118). `as Contact` is the older spelling and behaves the same.
 
+## Streaming replies
+
+For chat-style features, `stream ai` sends the answer to the page as the model writes it:
+
+```cluub
+service ChatService
+  action reply(question: text) -> text
+    return stream ai "Answer briefly: {question}" with system "You are a helpful assistant"
+
+api ChatApi at "/api/chat"
+  uses ChatService
+  post reply at "/" with question: text
+    return ChatService.reply(question)
+
+page Chat at "/chat"
+  uses ChatApi
+  state question = ""
+  state answer = ""
+  action ask()
+    stream ChatApi.reply(question) into answer
+  view
+    input question, placeholder "Ask anything"
+    button "Ask" on click ask
+    text "{answer}"
+```
+
+See [Streaming](/reference/ask-ai#streaming-stream-ai).
+
 ## Tools: the AI calls your actions
 
 ```cluub

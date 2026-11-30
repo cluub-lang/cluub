@@ -13,6 +13,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Enforced folder structure, layer rules, naming rules | ✅ |
 | `ask ai`, typed `-> Model` with validated retries, `as one of`; Claude, OpenAI, Gemini, Ollama | ✅ (verified offline with the fake AI; live provider calls not yet tested end to end) |
 | AI tools: `ask ai ... with tools Service.action` | ✅ |
+| Streaming AI: `stream ai`, `stream Api.route(...) into state` | ✅ |
 | Sign-in: password hashing, signed sessions, `for signed in` / `for role` api guards | ✅ |
 | Recorded AI replies for deterministic tests (`cluub test --record-ai`) | ✅ |
 | npm packages in clients with typed `extern` functions | ✅ |
@@ -68,7 +69,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 21. Performance: clustering, caching, streaming AI replies, websockets, background jobs and scheduled tasks.
 
 ### AI
-22. AI tools with typed, permissioned access to service actions are done (`with tools`); next streaming replies in the UI and usage and cost limits per user key.
+22. AI tools (`with tools`) and streaming replies in the UI (`stream ai`, `stream ... into`) are done; next usage and cost limits per user key.
 
 
 ### Speed

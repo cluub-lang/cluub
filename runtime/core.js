@@ -322,7 +322,7 @@ export function makeR(extra = {}) {
   const R = {
     h: (tag, props, children) => ({ tag, props: props || {}, children }),
     B, __t, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed,
-    Model, ValidationError, Fail, toError, env: {}, models: {},
+    Model, ValidationError, Fail, toError, pieces, env: {}, models: {},
     log: (...a) => console.log('[log]', ...a.map((x) => (typeof x === 'object' ? JSON.stringify(x) : x))),
     ...extra,
   };
@@ -341,6 +341,16 @@ export function instantiate(code, R) {
   const prog = new Function('R', `${code}\n//# sourceURL=${name}`)(R);
   R.models = prog.models;
   return prog;
+}
+
+// ---------- streams (`stream ai`) ----------
+export const isStream = (v) => !!v && typeof v === 'object' && typeof v[Symbol.asyncIterator] === 'function';
+export async function collect(stream) { let out = ''; for await (const piece of stream) out += piece; return out; }
+// Text pieces of an api reply: a stream yields its pieces, any other value is one piece.
+export async function* pieces(v) {
+  v = await v;
+  if (isStream(v)) { for await (const piece of v) yield String(piece); }
+  else if (v !== null && v !== undefined) yield __t(v);
 }
 
 // "services/order-service.clb:12" for an error thrown by generated code, or null.
@@ -389,6 +399,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const d = {};
         for (const u of api.uses) d[u] = get(u);
         const result = await r.handler(d, args);
+        if (isStream(result)) return collect(result); // called directly (tests): the whole text
         return result === undefined ? null : JSON.parse(JSON.stringify(result ?? null));
       };
       return (deps[name] = facade);
@@ -424,7 +435,8 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const d = {};
         for (const u of r.api.uses) d[u] = get(u);
         const result = await ctxProvider.run(ctx, () => r.handler(d, args));
-        const out = { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
+        const out = isStream(result) ? { status: 200, stream: result }
+          : { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
         // `sign in` / `sign out` ran: hand the new cookie value (or null to clear it) to the server.
         if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
         return out;
@@ -468,6 +480,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
     return validateValue(p.name, { type: p.type }, v, R.models);
   })) });
   R.ai = { ask: (p, o) => ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models) };
+  R.ai.stream = (p, o) => ai.stream(p, o);
   R.authSecret = env.CLUUB_SECRET || null;
   R.user = () => requestContext()?.user || null;
   R.signIn = (who) => {
