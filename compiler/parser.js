@@ -7,7 +7,7 @@ const NPM_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/[\w.~-]+)*$/;
 
 export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'theme', 'test'];
 export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select', 'upload',
-  'table', 'chart', 'date', 'autocomplete', 'field', 'fields'];
+  'table', 'chart', 'date', 'autocomplete', 'combobox', 'field', 'fields'];
 export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form', 'modal', 'drawer', 'tabs', 'tab', 'menu'];
 export const VOID_TAGS = ['divider', 'spinner', 'aikey'];
 export const ALL_TAGS = [...CONTENT_TAGS, ...CONTAINER_TAGS, ...VOID_TAGS];

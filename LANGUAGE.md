@@ -160,9 +160,10 @@ page Account at "/account" for signed in else go to "/login"
 ### UI kit (view elements)
 ```
 table orders, columns ["item", "total"], pageSize 10, search, label "Orders"   # sort by clicking a heading
-chart totals, type "line", label "Sales"          # numbers or {label, value}; bars by default
+chart totals, type "line", label "Sales"          # numbers or {label, value}; bar (default), hbar, line, area, pie, donut
 date due, min "2026-01-01"                         # bound to a state
-autocomplete city, options cities                  # suggestions while typing
+autocomplete city, options cities                  # suggestions while typing (any text allowed)
+combobox city, options cities                      # its own list; the state is always one of the options
 field item, label "Item"                           # shows the api's validation error for `item`
 fields draft, type Signup                          # a whole form: one input per model field (state draft = {})
 modal editing, label "New order"                   # shown while `editing` is yes; drawer works the same

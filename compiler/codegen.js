@@ -440,7 +440,7 @@ class Gen {
 
   element(n, cx, ind) {
     if (n.tag === 'aikey') return '$.aiKeyForm()';
-    if (['table', 'chart', 'date', 'autocomplete', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu'].includes(n.tag)) return this.kit(n, cx, ind);
+    if (['table', 'chart', 'date', 'autocomplete', 'combobox', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu'].includes(n.tag)) return this.kit(n, cx, ind);
     const P = {};
     const prop = (name) => n.props.find((p) => p.name === name);
     const classes = [];

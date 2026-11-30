@@ -942,6 +942,27 @@ test "named slots go to their place"
   expect screen has "Body 2"
   expect screen has "No actions here"
 `,
+  'charts of every type and a combobox': `page Stats at "/stats"
+  state sales = [{label: "Mon", value: 3}, {label: "Tue", value: 5}, {label: "Wed", value: 2}]
+  state city = "Bern"
+  state cities = ["Berlin", "Bern", "Boston"]
+  view
+    chart sales, type "pie", label "Share"
+    chart sales, type "donut"
+    chart sales, type "area"
+    chart sales, type "hbar"
+    combobox city, options cities, label "City"
+    text "Picked {city}"
+
+test "charts and combobox"
+  render Stats
+  expect screen has "Mon: 3 (30%)"
+  expect screen has "Tue: 5 (50%)"
+  expect screen has "Picked Bern"
+  type "bos" into "City"
+  click "Boston"
+  expect screen has "Picked Boston"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -1116,6 +1137,7 @@ page Home at "/"
   'E114: fields without a model': ['E114', 'page P at "/"\n  state d = {}\n  view\n    fields d\n'],
   'E114: filling a slot the component lacks': ['E114', 'component C\n  view\n    slot\n\npage P at "/"\n  view\n    C\n      slot footer\n        text "x"\n'],
   'E013: named slot in a layout': ['E013', 'layout L\n  view\n    slot side\n    slot\n'],
+  'E114: unknown chart type': ['E114', 'page P at "/"\n  view\n    chart [1, 2], type "pi"\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1797,6 +1819,33 @@ test "npm functions"
     const err = find((n) => n.props.class === 'cluub-field-error');
     res.fieldError = !!input && !!err && input.props['aria-describedby'] === err.props.id && JSON.stringify(err.children).includes('Item is too long');
     Object.values(res).every(Boolean) ? ok('UI kit: ARIA roles, chart summary, field errors tied to inputs') : bad('UI kit: ARIA roles, chart summary, field errors tied to inputs', JSON.stringify(res));
+  }
+  // Charts draw the right marks per type; the combobox follows the ARIA combobox pattern with the keyboard.
+  {
+    const { createFrontend, makeR, instantiate, h, findNode } = await import('../runtime/client.js');
+    const src = 'page P at "/"\n  state data = [1, 3]\n  state pick = nothing\n  state opts = ["Apple", "Apricot", "Banana"]\n  view\n    chart data, type "donut"\n    chart data, type "hbar"\n    chart data, type "area"\n    combobox pick, options opts, label "Fruit"\n    text "Got {pick}"\n';
+    const r = compile({ 'main.clb': src });
+    const R = makeR({ h });
+    const fe = createFrontend(instantiate(r.client, R), { headless: true, request: async () => ({ status: 200, body: null }) });
+    fe.start('/');
+    await fe.settle();
+    const all = (fn, nodes = fe.tree, out = []) => { for (const n of nodes) { if (n && n.tag) { if (fn(n)) out.push(n); all(fn, n.children, out); } } return out; };
+    const res = {};
+    const donut = all((n) => n.tag === 'circle' && n.props['stroke-dasharray']);
+    res.donut = donut.length === 2 && donut[1].props['stroke-dashoffset'] !== '0' && /^78\.5/.test(donut[0].props['stroke-dasharray']);
+    res.hbar = all((n) => n.tag === 'svg' && n.props.class === 'cluub-chart-is-hbar').length === 1 && all((n) => n.tag === 'rect').length === 2;
+    res.area = all((n) => n.tag === 'polygon').length === 1;
+    const input = () => findNode(fe.tree, (n) => n.props.role === 'combobox');
+    input().props.oninput({ target: { value: 'ap' } });
+    await fe.settle();
+    res.filtered = all((n) => n.props.role === 'option').length === 2 && input().props['aria-expanded'] === 'true' && input().props['aria-activedescendant']?.endsWith('-o0');
+    input().props.onkeydown({ key: 'ArrowDown' });
+    await fe.settle();
+    res.active = input().props['aria-activedescendant']?.endsWith('-o1') && all((n) => n.props.role === 'option' && n.props['aria-selected'] === 'true')[0]?.children[0]?.text === 'Apricot';
+    input().props.onkeydown({ key: 'Enter' });
+    await fe.settle();
+    res.picked = JSON.stringify(fe.tree).includes('Got Apricot') && input().props['aria-expanded'] === 'false' && input().props.value === 'Apricot';
+    Object.values(res).every(Boolean) ? ok('charts and combobox: marks per type, ARIA combobox with keyboard') : bad('charts and combobox: marks per type, ARIA combobox with keyboard', JSON.stringify(res));
   }
   // Code splitting: the build's main bundle has no page code; each page loads from its own module.
   {

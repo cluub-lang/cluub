@@ -30,6 +30,7 @@ Each line is a token and a fixed text value (**E129** for an unknown token or a 
 | `danger`, `success` | `style danger`, error toasts; success badges | orange-brown, green |
 | `radius`, `gap` | corner radius, and the spacing unit used by rows, grids and utility classes | `10px`, `12px` |
 | `font` | the font family | the system font |
+| (CSS) `--chart-1` … `--chart-6` | the colours of chart series (pie and donut slices); `--chart-1` follows `primary` | colour-blind-safe set |
 | `mode` | `"light"` or `"dark"`: tells the browser which way scroll bars and form controls should look | follows the system |
 
 Tokens you leave out keep the default theme's value, including its automatic dark mode.

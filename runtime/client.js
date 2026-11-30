@@ -141,16 +141,84 @@ export function uiKit($, { headless, focus }) {
     // chart sales, type "line", label "Sales per month": numbers, or {label, value} items
     chart(data, o) {
       const items = (Array.isArray(data) ? data : []).map((d, i) => (typeof d === 'object' && d ? { label: String(d.label ?? d.name ?? i + 1), value: Number(d.value ?? d.count ?? d.total) || 0 } : { label: String(i + 1), value: Number(d) || 0 }));
-      const W = 320, H = 160, pad = 20, max = Math.max(1, ...items.map((d) => d.value));
-      const x = (i) => pad + (items.length > 1 ? (i * (W - 2 * pad)) / (items.length - 1) : (W - 2 * pad) / 2);
-      const y = (v) => H - pad - (v / max) * (H - 2 * pad);
+      const type = ['hbar', 'line', 'area', 'pie', 'donut'].includes(o.type) ? o.type : 'bar';
       const summary = `${o.label || 'Chart'}: ${items.map((d) => `${d.label} ${d.value}`).join(', ')}`;
-      const marks = o.type === 'line'
-        ? [h('polyline', { points: items.map((d, i) => `${x(i)},${y(d.value)}`).join(' '), fill: 'none', class: 'cluub-chart-line' }, [])]
-        : items.map((d, i) => { const bw = Math.max(4, (W - 2 * pad) / Math.max(1, items.length) - 6); const bx = pad + i * ((W - 2 * pad) / Math.max(1, items.length)) + 3; return h('rect', { x: String(bx), y: String(y(d.value)), width: String(bw), height: String(H - pad - y(d.value)), class: 'cluub-chart-bar' }, [h('title', {}, [`${d.label}: ${d.value}`])]); });
+      const tip = (d) => h('title', {}, [`${d.label}: ${d.value}`]);
+      const n = Math.max(1, items.length);
+      const color = (i) => `cluub-chart-c${i % 6}`;
+      let W = 320, H = 180, marks = [], legend = null;
+      if (type === 'pie' || type === 'donut') {
+        // Each slice is a circle outline showing only its share (stroke-dasharray), starting at the top.
+        const total = items.reduce((t, d) => t + Math.max(0, d.value), 0) || 1;
+        const r = type === 'donut' ? 50 : 35, width = type === 'donut' ? 26 : 70, C = 2 * Math.PI * r;
+        let start = 0;
+        W = 180; H = 180;
+        marks = items.map((d, i) => {
+          const share = Math.max(0, d.value) / total;
+          const el = h('circle', { cx: '90', cy: '90', r: String(r), fill: 'none', 'stroke-width': String(width), class: color(i),
+            'stroke-dasharray': `${share * C} ${C}`, 'stroke-dashoffset': String(-start * C), transform: 'rotate(-90 90 90)' }, [tip(d)]);
+          start += share;
+          return el;
+        });
+        legend = h('ul', { class: 'cluub-chart-legend' }, items.map((d, i) => h('li', {}, [h('span', { class: `cluub-swatch ${color(i)}` }, []), `${d.label}: ${d.value} (${Math.round((Math.max(0, d.value) / total) * 100)}%)`])));
+      } else if (type === 'hbar') {
+        const max = Math.max(1, ...items.map((d) => d.value)), left = 80, rowH = 26;
+        H = n * rowH + 10;
+        marks = items.flatMap((d, i) => {
+          const w = Math.max(0, (d.value / max) * (W - left - 40));
+          return [h('text', { x: String(left - 6), y: String(i * rowH + 22), 'text-anchor': 'end', class: 'cluub-chart-label' }, [d.label.slice(0, 12)]),
+            h('rect', { x: String(left), y: String(i * rowH + 8), width: String(w), height: String(rowH - 8), class: 'cluub-chart-bar' }, [tip(d)]),
+            h('text', { x: String(left + w + 4), y: String(i * rowH + 22), class: 'cluub-chart-label' }, [String(d.value)])];
+        });
+      } else {
+        const pad = 20, bottom = 22, max = Math.max(1, ...items.map((d) => d.value));
+        const y = (v) => H - bottom - (Math.max(0, v) / max) * (H - bottom - pad);
+        const slot = (W - 2 * pad) / n;
+        const cxOf = (i) => (type === 'bar' ? pad + i * slot + slot / 2 : pad + (n > 1 ? (i * (W - 2 * pad)) / (n - 1) : (W - 2 * pad) / 2));
+        if (type === 'bar') marks = items.map((d, i) => h('rect', { x: String(pad + i * slot + 3), y: String(y(d.value)), width: String(Math.max(4, slot - 6)), height: String(H - bottom - y(d.value)), class: 'cluub-chart-bar' }, [tip(d)]));
+        else {
+          const pts = items.map((d, i) => `${cxOf(i)},${y(d.value)}`);
+          if (type === 'area') marks.push(h('polygon', { points: [`${cxOf(0)},${H - bottom}`, ...pts, `${cxOf(n - 1)},${H - bottom}`].join(' '), class: 'cluub-chart-area' }, []));
+          marks.push(h('polyline', { points: pts.join(' '), fill: 'none', class: 'cluub-chart-line' }, []));
+          marks.push(...items.map((d, i) => h('circle', { cx: String(cxOf(i)), cy: String(y(d.value)), r: '3', class: 'cluub-chart-dot' }, [tip(d)])));
+        }
+        // Labels under the points or bars, when they fit.
+        if (n <= 12) marks.push(...items.map((d, i) => h('text', { x: String(cxOf(i)), y: String(H - 6), 'text-anchor': 'middle', class: 'cluub-chart-label' }, [d.label.slice(0, 8)])));
+      }
       return [h('figure', { class: cls('cluub-chart', o) }, [
-        h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': summary }, marks),
+        h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': summary, class: `cluub-chart-is-${type}` }, marks),
+        legend,
         o.label ? h('figcaption', {}, [String(o.label)]) : null,
+      ].filter(Boolean))];
+    },
+
+    // combobox city, options cities: pick one option from a list that filters as you type
+    combobox(value, o) {
+      const opts = Array.isArray(o.options) ? o.options : [];
+      const st = $.local(o.key, () => ({ id: `cluub-cb-${++kitIds}`, text: null, open: false, active: 0 }));
+      const shown = st.text === null ? cellText(value) : st.text;
+      const q = (st.text || '').toLowerCase();
+      const list = st.text === null ? opts : opts.filter((x) => cellText(x).toLowerCase().includes(q));
+      const active = Math.min(st.active, Math.max(0, list.length - 1));
+      const pick = (x) => { st.text = null; st.open = false; st.active = 0; o.set?.(x); };
+      const key = (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault?.(); st.open = true; st.active = Math.min(active + 1, list.length - 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault?.(); st.active = Math.max(active - 1, 0); }
+        else if (e.key === 'Enter' && st.open && list[active] !== undefined) { e.preventDefault?.(); pick(list[active]); }
+        else if (e.key === 'Escape') { st.open = false; st.text = null; }
+      };
+      return [h('div', { class: cls('cluub-combobox', o) }, [
+        h('input', { type: 'text', role: 'combobox', id: st.id, value: shown, placeholder: o.placeholder || o.label, 'aria-label': o.label || 'Choose', autocomplete: 'off',
+          'aria-expanded': st.open ? 'true' : 'false', 'aria-controls': `${st.id}-list`, 'aria-autocomplete': 'list',
+          'aria-activedescendant': st.open && list.length ? `${st.id}-o${active}` : null,
+          oninput: (e) => { st.text = e.target.value; st.open = true; st.active = 0; },
+          onfocus: () => { st.open = true; },
+          onblur: () => setTimeout(() => { st.open = false; st.text = null; }, 150), // keep what was picked, drop half-typed text
+          onkeydown: key }, []),
+        st.open ? h('div', { role: 'listbox', id: `${st.id}-list`, 'aria-label': o.label || 'Options' },
+          list.length ? list.map((x, i) => h('button', { type: 'button', role: 'option', id: `${st.id}-o${i}`, tabindex: '-1', 'aria-selected': i === active ? 'true' : 'false',
+            onmousedown: (e) => e.preventDefault?.(), onclick: () => pick(x) }, [cellText(x)]))
+            : [h('p', { class: 'cluub-empty' }, ['No matches'])]) : null,
       ].filter(Boolean))];
     },
 

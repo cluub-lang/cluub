@@ -31,6 +31,7 @@ const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.tes
 // Design tokens and the CSS variables they set.
 export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
   primary: '--primary', primaryText: '--primary-text', danger: '--danger', success: '--success', radius: '--radius', gap: '--gap', font: '--font', mode: 'color-scheme' };
+export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme'];
@@ -784,7 +785,12 @@ class Checker {
           if (!(t?.kind === 'Name' && this.decls.get(t.name)?.kind === 'Model'))
             this.err('E114', '`fields` needs the model to draw, like `fields draft, type Order`.', 'Name a model with `type`.', t || n);
         }
-        if (['modal', 'drawer', 'date', 'autocomplete', 'field', 'fields'].includes(n.tag)) {
+        if (n.tag === 'chart') {
+          const t = n.props.find((p) => p.name === 'type')?.value;
+          const text = t?.kind === 'Str' && t.parts.every((p) => p.text !== undefined) ? t.parts.map((p) => p.text).join('') : null;
+          if (text !== null && !CHART_TYPES.includes(text)) { const s = suggest(text, CHART_TYPES); this.err('E114', `"${text}" is not a chart type.`, s ? `Did you mean "${s}"?` : `Types: ${CHART_TYPES.join(', ')}.`, t); }
+        }
+        if (['modal', 'drawer', 'date', 'autocomplete', 'combobox', 'field', 'fields'].includes(n.tag)) {
           let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
           if (!n.arg || root?.kind !== 'Name' || root.ref?.kind !== 'state')
             this.err('E112', `\`${n.tag}\` must be bound to a state, like \`${n.tag} ${n.tag === 'modal' || n.tag === 'drawer' ? 'editing' : 'due'}\`.`, n.tag === 'modal' || n.tag === 'drawer' ? 'Declare `state editing = false`; the modal shows while it is true.' : 'Declare the state on the page or component.', n.arg || n);

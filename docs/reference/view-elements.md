@@ -52,9 +52,10 @@ These take an optional primary argument, which becomes their text (or value, for
 | `image` | `<img src="...">` | image URL | Use `alt`. Children are ignored. |
 | `upload` | `<input type="file">` | a page state | Uploads the chosen file and keeps it in the state. See [`upload`](#upload). |
 | `table` | `<table>` with sorting, search and pages | a list | See [UI kit](#ui-kit). |
-| `chart` | an SVG bar or line chart | a list of numbers or `{label, value}` | See [UI kit](#ui-kit). |
+| `chart` | an SVG chart: bars, horizontal bars, line, area, pie or donut | a list of numbers or `{label, value}` | See [UI kit](#ui-kit). |
 | `date` | `<input type="date">` | a state | See [UI kit](#ui-kit). |
 | `autocomplete` | a text input with suggestions | a state | See [UI kit](#ui-kit). |
+| `combobox` | pick one option from a list that filters as you type | a state | See [UI kit](#ui-kit). |
 | `field` | label + input + the server's error for that field | a state | See [UI kit](#ui-kit). |
 | `fields` | one labelled input per field of a model | a state | See [UI kit](#ui-kit). |
 | `modal`, `drawer` | a dialog in the middle or at the side | a yes/no state | Container. See [UI kit](#ui-kit). |
@@ -330,9 +331,10 @@ page OrderBoard at "/orders"
 | Element | Takes | Properties | What it does |
 |---|---|---|---|
 | `table rows` | a list of items | `columns ["item", "total"]` (default: every field but `id`), `pageSize 10`, `search`, `label` | Clicking a column heading sorts by it (again for the other direction); `search` adds a filter box; `pageSize` adds Previous / Next. Headings announce their sort order (`aria-sort`). |
-| `chart data` | numbers, or items with `label` and `value` (or `count` / `total`) | `type "line"` (default bars), `label` | An SVG chart. Screen readers hear the label and every value. |
+| `chart data` | numbers, or items with `label` and `value` (or `count` / `total`) | `type`: `"bar"` (default), `"hbar"` (horizontal bars), `"line"`, `"area"`, `"pie"`, `"donut"` (**E114** for others); `label` | An SVG chart with the labels under the bars or points (up to 12), values next to horizontal bars, and a legend with shares for pie and donut. Screen readers hear the label and every value. Colours come from the theme's `primary` and the `--chart-1` to `--chart-6` CSS variables (colour-blind-safe by default). Negative values count as 0. |
 | `date due` | a state holding `"2026-12-01"` text | `min`, `max`, `label` | The browser's date picker; the state gets the chosen date or `nothing`. |
 | `autocomplete city` | a text state | `options list`, `label`, `placeholder` | A text input that suggests the options while typing; any text is allowed. |
+| `combobox city` | a state | `options list` (texts, or items shown by their `name` / `title`), `label`, `placeholder` | Its own list, drawn the same in every browser: typing filters it, ↓ / ↑ move, Enter or a click picks, Escape closes. Unlike `autocomplete`, the state only ever holds one of the options (an item stays an item), and half-typed text is dropped when the field loses focus. Follows the ARIA combobox pattern (`aria-expanded`, `aria-activedescendant`, `role="listbox"`). In tests: `type "bos" into "City"` then `click "Boston"`. |
 | `field item` | a state (or a field of one, `draft.title`) | `label`, `type "number"` / `"email"` / `"multiline"`, `placeholder` | A labelled input. When an api call fails validation for a parameter with the same name (`Missing required value "item"`), the message shows under this input and the input is marked invalid until the user types. |
 | `fields draft, type Signup` | a state holding the values (`state draft = {}`) | `type Model` (required, **E114**), `columns ["name", "email"]` to pick and order fields | A whole form: one labelled input per field, chosen by its type: text, number, email, url and date inputs, a checkbox for `bool`, a select for `one of [...]`. Lists, files and nested models are left out. The state gets the values as the user types, and the server's errors appear under each input. Send the state to an api parameter typed with the model. |
 | `modal editing` / `drawer editing` | a yes/no state | `label` | Shows its indented content as a dialog while the state is yes. Escape, the Close button or a click on the backdrop set it to no. Focus moves to the dialog when it opens. |
