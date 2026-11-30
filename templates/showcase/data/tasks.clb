@@ -1,0 +1,7 @@
+store Tasks holds Task saved in "storage/tasks.json"
+  about "The tasks on the board"
+  index on status
+  seed
+    Task(title: "Write the launch post", status: "doing", priority: 1, owner: "ada@example.com")
+    Task(title: "Fix the login bug", priority: 1)
+    Task(title: "Plan the team lunch", status: "done", priority: 3)

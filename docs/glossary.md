@@ -148,7 +148,7 @@ Every term used in the Cluub language, CLI and docs, in alphabetical order. Each
 
 **takes**: The line where a component declares the properties it receives: `takes todo: Todo, onRemove: action`. Missing or unknown properties are E114.
 
-**template**: A starter project for `cluub new --template app | ai-chat | blank`.
+**template**: A starter project for `cluub new --template app | ai-chat | blank | showcase`.
 
 **test**: A declaration in `tests/` with a name and statements such as `expect`, `render`, `type … into`, `click` and `request`. See [Automatic tests](/guide/testing).
 

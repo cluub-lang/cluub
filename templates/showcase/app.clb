@@ -1,0 +1,7 @@
+app {{AppName}}
+  about "A team task board that shows most of Cluub in one small app"
+  port 3000
+  ai "claude"
+  theme "Brand"
+  aiLimit "30 per hour"
+  rateLimit "300 per minute"

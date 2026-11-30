@@ -1,0 +1,4 @@
+theme Brand
+  about "The board's own colours"
+  primary "#7c3aed"
+  radius "12px"

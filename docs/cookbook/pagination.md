@@ -175,7 +175,7 @@ test "the page moves between pages"
 
 ## Variations and pitfalls
 
-* **Still loads everything.** The service reads `Articles.all()` and cuts the page in memory, so the *browser* gets small responses but the server still touches every item. That's fine for memory and JSON-file stores. SQLite and PostgreSQL stores filter with `where` in the database, but don't page in SQL yet (no `LIMIT/OFFSET`).
+* **Still loads everything.** The service reads `Articles.all()` and cuts the page in memory, so the *browser* gets small responses but the server still touches every item. That's fine for memory and JSON-file stores. With a database store, use `Articles.list(sortBy: a => a.publishedAt, descending: yes, skip: page * 10, take: 10)` instead, so the database does the sorting and paging ([Sorting and paging](/reference/store#sorting-and-paging)).
 * **Page numbers in the URL.** Use a path parameter, `page Blog at "/blog/{pageNumber}"`, call `ArticleApi.list(page: number(pageNumber))` in `when loaded`, and turn the buttons into `link "Next →" to "/blog/{result.page + 1}"`. Path parameters are text, hence `number(...)`.
 * **"Load more" instead of pages.** Keep a `state items = []` and append each new page with `for a in next.items` / `items.add(a)`. The view redraws when the action finishes.
 * **Combine with search.** Add a `query: text = ""` parameter and filter with `.where(...)` before counting; see [Search and filtering](/cookbook/search-filter).

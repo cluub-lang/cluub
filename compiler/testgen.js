@@ -160,8 +160,11 @@ function apiTests(d, models) {
 
 function pageTests(d, decls) {
   if (pathParams(d.pathText).length || !d.view) return '';
-  // A guarded page shows a sign-in message (or redirects) to a visitor who isn't signed in.
-  if (d.guard) return d.guard.redirect ? `test "${d.name} page: sends visitors to sign in"\n  render ${d.name}\n  expect screen is not nothing\n\n`
+  // A guarded page shows a sign-in message (or redirects) to a visitor who isn't signed in. Pages
+  // `inside` another page are guarded by the nearest outer page that has a guard.
+  let guard = d.guard;
+  for (let p = d, seen = 0; !guard && p?.parent && seen < 20; seen++) { p = decls.find((x) => x.kind === 'Page' && x.name === p.parent.name); guard = p?.guard; }
+  if (guard) return guard.redirect ? `test "${d.name} page: sends visitors to sign in"\n  render ${d.name}\n  expect screen is not nothing\n\n`
     : `test "${d.name} page: asks visitors to sign in"\n  render ${d.name}\n  expect screen has "Please sign in"\n\n`;
   const texts = [], buttons = [], inputs = [];
   const walk = (nodes) => {

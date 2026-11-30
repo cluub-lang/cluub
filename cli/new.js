@@ -10,6 +10,7 @@ export const TEMPLATES = {
   app: 'Full-stack todos: layout, components, file storage, AI summary, tests',
   'ai-chat': 'An AI chat assistant with memory and structured AI output',
   blank: 'The folder structure and one page',
+  showcase: 'A team task board that shows most of Cluub: sign-in, database, UI kit, themes, live updates, AI',
 };
 
 // Where the template's stores keep their data. `json` keeps the template as it is.

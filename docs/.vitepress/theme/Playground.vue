@@ -25,24 +25,39 @@ const others = computed(() => (result.value?.diagnostics || []).filter((d) => d.
 const explainText = computed(() => (result.value?.ok ? explain(result.value.decls, role.value) : ''));
 const lineCount = computed(() => code.value.split('\n').length);
 
-function mount(r) {
+let mountId = 0;
+async function mount(r) {
   const doc = frame.value?.contentDocument;
   if (!doc) return;
+  const mine = ++mountId;
+  // The built-in styles plus the program's own themes and component styles (`theme`, `css`).
+  const extraCss = (r.ok && r.themes ? r.themes : '').replace(/<\/style/gi, '');
   doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}</style></head><body><div id="app"></div></body></html>`);
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}</style><style>${extraCss}</style></head><body><div id="app"></div></body></html>`);
   doc.close();
   if (!r.ok) return;
   const settings = {};
   const R = createBackendR({ settings, fakeAI: true });
+  R.authSecret = `playground-${Math.random()}`; // sessions and link tokens work without a server
   const prog = instantiate(r.server, R);
   Object.assign(settings, prog.app.settings);
   const backend = createBackend(prog, R, { dev: true, onError: (e) => console.warn(e) });
+  await backend.seedStores(); // `seed` blocks fill the empty stores, as on a real start
+  if (mine !== mountId) return;
+  // The signed-in user lives here (a real browser keeps it in a cookie).
+  const session = { user: null };
+  const request = async (m, u, b, hd) => {
+    const ctx = { ...ctxFromHeaders(hd), user: session.user };
+    const res = await backend.dispatch(m, u, b, ctx);
+    if (res.session !== undefined) session.user = ctx.user;
+    return res;
+  };
   const clientProg = instantiate(r.client, makeR({ h }));
   if (!clientProg.pages.length) {
     doc.getElementById('app').innerHTML = '<main class="cluub-page"><p class="muted">This program has no pages. Add a <code>page Home at "/"</code> to see a preview.</p></main>';
     return;
   }
-  createFrontend(clientProg, { request: (m, u, b, hd) => backend.dispatch(m, u, b, ctxFromHeaders(hd)), root: doc.getElementById('app'), doc, onNavigate: (p) => { path.value = p; } }).start('/');
+  createFrontend(clientProg, { request, root: doc.getElementById('app'), doc, onNavigate: (p) => { path.value = p; }, live: (cb) => R.live.subscribe(cb) }).start('/');
 }
 
 function run() {

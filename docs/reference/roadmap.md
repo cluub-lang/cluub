@@ -41,7 +41,8 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
 | `cluub make` (AI writes code, compiler-checked repair loop) | ✅ (built; needs an AI key to run) |
 | CLI: new, dev (live reload), check, test, build, start, errors, explain, ai, make, ci | ✅ |
-| Docs with playground | ✅ |
+| Docs with playground: every compiling sample opens in it; examples include a full "Team board" app (the `showcase` template) and streaming AI | ✅ |
+| `showcase` template: one app that uses most of the language, with 44 tests | ✅ |
 
 ## Known limits
 

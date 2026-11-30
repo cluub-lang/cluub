@@ -1,0 +1,49 @@
+test "members see the seeded board, most urgent first"
+  AuthService.register("ada@example.com", "Ada", "correct horse")
+  let all = TaskService.board("", 0)
+  expect all.count is 3
+  expect all.first.priority is 1
+  expect TaskService.board("done", 0).count is 1
+
+test "new tasks belong to whoever is signed in"
+  let ada = AuthService.register("ada@example.com", "Ada", "correct horse")
+  let t = TaskService.add("Ship it", 1)
+  expect t.owner is ada.id
+  expect TaskService.add("", 1) fails with "title"
+
+test "finishing everything in progress is all or nothing"
+  expect TaskService.finishAll() is 1
+  expect TaskService.board("doing", 0).count is 0
+
+test "passwords and unique emails"
+  AuthService.register("bob@example.com", "Bob", "long enough")
+  expect AuthService.register("bob@example.com", "Bob", "long enough") fails with "already exists"
+  expect AuthService.login("bob@example.com", "wrong one") fails with "Wrong email or password"
+  expect AuthService.login("bob@example.com", "long enough") is "Bob"
+
+test "the AI gives a checked plan"
+  let plan = TaskService.advise("Fix the login bug")
+  expect plan.risk is one of ["low", "medium", "high"]
+
+test "visitors are sent to sign in"
+  render Board
+  expect screen has "Sign in"
+
+test "the board after signing in"
+  AuthService.register("ada@example.com", "Ada", "correct horse")
+  render Board
+  expect screen has "Write the launch post"
+  click "Chart"
+  expect screen has "Doing: 1"
+  click "Actions"
+  click "New task"
+  expect screen has "New task"
+
+test "settings pages and themes"
+  AuthService.register("ada@example.com", "Ada", "correct horse")
+  go to "/settings/appearance"
+  expect screen has "Theme: Brand"
+  click "Night"
+  expect screen has "Theme: Night"
+  click "Profile"
+  expect screen has "Signed in as member"

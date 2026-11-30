@@ -1,0 +1,21 @@
+component TaskCard
+  about "One task, with details that open and close and a place for buttons"
+  takes task: Task
+  state open = false
+  action toggle()
+    open = not open
+  css """
+    .title { font-weight: 600 }
+    .meta { color: var(--muted) }
+    """
+  view
+    card
+      row
+        text task.title, class "title grow"
+        badge task.status
+        button "Details", on click toggle, style ghost
+      if open
+        text "Priority {task.priority}", class "meta"
+        slot
+      footer
+        slot actions

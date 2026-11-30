@@ -1,0 +1,14 @@
+page Profile at "/settings/profile" inside Settings
+  about "Who is signed in"
+  title "Profile"
+  uses AuthApi
+  state me = ""
+  when loaded
+    me = AuthApi.me()
+  action signOut()
+    about "Sign out and go to the sign-in page"
+    AuthApi.logout()
+    go to "/login"
+  view
+    text "Signed in as member {me}"
+    button "Sign out", on click signOut

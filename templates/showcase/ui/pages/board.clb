@@ -1,0 +1,75 @@
+page Board at "/" for signed in else go to "/login"
+  about "The team board: tasks, a table, a chart and AI advice"
+  title "Board"
+  layout Main
+  uses TaskApi
+  state tasks = []
+  state counts = []
+  state status = query.status or ""
+  state statuses = ["todo", "doing", "done"]
+  state adding = false
+  state draft = {title: "", priority: 2}
+  state advice = ""
+
+  when loaded
+    tasks = TaskApi.board(status, 0)
+    counts = TaskApi.counts()
+
+  when "Tasks" changes
+    tasks = TaskApi.board(status, 0)
+    counts = TaskApi.counts()
+
+  action filter()
+    about "Show one column; the address keeps the filter"
+    go to "/?status={status}"
+
+  action open()
+    about "Open the new task form"
+    adding = true
+
+  action add()
+    about "Add the task from the form"
+    TaskApi.add(draft.title, draft.priority)
+    adding = false
+    draft = {title: "", priority: 2}
+
+  action start(id: text)
+    about "Move a task to Doing"
+    TaskApi.move(id, "doing")
+
+  action finishAll()
+    about "Finish everything in progress"
+    TaskApi.finishAll()
+
+  action advise(title: text)
+    about "Ask the AI what to do next"
+    let plan = TaskApi.advise(title)
+    advice = "{plan.next} (risk: {plan.risk})"
+
+  view
+    row
+      heading "Team board", class "grow"
+      menu "Actions"
+        button "New task", on click open
+        button "Finish everything in progress", on click finishAll
+    if advice is not empty
+      text advice, class "text-muted"
+    tabs
+      tab "Tasks"
+        row
+          combobox status, options statuses, label "Status"
+          button "Filter", on click filter
+        for t in tasks
+          TaskCard task: t
+            text "Owner: {t.owner}"
+            slot actions
+              row
+                button "Start", on click start(t.id)
+                button "Ask AI", on click advise(t.title)
+      tab "Table"
+        table tasks, columns ["title", "status", "priority"], pageSize 5, search, label "All tasks"
+      tab "Chart"
+        chart counts, type "donut", label "Tasks by status"
+    modal adding, label "New task"
+      fields draft, type Task, columns ["title", "priority"]
+      button "Add", on click add, style primary

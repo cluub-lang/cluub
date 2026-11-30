@@ -72,6 +72,7 @@ To try a local copy of the compiler, run `npm link` inside the `cluub` repositor
 | `app` (default) | Full-stack todos: layout, components, file storage, AI summary, tests |
 | `ai-chat` | A chat assistant with conversation memory and structured AI output |
 | `blank` | The folder structure and one page |
+| `showcase` | A team task board that uses most of Cluub: sign-in and guards, seeded and indexed stores, paging, a transaction, typed AI, the UI kit, a component with state, slots and scoped styles, nested settings pages, two themes and live updates. Try it first in the [playground](/playground) ("Team board"). |
 
 ```bash
 cluub new support-bot --template ai-chat

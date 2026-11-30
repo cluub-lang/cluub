@@ -1,0 +1,23 @@
+page Login at "/login"
+  about "Sign in or create an account"
+  title "Sign in"
+  uses AuthApi
+  state email = ""
+  state name = ""
+  state password = ""
+  action signIn()
+    about "Sign in and open the board"
+    AuthApi.login(email, password)
+    go to "/"
+  action register()
+    about "Create an account and open the board"
+    AuthApi.register(email, name, password)
+    go to "/"
+  view
+    heading "Sign in"
+    field email, label "Email", type "email"
+    field password, label "Password", type "password"
+    button "Sign in", on click signIn, style primary
+    subheading "New here?"
+    field name, label "Your name"
+    button "Create account", on click register

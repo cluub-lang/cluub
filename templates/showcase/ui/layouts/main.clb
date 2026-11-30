@@ -1,0 +1,8 @@
+layout Main
+  about "Navigation shared by every page"
+  view
+    header
+      nav
+        link "Board" to "/"
+        link "Settings" to "/settings"
+    slot

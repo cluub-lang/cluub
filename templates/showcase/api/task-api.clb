@@ -1,0 +1,21 @@
+api TaskApi at "/api/tasks" for signed in
+  about "The board, for signed-in members"
+  uses TaskService
+
+  get board at "/" with status: text = "", page: number = 0
+    return TaskService.board(status, page)
+
+  post add at "/" with title: text, priority: number = 2
+    return TaskService.add(title, priority)
+
+  put move at "/{id}" with status: text
+    return TaskService.move(id, status)
+
+  post finishAll at "/finish"
+    return TaskService.finishAll()
+
+  get counts at "/counts"
+    return TaskService.counts()
+
+  post advise at "/advise" with title: text
+    return TaskService.advise(title)

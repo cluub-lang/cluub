@@ -1,0 +1,15 @@
+api AuthApi at "/api/auth"
+  about "Register, sign in and sign out"
+  uses AuthService
+
+  post register at "/register" with email: email, name: text, password: text
+    return AuthService.register(email, name, password).name
+
+  post login at "/login" with email: email, password: text
+    return AuthService.login(email, password)
+
+  post logout at "/logout"
+    sign out
+
+  get me at "/me" for signed in
+    return AuthService.me()

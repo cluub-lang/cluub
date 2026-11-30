@@ -1,0 +1,6 @@
+model Account
+  about "A member of the team"
+  email: email, required
+  name: text, required
+  passwordHash: text
+  role: text = "member"

@@ -1,0 +1,7 @@
+theme Night
+  about "A dark theme people can switch to"
+  mode "dark"
+  background "#0b1020"
+  surface "#111827"
+  text "#e5e7eb"
+  primary "#a78bfa"

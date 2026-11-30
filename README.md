@@ -89,7 +89,7 @@ Or let each user of your app bring theirs: set `aiKeys "user"` and add the built
 | `runtime/` | browser and Node runtime: models, stores, dependency injection, api server, virtual DOM, router, AI providers, test runner |
 | `cli/` | the `cluub` command |
 | `packages/create-cluub/` | the `npm create cluub` package |
-| `templates/` | `app`, `ai-chat`, `blank` starters |
+| `templates/` | `app`, `ai-chat`, `blank` and `showcase` (a tour of most features) starters |
 | `skills/` | Claude skills copied into every new project (feature, backend, frontend, naming, tests, reviews, fixes, security, accessibility, debugging) |
 | `.claude/`, `CLAUDE.md` | Claude skills and rules for contributing to Cluub itself |
 | `docs/` | the [documentation site](https://cluub-lang.github.io/) (VitePress) with a live playground |

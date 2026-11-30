@@ -2,7 +2,7 @@
 
 | Command | What it does |
 |---|---|
-| `cluub new <name> [--template app\|ai-chat\|blank]` | Create a project |
+| `cluub new <name> [--template app\|ai-chat\|blank\|showcase]` | Create a project (`showcase` is a tour of most features) |
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
 | `cluub check` | Errors, warnings and suggestions without running anything |
 | `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |

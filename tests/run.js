@@ -38,6 +38,12 @@ for (const t of fs.readdirSync(path.join(ROOT, 'templates'))) {
 
 console.log('\nPlayground examples');
 const { examples } = await import('../docs/.vitepress/theme/examples.js');
+{
+  // The "Team board" example is the showcase template in one file; regenerate it when the template changes.
+  const { showcaseSource } = await import('./showcase-source.js');
+  examples['Team board (everything)'] === showcaseSource(ROOT) ? ok('Team board example matches templates/showcase')
+    : bad('Team board example matches templates/showcase', 'Copy the output of showcaseSource() from tests/showcase-source.js into docs/.vitepress/theme/examples.js.');
+}
 for (const [name, src] of Object.entries(examples)) {
   const r = compile({ 'main.clb': src });
   const expectErrors = name === 'See an error';

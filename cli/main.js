@@ -31,7 +31,7 @@ function help() {
 ${bold('Cluub')} ${dim(VERSION)}: one language for frontend, backend and AI.
 
 ${bold('Start')}
-  cluub new <name> [--template app|ai-chat|blank]   Create a project
+  cluub new <name> [--template app|ai-chat|blank|showcase]   Create a project
               [--db json|sqlite|postgres]          Where the stores keep their data (default json)
   cluub dev [--port 3000]                           Run with live reload
   cluub make "<what you want>"                      Let AI write or change code for you

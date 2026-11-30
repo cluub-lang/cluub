@@ -1,0 +1,14 @@
+page Appearance at "/settings/appearance" inside Settings
+  about "Switch between the brand and the night theme"
+  title "Appearance"
+  action night()
+    about "Use the dark theme"
+    use theme "Night"
+  action brand()
+    about "Use the brand theme"
+    use theme "Brand"
+  view
+    text "Theme: {currentTheme}"
+    row
+      button "Night", on click night
+      button "Brand", on click brand

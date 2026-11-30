@@ -1,0 +1,6 @@
+model Task
+  about "One piece of work on the board"
+  title: text, required "Give the task a title", max 80
+  status: text = "todo", one of ["todo", "doing", "done"]
+  priority: number = 2, min 1, max 3
+  owner: text

@@ -1,0 +1,34 @@
+service TaskService
+  about "The rules of the board"
+  uses Tasks
+
+  action board(status: text = "", page: number = 0) -> list of Task
+    about "One page of tasks, most urgent first, optionally of one status"
+    if status is empty
+      return Tasks.list(sortBy: t => t.priority, skip: page * 10, take: 10)
+    return Tasks.list(where: t => t.status is status, sortBy: t => t.priority, skip: page * 10, take: 10)
+
+  action add(title: text, priority: number = 2) -> Task
+    about "Add a task owned by the signed-in member"
+    require user is not nothing, "Please sign in"
+    return Tasks.add(Task(title: title, priority: priority, owner: user.id))
+
+  action move(id: text, status: text) -> Task
+    about "Move a task to another column"
+    return Tasks.update(id, {status: status})
+
+  action finishAll() -> number
+    about "Mark every task in progress as done, all or nothing"
+    let doing = Tasks.where(t => t.status is "doing")
+    transaction
+      for t in doing
+        Tasks.update(t.id, {status: "done"})
+    return doing.count
+
+  action counts() -> list of any
+    about "How many tasks are in each column, for the chart"
+    return [{label: "To do", value: Tasks.where(t => t.status is "todo").count}, {label: "Doing", value: Tasks.where(t => t.status is "doing").count}, {label: "Done", value: Tasks.where(t => t.status is "done").count}]
+
+  action advise(title: text) -> Plan
+    about "Ask the AI for the next step, as a checked Plan"
+    return ask ai "Suggest the next step for this task and how risky it is: {title}" -> Plan

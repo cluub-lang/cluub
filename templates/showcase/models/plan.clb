@@ -1,0 +1,4 @@
+model Plan
+  about "What the AI suggests doing next with a task"
+  next: text, required
+  risk: text, one of ["low", "medium", "high"]

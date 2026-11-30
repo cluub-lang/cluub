@@ -1,0 +1,22 @@
+service AuthService
+  about "Accounts, passwords and sign-in"
+  uses Accounts
+
+  action register(email: email, name: text, password: text) -> Account
+    about "Create an account and sign it in"
+    require password.count >= 8, "Use at least 8 characters for the password"
+    let account = Accounts.add(Account(email: email, name: name, passwordHash: hashPassword(password)))
+    sign in account
+    return account
+
+  action login(email: email, password: text) -> text
+    about "Sign in with email and password"
+    let found = Accounts.where(a => a.email is email).first
+    require found is not nothing and checkPassword(password, found.passwordHash), "Wrong email or password"
+    sign in found
+    return found.name
+
+  action me() -> text
+    about "Who is signed in"
+    require user is not nothing, "Please sign in"
+    return user.id

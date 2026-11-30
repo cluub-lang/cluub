@@ -1,0 +1,10 @@
+page Settings at "/settings" for signed in else go to "/login"
+  about "Settings, with a page for the profile and one for the theme"
+  title "Settings"
+  layout Main
+  view
+    heading "Settings"
+    row
+      link "Profile" to "/settings/profile"
+      link "Appearance" to "/settings/appearance"
+    slot

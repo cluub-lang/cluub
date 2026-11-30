@@ -1,0 +1,3 @@
+store Accounts holds Account saved in "storage/accounts.json"
+  about "Team members and their password hashes"
+  unique on email
