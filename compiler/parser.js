@@ -433,6 +433,8 @@ class Parser {
       },
       action: (a) => { d.actions.push(this.action(a)); },
       uses: (u) => { (d.uses ||= []).push(...this.usesLine(u)); }, // reported as E203 by the checker
+      // `css """..."""`: styles that apply only to this component's own elements.
+      css: () => { const ct = this.peek(); d.css = { value: this.expr(), line: ct.line, col: ct.col, file: this.file }; this.endLine(); },
       view: () => { d.view = this.view(); },
     });
     return d;

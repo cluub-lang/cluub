@@ -4,6 +4,7 @@
 // Each program is a function body that receives the runtime object `R`,
 // so the same output runs in Node, in the browser and in the playground.
 import { routeParams, pathParams } from './checker.js';
+import { scopeCss } from './css.js';
 
 const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models').split(' '));
 const id = (n) => (RESERVED.has(n) ? `${n}_` : n);
@@ -325,7 +326,7 @@ class Gen {
   // A component is a function of its properties, its content (slot) and its place on the page (k), which
   // keeps its own state between redraws.
   component(d) {
-    const cx = { mode: 'component', safe: true };
+    const cx = { mode: 'component', safe: true, scope: d.css ? d.name : null };
     const acx = { mode: 'component' };
     const defaults = d.takes.filter((t) => t.default).map((t) => `if (p.${t.name} === undefined) p = {...p, ${t.name}: ${this.expr(t.default, cx)}};`).join(' ');
     let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}, slots = {}) => {\n  const C = $.C; ${defaults}\n`;
@@ -443,6 +444,7 @@ class Gen {
     if (lbl) P['"aria-label"'] = this.expr(lbl.value, cx);
     else if (['input', 'select'].includes(n.tag) && P.placeholder) P['"aria-label"'] = P.placeholder;
     if (n.tag === 'spinner') { P.role = '"status"'; P['"aria-label"'] = P['"aria-label"'] || '"Loading"'; }
+    if (cx.scope) P['"data-c"'] = S(cx.scope);
     const dis = prop('disabled'); if (dis) P.disabled = `!!(${this.expr(dis.value, cx)})`;
     const arg = n.arg ? this.expr(n.arg, cx) : null;
     const kids = () => this.view(n.children, cx, ind);
@@ -533,6 +535,13 @@ export function npmModule(decls) {
 }
 
 // theme declarations as CSS: [data-theme="Brand"] { --primary: ... }
+// Each component's `css` block, scoped to its own elements.
+export function componentsCss(decls) {
+  return decls.filter((d) => d.kind === 'Component' && d.css?.value.kind === 'Str').map((d) => {
+    try { return `/* ${d.name} */\n${scopeCss(d.name, d.css.value.parts.map((p) => p.text ?? '').join(''))}`; } catch { return ''; }
+  }).join('');
+}
+
 export function themesCss(decls) {
   const vars = { background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
     primary: '--primary', primaryText: '--primary-text', danger: '--danger', success: '--success', radius: '--radius', gap: '--gap', font: '--font', mode: 'color-scheme' };
@@ -544,7 +553,7 @@ export function themesCss(decls) {
 
 export function generate(decls, app) {
   const g = new Gen(decls);
-  const out = { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls), themes: themesCss(decls) };
+  const out = { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls), themes: themesCss(decls) + componentsCss(decls) };
   // The same client with each page in its own module, for production builds.
   const split = new Gen(decls); split.split = true; split.pageModules = {};
   out.clientShell = split.clientProgram(decls, app);

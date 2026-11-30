@@ -46,6 +46,7 @@ Name prop: value, onSomething: pageAction
 | property `p: action` | A callback. The caller passes the name of one of its actions. Required unless written `action?`. | | |
 | `state name = value` | The component's own state. The starting value can use properties (`state open = startOpen`). See [State and slots](#state-and-slots). | No | none |
 | `action name(...)` | Changes the component's state; called by its view's events. It can call `action` properties, but not apis. | No | none |
+| `css """..."""` | Styles that apply only to this component's own elements. See [Scoped styles](#scoped-styles). | No | none |
 | `view` | What the component draws. `slot` in it shows the content the caller indented under the component. See [View elements](/reference/view-elements). | No | draws nothing |
 
 ## Behaviour
@@ -111,6 +112,30 @@ page Orders at "/orders"
       slot actions
         button "Refresh", on click refresh
 ```
+
+## Scoped styles
+
+A `css` block holds ordinary CSS that applies only to the elements this component draws:
+
+```cluub
+component Price
+  takes amount: number
+  css """
+    .amount { font-weight: 700; color: var(--primary) }
+    .amount:hover { text-decoration: underline }
+    @media (max-width: 600px) {
+      .amount { font-size: 14px }
+    }
+    """
+  view
+    text "{amount}", class "amount"
+```
+
+* **How it works.** Every element in the component's view gets `data-c="Price"`, and each selector gets `[data-c="Price"]` on its last part (before any `:hover` or `::before`), so `.amount:hover` becomes `.amount[data-c="Price"]:hover`. The same class name in another component or page is not affected.
+* **Where it goes.** The rules are written to `/_cluub/themes.css` with the themes, so they load once and use the theme's variables (`var(--primary)`).
+* **What is scoped.** The component's own elements. Content the caller puts in a `slot` belongs to the caller and is not styled by the component (style it from the caller). Elements drawn by another component inside it are not styled either. UI kit elements (`table`, `modal`, ...) keep their built-in styles; wrap them in a `box` to style around them.
+* **At-rules.** Rules inside `@media`, `@supports`, `@container` and `@layer` are scoped too; `@keyframes` and `@font-face` are copied as they are (their names are global).
+* **Refused (E130):** text with `{expressions}` (the block is plain CSS, braces are rules), `<` or `\`, `@import`, nested rules, and unbalanced braces.
 
 **What a component cannot do.**
 
@@ -246,6 +271,7 @@ The first card passes `open` by name, so the component's `onOpen(name)` calls `o
 * **Slots are filled once.** If a component's view has the same slot twice, the content is drawn twice.
 * **Required properties are checked only by name.** Passing `nothing` to a required property is allowed.
 * **A component cannot call apis** directly. It can only ask the page to do so through an action property.
+* **Scoped styles don't reach slots.** A component's `css` doesn't style the caller's slot content or child components.
 * **Recursion** (a component that uses itself) is not detected and would loop forever if the data does not end.
 
 ## See also

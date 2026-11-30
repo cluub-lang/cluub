@@ -79,11 +79,12 @@ For anything else, add a `theme.css` file at the project root; it is loaded afte
 
 * Themes compile to CSS variables (`:root[data-theme="Brand"] { --primary: #7c3aed; }`) in `/_cluub/themes.css`. Switching sets `data-theme` on the page, so it costs no redraw of your data.
 * Values are plain CSS text; characters that could end the CSS rule (`;`, `{`, `}`, `<`, `>`) are refused (**E129**).
+* A component's `css` block is scoped to that component and written to the same `/_cluub/themes.css` file, after the themes.
 * In tests, `use theme` changes `currentTheme` (there is no browser to paint).
 
 ## Edge cases & limits
 
-* **No CSS modules or scoped styles yet**: per-component styles go in `theme.css` with a class.
+* Styles for one component go in its `css` block ([scoped styles](/reference/component#scoped-styles)); shared styles go in `theme.css`.
 * A theme switch is remembered per browser, not per user account.
 
 ## See also

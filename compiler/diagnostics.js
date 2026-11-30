@@ -102,6 +102,7 @@ export const CODES = {
   E127: 'Seed item is not the stored model',
   E128: 'Nested page is not valid',
   E129: 'Theme token is not valid',
+  E130: 'Component styles are not valid',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',

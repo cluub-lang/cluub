@@ -124,7 +124,7 @@
         },
         {
           "name": "keyword.other.cluub",
-          "match": "\\b(uses|action|state|view|takes|about|holds|saved|at|with|header|title|slot|on|ask|ai|as|using|one|of|system|request|status|layout|import|from|npm|extern|sqlite|sign|signed|role|tools|stream|into|then|upgrade|rename|fill|oauth|postgres|index|unique|transaction|seed|inside|query|theme|use|table|chart|date|autocomplete|field|modal|drawer|tabs|tab|menu|send|email|upload|accept|notify|changes)\\b"
+          "match": "\\b(uses|action|state|view|takes|about|holds|saved|at|with|header|title|slot|on|ask|ai|as|using|one|of|system|request|status|layout|import|from|npm|extern|sqlite|sign|signed|role|tools|stream|into|then|upgrade|rename|fill|oauth|postgres|index|unique|transaction|seed|inside|query|theme|use|table|chart|date|autocomplete|field|modal|drawer|tabs|tab|menu|send|email|upload|accept|notify|changes|css)\\b"
         },
         {
           "name": "keyword.operator.word.cluub",

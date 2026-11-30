@@ -99,7 +99,9 @@ export function lex(src, file = 'main.clb', base = { line: 1, col: 1, inline: fa
       }
       if (!closed) fail('E004', 'This text is missing its closing quote.', 'Add the closing quote.', startLine, startCol, 1);
       if (triple) raw = dedentBlock(raw);
-      push('string', splitInterpolation(raw, file, startLine, startCol + open, fail), l, c, j + open - i);
+      // `css """..."""` in a component is plain CSS: its braces are rules, not `{expressions}`.
+      const rawCss = triple && last()?.type === 'name' && last().value === 'css';
+      push('string', rawCss ? [{ text: raw }] : splitInterpolation(raw, file, startLine, startCol + open, fail), l, c, j + open - i);
       i = j + open; line = cl; col = cc + open; continue;
     }
     // Operators and punctuation

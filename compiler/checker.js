@@ -3,6 +3,7 @@
 //   Name.ref      -> what the name refers to
 //   Call.resolved -> parameter order, so named arguments become positional
 import { suggest } from './diagnostics.js';
+import { scopeCss } from './css.js';
 
 export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', 'any', 'list', 'action', 'url', 'file'];
 export const STORE_METHODS = {
@@ -389,6 +390,12 @@ class Checker {
     for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
     this.actions(d, d.actions, ctx);
     if (d.view) this.view(d.view, ctx, new Map());
+    if (d.css) {
+      const v = d.css.value;
+      const text = v.kind === 'Str' && v.parts.every((p) => p.text !== undefined) ? v.parts.map((p) => p.text).join('') : null;
+      if (text === null) this.err('E130', 'Component styles are fixed text in triple quotes.', 'Write `css """` on its own line, the CSS rules indented below it, and `"""` to close.', d.css);
+      else { try { scopeCss(d.name, text); } catch (e) { this.err('E130', e.message, 'Component styles are ordinary CSS rules, such as `.title { color: var(--primary) }`.', d.css); } }
+    }
   }
 
   // Tokens are fixed text; each becomes a CSS variable of the theme.

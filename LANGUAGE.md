@@ -205,6 +205,17 @@ component Panel
 #        text "We ship in two days"
 ```
 
+A component can have its own styles; they apply only to its elements (E130 if the CSS can't be read):
+```
+component Price
+  takes amount: number
+  css """
+    .amount { font-weight: 700 }
+    """
+  view
+    text "{amount}", class "amount"
+```
+
 ### page (UI)
 ```
 # live updates: `when "Orders" changes` runs when that store changes or a service runs `notify "Orders"`

@@ -1092,6 +1092,9 @@ page Home at "/"
   'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
   'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],
   'E129: computed token value': ['E129', 'theme Brand\n  primary env.COLOR\n'],
+  'E130: component styles with an expression': ['E130', 'component Tag\n  css "a {x}"\n  view\n    text "t"\n'],
+  'E130: component styles never closed': ['E130', 'component Tag\n  css \"\"\"\n    .a { color: red\n    \"\"\"\n  view\n    text "t"\n'],
+  'E130: component styles with @import': ['E130', 'component Tag\n  css \"\"\"\n    @import "x.css";\n    \"\"\"\n  view\n    text "t"\n'],
   'E105: use theme that does not exist': ['E105', 'page P at "/"\n  action go()\n    use theme "Nope"\n  view\n    button "Go", on click go\n'],
   'E112: modal not bound to state': ['E112', 'page P at "/"\n  view\n    modal\n      text "x"\n'],
   'E013: tabs with a child that is not a tab': ['E013', 'page P at "/"\n  view\n    tabs\n      text "x"\n'],
@@ -1640,6 +1643,15 @@ test "npm functions"
     const css = r.themes;
     css === ':root[data-theme="Brand"] {\n  --primary: #7c3aed;\n  --font: Inter, sans-serif;\n  color-scheme: dark;\n}\n' && typeof themesCss === 'function'
       ? ok('themes: tokens become scoped CSS variables') : bad('themes: tokens become scoped CSS variables', JSON.stringify(css));
+  }
+  // Scoped component styles: each selector gets [data-c="Name"] on its last part (before pseudos), also in
+  // @media; @keyframes pass through; only the component's own elements carry data-c (not the caller's slot).
+  {
+    const r = compile({ 'main.clb': 'component Tag\n  css \"\"\"\n    .t:hover, ul > li::before { color: red }\n    @media (max-width: 600px) {\n      .t { color: blue }\n    }\n    @keyframes k { from { opacity: 0 } }\n    \"\"\"\n  view\n    box\n      text "t", class "t"\n      slot\n\npage Home at "/"\n  view\n    Tag\n      text "mine"\n    text "plain"\n' });
+    const want = '/* Tag */\n.t[data-c="Tag"]:hover, ul > li[data-c="Tag"]::before { color: red }\n@media (max-width: 600px) {\n.t[data-c="Tag"] { color: blue }\n}\n@keyframes k { from { opacity: 0 } }\n';
+    const tagged = (r.client.match(/"data-c": "Tag"/g) || []).length;
+    r.ok && r.themes === want && tagged === 2 && !/h\("p", \{"data-c": "Tag"\}, \[__t\("mine"\)/.test(r.client)
+      ? ok('component css: scoped selectors, @media, only its own elements') : bad('component css: scoped selectors, @media, only its own elements', JSON.stringify({ themes: r.themes, tagged }));
   }
   // New projects can pick their database: every store moves to it, and PostgreSQL gets a local Compose
   // file and DATABASE_URL; `cluub build --docker` adds a database service for PostgreSQL apps.

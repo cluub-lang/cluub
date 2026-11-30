@@ -18,7 +18,7 @@ description: Frontend standards for Cluub apps - pages, components, layouts, sta
 - File inputs are `upload photo, label "Photo", accept "image/*"` bound to a state; send the state to an api `file` parameter and show images with `image photo.url, alt "..."`.
 
 ## Components (`ui/components/`)
-- Reusable: data comes in with `takes`, behaviour goes out with `action` callbacks (`takes onSave: action`). Keep only UI state in a component (`state open = false`, an `action toggle()`); data and api calls stay in the page. Wrap caller content with `slot`.
+- Reusable: data comes in with `takes`, behaviour goes out with `action` callbacks (`takes onSave: action`). Keep only UI state in a component (`state open = false`, an `action toggle()`); data and api calls stay in the page. Wrap caller content with `slot`. Styles for one component go in its `css """..."""` block (scoped to its own elements, not to slot content); shared styles go in `theme.css`.
 - Name them by what they show (`OrderCard`, `PriceTag`), not where they are used.
 
 ## Layouts (`ui/layouts/`)

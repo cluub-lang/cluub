@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Scoped component styles**: a `css """..."""` block in a component holds CSS that applies only to that component's elements (also inside `@media`), written to `/_cluub/themes.css`. New error **E130**.
 - **Named slots**: a component's view can have `slot actions` places, filled by the caller with `slot actions` and indented lines.
 - **Form builder**: `fields draft, type Signup` draws one labelled input per model field (checkbox for `bool`, select for `one of`), keeps the values in the state and shows the server's error under each input.
 - **UI kit**: built-in, accessible elements that follow the theme: `table` (sorting, `search`, `pageSize`), `chart` (SVG bars or line), `date`, `autocomplete`, `field` (shows the api's validation error for that field), `modal` and `drawer` (Escape and focus handling), `tabs` / `tab` (arrow keys) and `menu`. SVG now renders correctly, and attributes without a value are left out.
