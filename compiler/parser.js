@@ -228,8 +228,17 @@ class Parser {
       else if (this.isName('postgres') && !this.isOp('.', 1) && !this.is('newline', 1)) { this.next(); d.engine = 'postgres'; }
       d.savedIn = this.expr();
     }
-    d.upgrades = [];
-    if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); }, upgrade: (ut) => d.upgrades.push(this.upgrade(ut)) });
+    d.upgrades = []; d.indexes = []; d.unique = [];
+    // `index on status, createdAt` speeds up where; `unique on email` refuses a second item with the same value.
+    const fieldList = (kind) => {
+      this.word('on', `Write \`${kind} on fieldName\`.`);
+      const out = [];
+      do { const ft = this.peek(); out.push({ name: this.name('a field name'), line: ft.line, col: ft.col, file: this.file }); } while (this.eat(','));
+      this.endLine();
+      return out;
+    };
+    if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); }, upgrade: (ut) => d.upgrades.push(this.upgrade(ut)),
+      index: () => d.indexes.push(fieldList('index')), unique: () => d.unique.push(...fieldList('unique')) });
     else this.endLine();
     return d;
   }

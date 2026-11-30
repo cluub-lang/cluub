@@ -30,6 +30,8 @@ store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path
 | `saved in "path"` | JSON file to load from at server start and write to after every change. The path is relative to the project root. | No | memory only |
 | `about "text"` | Describes the store. | No | none |
 | `upgrade N` | Steps that bring rows saved by an older version of the model up to date. See [Upgrades](#upgrades). | No | none |
+| `index on a, b` | Makes `where` on these fields fast in SQLite and PostgreSQL. See [Queries and indexes](#queries-and-indexes). | No | none |
+| `unique on email` | Refuses a second item with the same non-empty value (409). Works for every kind of store. | No | none |
 
 ### Methods
 
@@ -94,7 +96,36 @@ A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it a
 * **Ids** continue from the highest numeric id, also after a restart.
 * **Durability.** The database runs in WAL mode with a 5 second busy timeout. Keep `storage/` on a volume in Docker (`cluub build --docker` does this).
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
-* `where` loads the rows and filters them in the app; there are no SQL queries or indexes yet.
+* `where` runs in SQLite for simple conditions; see [Queries and indexes](#queries-and-indexes).
+
+## Queries and indexes
+
+In SQLite and PostgreSQL stores, `where` runs in the database when it can, so only matching rows are read:
+
+```cluub
+model Order
+  item: text, required
+  status: text = "open"
+  total: number = 0
+  rush: bool = false
+  email: email
+
+store Orders holds Order saved in sqlite "storage/app.db"
+  index on status
+  index on status, total
+  unique on email
+
+service OrderService
+  uses Orders
+  action open(min: number) -> list of Order
+    return Orders.where(o => o.status is "open" and o.total > min and not o.rush)
+```
+
+* **What runs in SQL.** Conditions on the item's own fields (`o.status`, `o.total`, `o.id`) joined with `and`, `or` and `not`: `is` (also `is nothing`), `is one of [...]`, `<`, `>`, `<=`, `>=` on numbers, `has` on text, and a bool field on its own (`o.rush`). The value side can be anything that doesn't mention the item: a parameter, `env.X`, a calculation.
+* **Always the same answer.** Parts SQL can't express (a nested field, a function call, text compared with `<`) are left to the app, and the condition is checked again on every row the database returns. Results never differ from an in-memory store; only the speed does.
+* **`index on`** creates a database index on those fields (several fields make one combined index). Add one for fields you filter on often. JSON stores ignore indexes.
+* **`unique on email`** refuses `add` or `update` when another item already has that value (empty and missing values don't count): `Order with this email already exists` (409). SQLite and PostgreSQL also back it with a unique index, so two requests at the same moment can't both win. Adding `unique on` to a store whose saved data already has duplicates stops startup with a message naming the field.
+* Fields must be in the model (**E109**) and hold one value: text, number, bool, email, url, date or id (**E126**).
 
 ## PostgreSQL stores
 
@@ -119,7 +150,7 @@ Cluub talks to PostgreSQL itself (the wire protocol over `node:net` and `node:tl
 * **Sign-in.** SCRAM-SHA-256 (the PostgreSQL default), MD5 and plain passwords are supported. Client certificates are not.
 * **Startup.** The server connects, creates the tables and runs [upgrades](#upgrades) (in one transaction per store) before it accepts requests. A wrong password or an unreachable server stops startup with the reason: `Store Orders: password authentication failed for user "app"`.
 * **One connection.** Stores with the same address share one connection, and queries run one after another, which is enough for small and medium apps. Values are always sent as query parameters, never pasted into SQL.
-* **Ids** continue from the highest numeric id. `where` loads the rows and filters them in the app, as with SQLite.
+* **Ids** continue from the highest numeric id. `where` runs in PostgreSQL for simple conditions, as with SQLite ([Queries and indexes](#queries-and-indexes)).
 * **Tests** use fresh in-memory stores, so `cluub test` doesn't need a database.
 
 ## Upgrades
@@ -162,7 +193,7 @@ store Orders holds Order saved in "storage/orders.json"
 | Code | Message (example) | Fix |
 |---|---|---|
 | [E010](/reference/errors#e010) | ``Expected `holds` but found the end of the line.`` (hint: ``Stores look like `store Todos holds Todo`.``) | Add `holds ModelName`. |
-| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about, upgrade.`) | A store body may only have `about` and `upgrade` blocks. |
+| [E012](/reference/errors#e012) | `` `max` is not allowed inside a store. `` (hint: `A store can contain: about, upgrade, index, unique.`) | A store body may only have `about`, `upgrade`, `index on` and `unique on`. |
 | [E101](/reference/errors#e101) | `"Orders" is declared twice (…)` | Rename one. |
 | [E102](/reference/errors#e102) | `"orders" should be PascalCase (…)` | Rename the store. |
 | [E105](/reference/errors#e105) | `Store Orders holds "Ordr", which is not a model.` (hint: `Did you mean "Order"?`) | Hold a declared model. |
@@ -170,6 +201,7 @@ store Orders holds Order saved in "storage/orders.json"
 | [E107](/reference/errors#e107) | `Orders has no store method "fetch".` (hint: `Available: all, find, get, add, update, remove, where, count, clear.`) | Use one of the listed methods. |
 | [E108](/reference/errors#e108) | `Orders.get is missing the value for "id".` | Pass the argument. |
 | [E201](/reference/errors#e201) | `A backend api (OrderApi) can't use the data layer directly (Orders is a store).` | Call a service from the api; let the service use the store. |
+| [E126](/reference/errors#e126) | ``"tags" is a list, which can't be indexed.`` | Index single-value fields only. |
 | [E124](/reference/errors#e124) | ``Store Orders keeps nothing between runs, so it has nothing to upgrade.`` | Add `saved in "..."`, keep `upgrade` numbers increasing, give each at least one step. |
 | [E301](/reference/errors#e301) | `A store belongs in the "data" folder, but "Orders" is in models/order.clb.` | Move it to `data/`. |
 

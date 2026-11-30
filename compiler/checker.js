@@ -25,6 +25,7 @@ export const LAYERS = {
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
 export const OAUTH_PROVIDERS = ['google', 'github'];
+export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
@@ -175,6 +176,11 @@ class Checker {
     if (!m || m.kind !== 'Model') this.err('E105', `Store ${d.name} holds "${d.holds}", which is not a model.`,
       suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name)) ? `Did you mean "${suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name))}"?` : 'Declare the model first: `model Name`.', d.holdsAt);
     if (d.savedIn) this.expr(d.savedIn, this.ctx(d, 'Store'));
+    if (m?.kind === 'Model') for (const f of [...(d.indexes || []).flat(), ...(d.unique || [])]) {
+      const field = f.name === 'id' ? { type: { name: 'id' } } : m.fields.find((x) => x.name === f.name);
+      if (!field) { const s = suggest(f.name, m.fields.map((x) => x.name)); this.err('E109', `${m.name} has no field "${f.name}".`, s ? `Did you mean "${s}"?` : `Fields: ${m.fields.map((x) => x.name).join(', ')}.`, f, f.name.length); }
+      else if (!INDEXABLE.includes(field.type?.name)) this.err('E126', `"${f.name}" is a ${field.type?.name || 'value'}, which can't be indexed.`, 'Index text, number, bool, email, url, date or id fields.', f, f.name.length);
+    }
     if (d.upgrades?.length) this.upgrades(d, m?.kind === 'Model' ? m : null);
     if (d.engine === 'postgres' && d.savedIn?.kind === 'Str') {
       const text = d.savedIn.parts.map((p) => p.text ?? '').join('');

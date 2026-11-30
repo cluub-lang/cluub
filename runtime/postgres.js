@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, fieldKind } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -199,11 +199,12 @@ export function pgClient(url) {
 export async function closePostgres() { await Promise.all([...clients.values()].map((c) => c.close().catch(() => {}))); clients.clear(); }
 
 export class PgStore extends MemoryStore {
-  constructor(name, M, url, upgrades = []) {
+  constructor(name, M, url, upgrades = [], spec = {}) {
     super(name, M);
     if (!url) throw new Error(`Store ${name} is saved in PostgreSQL, but its address is empty. Set DATABASE_URL (for example postgres://user:password@localhost:5432/app).`);
     this.db = pgClient(String(url));
     this.t = `"${name.replace(/"/g, '')}"`;
+    this.spec = spec;
     this.ready = this.setup(upgrades);
     this.ready.catch(() => {}); // reported by startServer, or by the first call
   }
@@ -211,6 +212,7 @@ export class PgStore extends MemoryStore {
     const t = this.t, target = latestVersion(upgrades);
     await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data JSONB NOT NULL, seq BIGSERIAL)`);
     await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+    await this.makeIndexes();
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = $1', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from === target) return;
@@ -221,6 +223,37 @@ export class PgStore extends MemoryStore {
         await q('INSERT INTO _cluub_versions (store, version) VALUES ($1, $2) ON CONFLICT (store) DO UPDATE SET version = EXCLUDED.version', [this.name, target]);
       });
     } catch (e) { throw new Error(`Could not upgrade table ${this.name} from version ${from} to ${target}: ${e.message} Nothing was changed.`); }
+  }
+  // Index names are at most 63 characters in PostgreSQL, so long ones get a short hash.
+  async makeIndexes() {
+    const ix = async (fields, unique) => {
+      let name = `${this.name}__${unique ? 'u_' : ''}${fields.join('_')}`;
+      if (name.length > 63) name = `${name.slice(0, 50)}_${crypto.createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
+      const cols = fields.map((f) => `(${this.col(f, fieldKind(this.M, f))})`).join(', ');
+      const first = this.col(fields[0], fieldKind(this.M, fields[0]));
+      try { await this.db.query(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS "${name}" ON ${this.t} (${cols})${unique ? ` WHERE ${first} IS NOT NULL AND ${first}::text <> ''` : ''}`); }
+      catch (e) { throw new Error(`Could not add \`${unique ? 'unique' : 'index'} on ${fields.join(', ')}\` to table ${this.name}: ${e.code === '23505' ? `some saved ${this.label()} items share the same ${fields[0]}. Fix those rows first` : e.message}.`); }
+    };
+    for (const fields of this.spec.indexes || []) await ix(fields, false);
+    for (const f of this.spec.unique || []) await ix([f], true);
+  }
+  col(f, kind) { return f === 'id' ? 'id' : kind === 'number' ? `(data->>'${f}')::numeric` : kind === 'bool' ? `(data->>'${f}')::boolean` : `(data->>'${f}')`; }
+  dialect(params) {
+    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(strpos(lower(${c}), lower(${p})) > 0, FALSE)`,
+      param: (v, kind) => { params.push(String(v)); return `$${params.length}::${kind === 'number' ? 'numeric' : kind === 'bool' ? 'boolean' : 'text'}`; } };
+  }
+  // where: the condition runs in PostgreSQL as far as it can (see sqlWhere), then on each returned row.
+  async where(fn, query) {
+    if (!query) return super.where(fn);
+    await this.ready;
+    const params = [];
+    const sql = sqlWhere(query, this.M, this.dialect(params));
+    return (await this.db.query(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY seq`, params)).rows.map((r) => this.row(r)).filter(fn);
+  }
+  async taken(f, v, exceptId) {
+    const params = [], d = this.dialect(params), kind = fieldKind(this.M, f);
+    const sql = `SELECT 1 AS x FROM ${this.t} WHERE ${d.col(f, kind)} = ${d.param(v, kind)}${exceptId !== null ? ` AND id <> ${d.param(String(exceptId), 'text')}` : ''} LIMIT 1`;
+    return (await this.q(sql, params)).rows.length > 0;
   }
   async q(sql, params) { await this.ready; return this.db.query(sql, params); }
   row(r) {
@@ -236,7 +269,10 @@ export class PgStore extends MemoryStore {
       const n = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) + 1 AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n;
       m.id = String(n);
     }
-    const r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]);
+    await this.checkUnique(m);
+    let r;
+    try { r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]); }
+    catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
     if (!r.count) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
     return new this.M(m.toJSON());
   }
@@ -244,7 +280,9 @@ export class PgStore extends MemoryStore {
     const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
-    await this.q(`UPDATE ${this.t} SET data = $1 WHERE id = $2`, [JSON.stringify(m), m.id]);
+    await this.checkUnique(m, m.id);
+    try { await this.q(`UPDATE ${this.t} SET data = $1 WHERE id = $2`, [JSON.stringify(m), m.id]); }
+    catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
     return new this.M(m.toJSON());
   }
   async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); return true; }

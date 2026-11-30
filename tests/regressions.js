@@ -83,6 +83,39 @@ api AuthApi at "/api/auth"
     return AuthService.me()
 `;
 
+const QUERY_APP = (saved) => `model Order
+  item: text, required
+  status: text = "open"
+  total: number = 0
+  rush: bool = false
+  note: text
+  email: email
+
+store Orders holds Order${saved}
+  index on status
+  index on status, total
+  unique on email
+
+service OrderService
+  uses Orders
+  action byStatus(s: text) -> list of Order
+    return Orders.where(o => o.status is s)
+  action bigCalm(n: number) -> list of Order
+    return Orders.where(o => o.total > n and not o.rush)
+  action someOf(q: text) -> list of Order
+    return Orders.where(o => o.status is one of ["open", "paid"] or o.item has q)
+  action notOpen() -> list of Order
+    return Orders.where(o => not (o.status is "open"))
+  action noNote() -> list of Order
+    return Orders.where(o => o.note is nothing)
+  action rushed() -> list of Order
+    return Orders.where(o => o.rush)
+  action mixed(n: number) -> list of Order
+    return Orders.where(o => (o.total <= n or o.item has "TEA") and not (o.note is nothing))
+  action byId(id: text) -> list of Order
+    return Orders.where(o => o.id is id)
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -393,6 +426,17 @@ test "a google profile signs in and is remembered"
   sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
   expect Accounts.count() is 1
 `,
+  'unique on email: a second item with the same value is refused': QUERY_APP('') + `
+test "unique email"
+  Orders.add(Order(item: "a", email: "ada@example.com"))
+  Orders.add(Order(item: "b"))
+  Orders.add(Order(item: "c"))
+  expect Orders.add(Order(item: "d", email: "ada@example.com")) fails with "Order with this email already exists"
+  let b = Orders.add(Order(item: "e", email: "bob@example.com"))
+  expect Orders.update(b.id, {email: "ada@example.com"}) fails with "already exists"
+  Orders.update(b.id, {item: "f"})
+  expect OrderService.byStatus("open").count is 4
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -538,6 +582,8 @@ page Home at "/"
   'E125: test signs in with a provider no api offers': ['E125', 'test "t"\n  sign in with github as {id: "1"}\n'],
   'E120: sign in with google outside a test': ['E120', 'service S\n  action a()\n    sign in with google as {id: "1"}\n'],
   'E401: PostgreSQL password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in postgres "postgres://app:hunter2@db/app"\n'],
+  'E126: index on a list field': ['E126', 'model A\n  tags: list of text\n\nstore As holds A\n  index on tags\n'],
+  'E109: unique on an unknown field': ['E109', 'model A\n  x: text\n\nstore As holds A\n  unique on emial\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -739,6 +785,73 @@ test "npm functions"
         && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && /^cluub_oauth=.+HttpOnly/.test(r.headers.get('set-cookie') || '');
       good ? ok('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production') : bad('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production', JSON.stringify({ refused, status: r.status, loc: String(loc) }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // Database where: SQLite and PostgreSQL give exactly the same answers as the in-memory store,
+  // simple conditions really run in SQL, and unique / index on become database indexes.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { createBackendR, instantiate, createBackend, sqlWhere } = await import('../runtime/core.js');
+    const ROWS = [
+      { item: 'Green tea', status: 'open', total: 5, rush: false, note: 'x' },
+      { item: 'Cake', status: 'paid', total: 12, rush: true },
+      { item: 'tea pot', status: 'sent', total: 30, rush: false, note: 'gift' },
+      { item: 'Bread', status: 'open', total: 0, rush: true, email: 'b@example.com' },
+      { item: 'Jam', status: 'cancelled', total: 8.5, rush: false, note: '' },
+    ];
+    const CALLS = [['byStatus', 'open'], ['byStatus', 'nope'], ['bigCalm', 4], ['someOf', 'pot'], ['notOpen'], ['noNote'], ['rushed'], ['mixed', 8.5], ['byId', '3']];
+    const answers = async (be) => {
+      for (const r of ROWS) await be.get('Orders').add(r);
+      const out = [];
+      for (const [a, ...args] of CALLS) out.push(`${a}:${(await be.get('OrderService')[a](...args)).map((o) => o.id).join(',')}`);
+      return out.join(' ');
+    };
+    const mem = (() => { const R = createBackendR({}); return createBackend(instantiate(compile({ 'main.clb': QUERY_APP('') }).server, R), R); })();
+    const expected = await answers(mem);
+    const res = { expected };
+    const code = (saved) => { const r = compile({ 'main.clb': QUERY_APP(saved) }); if (!r.ok) throw new Error(formatAll(r.diagnostics, r.sources)); return r.server; };
+    // The SQL that simple conditions turn into.
+    const progQ = instantiate(code(''), createBackendR({}));
+    const params = [];
+    const dl = { yes: '1', no: '0', col: (f) => f, has: (c, p) => `has(${c},${p})`, param: (v) => { params.push(v); return '?'; } };
+    res.sql = sqlWhere({ and: [{ field: 'status', op: 'is', value: () => 'open' }, { not: { field: 'rush', op: 'truthy' } }] }, progQ.models.Order, dl);
+    res.sqlLoose = sqlWhere({ not: { field: 'item', op: 'has', value: () => 'x' } }, progQ.models.Order, dl);
+    if (await import('node:sqlite').then(() => true, () => false)) {
+      const sqlite = await import('node:sqlite');
+      const { SqliteStore } = await import('../runtime/node.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-query-'));
+      try {
+        const R = createBackendR({}); const prog = instantiate(code(' saved in sqlite "q.db"'), R);
+        const be = createBackend(prog, R, { storeFactory: (name, M, file, engine, ups, spec) => new SqliteStore(name, M, file, dir, sqlite, ups, spec) });
+        res.sqlite = await answers(be);
+        const idx = be.get('Orders').db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'Orders' ORDER BY name").all().map((r) => r.name).filter((n) => !n.startsWith('sqlite_')).join(',');
+        res.sqliteIdx = idx;
+        let dup = ''; try { await be.get('Orders').add({ item: 'z', email: 'b@example.com' }); } catch (e) { dup = e.message; }
+        res.sqliteDup = dup;
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    } else { res.sqlite = expected; res.sqliteIdx = 'Orders__status,Orders__status_total,Orders__u_email'; res.sqliteDup = 'Order with this email already exists'; }
+    const url = process.env.CLUUB_TEST_POSTGRES_URL;
+    if (url) {
+      const { PgStore, PgClient, closePostgres } = await import('../runtime/postgres.js');
+      const admin = new PgClient(url);
+      const T = `CluubQ${Date.now().toString(36)}`;
+      try {
+        const R = createBackendR({ env: { DATABASE_URL: url } });
+        const prog = instantiate(code(' saved in postgres env.DATABASE_URL').replace(/stores\.Orders = /, `stores.${T} = `).replace(/"Orders"/g, `"${T}"`), R);
+        const be = createBackend(prog, R, { storeFactory: (name, M, file, engine, ups, spec) => new PgStore(name, M, file, ups, spec) });
+        const store = be.get(T); await store.ready;
+        const svc = new prog.services.OrderService({ Orders: store }); // the service, wired to the renamed table
+        res.pg = await (async () => { for (const r of ROWS) await store.add(r); const out = []; for (const [a, ...args] of CALLS) out.push(`${a}:${(await svc[a](...args)).map((o) => o.id).join(',')}`); return out.join(' '); })();
+        res.pgIdx = (await admin.query('SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname', [T])).rows.map((r) => r.indexname).filter((n) => n.includes('__')).join(',');
+        let dup = ''; try { await store.add({ item: 'z', email: 'b@example.com' }); } catch (e) { dup = e.message; }
+        res.pgDup = dup;
+      } catch (e) { res.pgError = e.message; }
+      finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
+    }
+    const good = expected === 'byStatus:1,4 byStatus: bigCalm:1,3,5 someOf:1,2,3,4 notOpen:2,3,5 noNote: rushed:2,4 mixed:1,3,4,5 byId:3'
+      && res.sql === '(COALESCE(status = ?, 0) AND (NOT COALESCE(rush = ?, 0)))' && res.sqlLoose === '1'
+      && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
+      && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)));
+    good ? ok(`database where: same answers in memory, SQLite${url ? ' and PostgreSQL' : ''}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

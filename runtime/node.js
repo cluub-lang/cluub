@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
 
@@ -51,7 +51,7 @@ export class FileStore extends MemoryStore {
 // rows are checked against the current model when read. Several stores can share one database file.
 const sqliteDbs = new Map();
 export class SqliteStore extends MemoryStore {
-  constructor(name, M, file, root, sqlite, upgrades = []) {
+  constructor(name, M, file, root, sqlite, upgrades = [], spec = {}) {
     super(name, M);
     const full = path.resolve(root, file);
     let db = sqliteDbs.get(full);
@@ -64,7 +64,9 @@ export class SqliteStore extends MemoryStore {
     const t = `"${name.replace(/"/g, '')}"`;
     db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
     this.db = db;
+    this.t = t;
     this.upgrade(t, file, upgrades);
+    this.makeIndexes(spec, file);
     this.q = {
       all: db.prepare(`SELECT data FROM ${t} ORDER BY rowid`),
       one: db.prepare(`SELECT data FROM ${t} WHERE id = ?`),
@@ -75,6 +77,35 @@ export class SqliteStore extends MemoryStore {
       clear: db.prepare(`DELETE FROM ${t}`),
       maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t}`),
     };
+  }
+  // `index on a, b` and `unique on email` become SQLite indexes on the JSON fields.
+  makeIndexes(spec, file) {
+    const ix = (fields, unique) => {
+      const name = `"${this.name}__${unique ? 'u_' : ''}${fields.join('_')}"`;
+      const cols = fields.map((f) => this.col(f)).join(', ');
+      const where = unique ? ` WHERE ${this.col(fields[0])} IS NOT NULL AND ${this.col(fields[0])} <> ''` : '';
+      try { this.db.exec(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS ${name} ON ${this.t} (${cols})${where}`); }
+      catch (e) { throw new Error(`Could not add \`unique on ${fields[0]}\` to store ${this.name} in ${file}: ${/UNIQUE/i.test(e.message) ? `some saved ${this.label()} items share the same ${fields[0]}. Fix those rows first` : e.message}.`); }
+    };
+    for (const fields of spec.indexes || []) ix(fields, false);
+    for (const f of spec.unique || []) ix([f], true);
+  }
+  col(f) { return f === 'id' ? 'id' : `json_extract(data, '$.${f}')`; }
+  dialect(params) {
+    return { yes: '1', no: '0', col: (f) => this.col(f), has: (c, p) => `COALESCE(instr(lower(${c}), lower(${p})) > 0, 0)`,
+      param: (v) => { params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); return '?'; } };
+  }
+  // where: the condition runs in SQLite as far as it can (see sqlWhere), then on each returned row.
+  async where(fn, q) {
+    if (!q) return super.where(fn);
+    const params = [];
+    const sql = sqlWhere(q, this.M, this.dialect(params));
+    return this.db.prepare(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY rowid`).all(...params).map((r) => this.row(r)).filter(fn);
+  }
+  async taken(f, v, exceptId) {
+    const params = [], d = this.dialect(params);
+    const sql = `SELECT 1 AS x FROM ${this.t} WHERE ${d.col(f)} = ${d.param(v)}${exceptId !== null ? ` AND id <> ${d.param(String(exceptId))}` : ''} LIMIT 1`;
+    return !!this.db.prepare(sql).get(...params);
   }
   // Each store's upgrade version lives in _cluub_versions. Older rows are upgraded in one transaction.
   upgrade(t, file, upgrades) {
@@ -106,6 +137,7 @@ export class SqliteStore extends MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     if (m.id === undefined || m.id === '') m.id = String((this.q.maxId.get().n || 0) + 1);
     if (this.q.one.get(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+    await this.checkUnique(m);
     this.q.insert.run(m.id, JSON.stringify(m));
     return new this.M(m.toJSON());
   }
@@ -113,6 +145,7 @@ export class SqliteStore extends MemoryStore {
     const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
+    await this.checkUnique(m, m.id);
     this.q.update.run(JSON.stringify(m), m.id);
     return new this.M(m.toJSON());
   }
@@ -192,7 +225,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
-    storeFactory: (name, M, file, engine, upgrades) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades) : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
+    storeFactory: (name, M, file, engine, upgrades, spec) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades, spec) : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades, spec) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message

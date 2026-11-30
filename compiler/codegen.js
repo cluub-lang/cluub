@@ -109,6 +109,11 @@ class Gen {
       const vals = e.resolved.filled.map((a) => (a ? this.expr(a.value, cx) : 'undefined'));
       while (vals.length && vals[vals.length - 1] === 'undefined') vals.pop();
       const callee = e.callee.kind === 'Member' ? `${this.expr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
+      // Store.where(x => ...): also pass the condition as a query, so database stores filter in SQL.
+      if (e.callee.kind === 'Member' && e.callee.prop === 'where' && e.callee.obj.ref?.decl?.kind === 'Store') {
+        const q = this.queryOf(e.resolved.filled[0]?.value, cx);
+        if (q) vals.push(q);
+      }
       return `(await ${callee}(${vals.join(', ')}))`;
     }
     const args = e.args.map((a) => this.expr(a.value, cx)).join(', ');
@@ -122,6 +127,28 @@ class Gen {
     const callee = this.expr(c, cx);
     const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword'].includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
+  }
+
+  // `x => x.status is "open" and x.total > 10` as a query tree the stores can turn into SQL, or null.
+  // Parts it can't express become null; the store treats them as "keep the row" and the function
+  // itself still checks every row that comes back.
+  queryOf(fn, cx) {
+    if (!fn || fn.kind !== 'Lambda' || fn.params.length !== 1) return null;
+    const p = fn.params[0];
+    const mentions = (e) => !!e && typeof e === 'object' && (Array.isArray(e) ? e.some(mentions)
+      : (e.kind === 'Name' && e.name === p) || Object.entries(e).some(([k, v]) => k !== 'ref' && k !== 'decl' && mentions(v)));
+    const field = (e) => (e?.kind === 'Member' && e.obj.kind === 'Name' && e.obj.name === p && /^[A-Za-z_]\w*$/.test(e.prop) ? e.prop : null);
+    const q = (e) => {
+      if (e.kind === 'Binary' && (e.op === 'and' || e.op === 'or')) return `{${e.op}: [${q(e.left) || 'null'}, ${q(e.right) || 'null'}]}`;
+      if (e.kind === 'Unary' && e.op === 'not') { const inner = q(e.expr); return inner ? `{not: ${inner}}` : null; }
+      if (e.kind === 'Binary' && ['is', '<', '>', '<=', '>=', 'has', 'oneOf'].includes(e.op)) {
+        const f = field(e.left);
+        return f && !mentions(e.right) ? `{field: ${S(f)}, op: ${S(e.op)}, value: () => (${this.expr(e.right, cx)})}` : null;
+      }
+      const f = field(e);
+      return f ? `{field: ${S(f)}, op: "truthy"}` : null;
+    };
+    return q(fn.body);
   }
 
   // ---------- statements ----------
@@ -203,7 +230,7 @@ class Gen {
     out += 'const models = {};\nconst stores = {};\nconst clients = {};\nconst services = {};\nconst apis = [];\nconst tests = [];\n\n';
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
-      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}};\n`;
+      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}${d.indexes?.length ? `, indexes: ${S(d.indexes.map((ix) => ix.map((f) => f.name)))}` : ''}${d.unique?.length ? `, unique: ${S(d.unique.map((f) => f.name))}` : ''}};\n`;
       if (d.kind === 'Client') out += this.client(d);
       if (d.kind === 'Service') out += this.service(d);
       if (d.kind === 'Api') out += this.api(d);

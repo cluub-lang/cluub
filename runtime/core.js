@@ -318,6 +318,48 @@ export function sampleValue(f, models = {}) {
 }
 
 // ---------- stores (data layer) ----------
+// ---------- queries for database stores ----------
+// Turns a where query tree (from the compiler) into SQL. Each part is either exact (same answer as the
+// Cluub condition) or a looser pre-filter; `not` is only used around exact parts. The stores still run
+// the condition itself on every row SQL returns, so results are always the same as in memory.
+const TEXTY = ['text', 'id', 'email', 'url', 'date'];
+export function fieldKind(M, name) {
+  if (name === 'id') return 'text';
+  const t = M.def.fields.find((f) => f.name === name)?.type?.name;
+  return TEXTY.includes(t) ? 'text' : t === 'number' ? 'number' : t === 'bool' ? 'bool' : null;
+}
+const fits = (kind, v) => (kind === 'text' ? typeof v === 'string' : kind === 'number' ? typeof v === 'number' && Number.isFinite(v) : typeof v === 'boolean');
+// dialect: { col(field, kind) -> sql, param(value, kind) -> placeholder, yes, no }
+export function sqlWhere(q, M, d) {
+  const ANY = { sql: d.yes, exact: false };
+  const build = (q) => {
+    if (!q) return ANY;
+    if (q.and) { const [a, b] = q.and.map(build); return { sql: `(${a.sql} AND ${b.sql})`, exact: a.exact && b.exact }; }
+    if (q.or) { const [a, b] = q.or.map(build); return a === ANY || b === ANY || a.sql === d.yes || b.sql === d.yes ? ANY : { sql: `(${a.sql} OR ${b.sql})`, exact: a.exact && b.exact }; }
+    if (q.not) { const a = build(q.not); return a.exact ? { sql: `(NOT ${a.sql})`, exact: true } : ANY; }
+    const kind = fieldKind(M, q.field);
+    if (!kind) return ANY;
+    const col = d.col(q.field, kind);
+    if (q.op === 'truthy') return kind === 'bool' ? { sql: `COALESCE(${col} = ${d.param(true, 'bool')}, ${d.no})`, exact: true } : ANY;
+    let v;
+    try { v = q.value(); } catch { return ANY; }
+    if (q.op === 'is') {
+      if (v === null || v === undefined) return { sql: `(${col} IS NULL)`, exact: true };
+      return fits(kind, v) ? { sql: `COALESCE(${col} = ${d.param(v, kind)}, ${d.no})`, exact: true } : { sql: d.no, exact: true };
+    }
+    if (['<', '>', '<=', '>='].includes(q.op)) return kind === 'number' && fits('number', v) ? { sql: `(${col} ${q.op} ${d.param(v, kind)} OR ${col} IS NULL)`, exact: false } : ANY;
+    if (q.op === 'has') return kind === 'text' && typeof v === 'string' ? { sql: d.has(col, d.param(v, 'text')), exact: false } : ANY;
+    if (q.op === 'oneOf') {
+      if (!Array.isArray(v) || v.some((x) => x === null || x === undefined)) return ANY;
+      const ok = v.filter((x) => fits(kind, x));
+      return ok.length ? { sql: `COALESCE(${col} IN (${ok.map((x) => d.param(x, kind)).join(', ')}), ${d.no})`, exact: true } : { sql: d.no, exact: true };
+    }
+    return ANY;
+  };
+  return build(q).sql;
+}
+const uniqueValue = (v) => v !== null && v !== undefined && v !== '';
+
 // ---------- store upgrades (`upgrade N` blocks) ----------
 export const latestVersion = (ups) => Math.max(0, ...(ups || []).map((u) => u.version));
 // Applies every upgrade above `from` to plain saved rows, in order, then checks each row against the
@@ -352,6 +394,7 @@ export class MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     if (m.id === undefined || m.id === '') m.id = String(this.next);
     if (this.items.has(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+    await this.checkUnique(m);
     this.next = Math.max(this.next, (Number(m.id) || 0)) + 1;
     this.items.set(m.id, m);
     await this.persist();
@@ -361,12 +404,21 @@ export class MemoryStore {
     const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
+    await this.checkUnique(m, m.id);
     this.items.set(m.id, m);
     await this.persist();
     return this.copy(m);
   }
   async remove(id) { await this.get(id); this.items.delete(String(id)); await this.persist(); return true; }
   async where(fn) { return (await this.all()).filter(fn); }
+  // `unique on email`: a second item with the same (non-empty) value is refused.
+  async checkUnique(m, exceptId = null) {
+    for (const f of this.unique || []) {
+      if (!uniqueValue(m[f])) continue;
+      if (await this.taken(f, m[f], exceptId)) throw new Fail(`${this.label()} with this ${f} already exists`, 409);
+    }
+  }
+  async taken(f, v, exceptId) { for (const x of this.items.values()) if (x.id !== exceptId && __eq(x[f], v)) return true; return false; }
   async count() { return this.items.size; }
   async clear() { this.items.clear(); this.next = 1; await this.persist(); }
   load(list) { for (const x of list || []) { const m = new this.M(x); this.items.set(m.id, m); this.next = Math.max(this.next, (Number(m.id) || 0) + 1); } }
@@ -501,7 +553,9 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     if (deps[name]) return deps[name];
     if (prog.stores[name]) {
       const s = prog.stores[name];
-      return (deps[name] = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || []) : new MemoryStore(name, prog.models[s.model]));
+      const store = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || [], s) : new MemoryStore(name, prog.models[s.model]);
+      store.unique = s.unique || [];
+      return (deps[name] = store);
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
     if (prog.services[name]) {

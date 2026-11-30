@@ -98,6 +98,7 @@ export const CODES = {
   E123: 'Page guard is not fixed',
   E124: 'Store upgrade is not valid',
   E125: 'Sign-in provider route is not valid',
+  E126: 'Field can not be indexed',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',

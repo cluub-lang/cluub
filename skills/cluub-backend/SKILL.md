@@ -13,6 +13,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 ## Stores (`data/`) and clients (`network/`)
 - Persist with `saved in sqlite "storage/app.db"` for anything beyond a small JSON file (`saved in "storage/x.json"`); stores can share one SQLite file. For a database server use `saved in postgres env.DATABASE_URL`, with the address (and password) only in `.env`.
 - When a model changes in a way old saved rows don't fit (rename, new required field, new type), add a new `upgrade N` block to the store (`rename`, `remove`, `fill`, `change`); never edit an upgrade that has already run.
+- Filter with `Store.where(x => ...)` on the item's own fields so SQLite/PostgreSQL can run it in SQL; add `index on field` for fields you filter on often and `unique on email` for values that must not repeat (instead of checking by hand).
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
 - Social sign-in: `oauth google at "/google" then go to "/account"` (or `github`) in the auth api calls a service with `profile.id`, `profile.email`, `profile.name`; the service finds or creates the account and signs it in. Test with `sign in with google as {...}`.
