@@ -96,7 +96,7 @@ store Orders holds Order saved in "storage/orders.json"
     remove legacy
 ```
 Methods: `all()`, `find(id)` (nothing if missing), `get(id)` (fails 404 if missing), `add(item)`,
-`update(id, changes)`, `remove(id)`, `where(x => condition)`, `count()`, `clear()`.
+`update(id, changes)`, `remove(id)`, `where(x => condition)`, `list(where:, sortBy:, descending:, skip:, take:)` (all named and optional; sorts and pages in SQL when it can), `count()`, `clear()`.
 
 ### client (network layer)
 ```

@@ -13,7 +13,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 ## Stores (`data/`) and clients (`network/`)
 - Persist with `saved in sqlite "storage/app.db"` for anything beyond a small JSON file (`saved in "storage/x.json"`); stores can share one SQLite file. For a database server use `saved in postgres env.DATABASE_URL`, with the address (and password) only in `.env`.
 - When a model changes in a way old saved rows don't fit (rename, new required field, new type), add a new `upgrade N` block to the store (`rename`, `remove`, `fill`, `change`); never edit an upgrade that has already run.
-- Filter with `Store.where(x => ...)` on the item's own fields so SQLite/PostgreSQL can run it in SQL; add `index on field` for fields you filter on often and `unique on email` for values that must not repeat (instead of checking by hand).
+- Filter with `Store.where(x => ...)` on the item's own fields so SQLite/PostgreSQL can run it in SQL; add `index on field` for fields you filter on often and `unique on email` for values that must not repeat (instead of checking by hand). For sorted pages use `Store.list(where: ..., sortBy: o => o.field, descending: yes, skip: n, take: 20)` rather than `.sortBy` / `.take` on `all()`, so the database sorts and pages.
 - Changes that must happen together (a transfer, an order plus its stock) go in a `transaction` block in the service. Keep the block short: no AI or client calls inside it.
 - Starting data (plans, categories, the first admin) goes in a `seed` block on the store, not in a service; it is added only when the store is empty. Back up with `cluub backup`.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.

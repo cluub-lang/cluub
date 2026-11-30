@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -292,6 +292,15 @@ export class PgStore extends MemoryStore {
     const params = [];
     const sql = sqlWhere(query, this.M, this.dialect(params));
     return (await this.q(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY seq`, params)).rows.map((r) => this.row(r)).filter(fn);
+  }
+  // list: ORDER BY / LIMIT in PostgreSQL when that gives the same answer (text sorts by code point, as in the app).
+  async list(o = {}) {
+    await this.ready;
+    const params = [];
+    const d = { ...this.dialect(params), order: (c, kind) => (kind === 'text' ? `${c} COLLATE "C"` : c), limit: (take, skip) => `LIMIT ${take === null ? 'ALL' : take} OFFSET ${skip}` };
+    const p = sqlList(o, this.M, d, 'seq');
+    const rows = (await this.q(`SELECT data FROM ${this.t} ${p.sql}`, params)).rows.map((r) => this.row(r));
+    return listInApp(p.filter ? rows.filter(o.where) : rows, o, p);
   }
   async taken(f, v, exceptId) {
     const params = [], d = this.dialect(params), kind = fieldKind(this.M, f);

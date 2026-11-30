@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
 import { createMailer } from './email.js';
@@ -115,6 +115,14 @@ export class SqliteStore extends MemoryStore {
     const params = [];
     const sql = sqlWhere(q, this.M, this.dialect(params));
     return this.db.prepare(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY rowid`).all(...params).map((r) => this.row(r)).filter(fn);
+  }
+  async list(o = {}) {
+    await this.enter();
+    const params = [];
+    const d = { ...this.dialect(params), order: (c) => c, limit: (take, skip) => `LIMIT ${take === null ? -1 : take} OFFSET ${skip}` };
+    const p = sqlList(o, this.M, d, 'rowid');
+    const rows = this.db.prepare(`SELECT data FROM ${this.t} ${p.sql}`).all(...params).map((r) => this.row(r));
+    return listInApp(p.filter ? rows.filter(o.where) : rows, o, p);
   }
   async taken(f, v, exceptId) {
     await this.enter();

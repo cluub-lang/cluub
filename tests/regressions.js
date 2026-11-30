@@ -114,6 +114,18 @@ service OrderService
     return Orders.where(o => (o.total <= n or o.item has "TEA") and not (o.note is nothing))
   action byId(id: text) -> list of Order
     return Orders.where(o => o.id is id)
+  action pageByTotal(s: number, t: number) -> list of Order
+    return Orders.list(sortBy: o => o.total, descending: yes, skip: s, take: t)
+  action openByItem() -> list of Order
+    return Orders.list(where: o => o.status is one of ["open", "sent"], sortBy: o => o.item)
+  action byNote(t: number) -> list of Order
+    return Orders.list(sortBy: o => o.note, take: t)
+  action looseByRush(t: number) -> list of Order
+    return Orders.list(where: o => o.item has "a", sortBy: o => o.rush, skip: 1, take: t)
+  action byLength() -> list of Order
+    return Orders.list(sortBy: o => o.item.length, descending: yes)
+  action firstTwo() -> list of Order
+    return Orders.list(take: 2)
 `;
 
 const TX_APP = (saved) => `model Account
@@ -1092,6 +1104,7 @@ page Home at "/"
   'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
   'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],
   'E129: computed token value': ['E129', 'theme Brand\n  primary env.COLOR\n'],
+  'E108: list with an unknown option': ['E108', MODEL + 'service S\n  uses Items\n  action a() -> list of Item\n    return Items.list(order: o => o.qty)\n'],
   'E130: component styles with an expression': ['E130', 'component Tag\n  css "a {x}"\n  view\n    text "t"\n'],
   'E130: component styles never closed': ['E130', 'component Tag\n  css \"\"\"\n    .a { color: red\n    \"\"\"\n  view\n    text "t"\n'],
   'E130: component styles with @import': ['E130', 'component Tag\n  css \"\"\"\n    @import "x.css";\n    \"\"\"\n  view\n    text "t"\n'],
@@ -1339,7 +1352,7 @@ test "npm functions"
   // simple conditions really run in SQL, and unique / index on become database indexes.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
-    const { createBackendR, instantiate, createBackend, sqlWhere } = await import('../runtime/core.js');
+    const { createBackendR, instantiate, createBackend, sqlWhere, sqlList } = await import('../runtime/core.js');
     const ROWS = [
       { item: 'Green tea', status: 'open', total: 5, rush: false, note: 'x' },
       { item: 'Cake', status: 'paid', total: 12, rush: true },
@@ -1347,7 +1360,7 @@ test "npm functions"
       { item: 'Bread', status: 'open', total: 0, rush: true, email: 'b@example.com' },
       { item: 'Jam', status: 'cancelled', total: 8.5, rush: false, note: '' },
     ];
-    const CALLS = [['byStatus', 'open'], ['byStatus', 'nope'], ['bigCalm', 4], ['someOf', 'pot'], ['notOpen'], ['noNote'], ['rushed'], ['mixed', 8.5], ['byId', '3']];
+    const CALLS = [['byStatus', 'open'], ['byStatus', 'nope'], ['bigCalm', 4], ['someOf', 'pot'], ['notOpen'], ['noNote'], ['rushed'], ['mixed', 8.5], ['byId', '3'], ['pageByTotal', 1, 2], ['openByItem'], ['byNote', 4], ['looseByRush', 9], ['byLength'], ['firstTwo']];
     const answers = async (be) => {
       for (const r of ROWS) await be.get('Orders').add(r);
       const out = [];
@@ -1364,6 +1377,10 @@ test "npm functions"
     const dl = { yes: '1', no: '0', col: (f) => f, has: (c, p) => `has(${c},${p})`, param: (v) => { params.push(v); return '?'; } };
     res.sql = sqlWhere({ and: [{ field: 'status', op: 'is', value: () => 'open' }, { not: { field: 'rush', op: 'truthy' } }] }, progQ.models.Order, dl);
     res.sqlLoose = sqlWhere({ not: { field: 'item', op: 'has', value: () => 'x' } }, progQ.models.Order, dl);
+    const dlist = { ...dl, order: (c) => c, limit: (t, s) => `LIMIT ${t} OFFSET ${s}` };
+    res.listSql = sqlList({ where: () => true, query: { field: 'status', op: 'is', value: () => 'open' }, sortBy: (o) => o.total, sortField: 'total', descending: true, skip: 1, take: 2 }, progQ.models.Order, dlist, 'seq');
+    res.listLoose = sqlList({ where: () => true, query: { field: 'item', op: 'has', value: () => 'a' }, sortBy: (o) => o.total, sortField: 'total', take: 2 }, progQ.models.Order, dlist, 'seq');
+    res.badTake = await mem.get('Orders').list({ take: -1 }).then(() => 'none', (e) => e.message);
     if (await import('node:sqlite').then(() => true, () => false)) {
       const sqlite = await import('node:sqlite');
       const { SqliteStore } = await import('../runtime/node.js');
@@ -1396,8 +1413,11 @@ test "npm functions"
       } catch (e) { res.pgError = e.message; }
       finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
     }
-    const good = expected === 'byStatus:1,4 byStatus: bigCalm:1,3,5 someOf:1,2,3,4 notOpen:2,3,5 noNote: rushed:2,4 mixed:1,3,4,5 byId:3'
+    // list: totals 5,12,30,0,8.5; items Green tea,Cake,tea pot,Bread,Jam; notes x,'',gift,'',''; rush f,t,f,t,f.
+    const good = expected === 'byStatus:1,4 byStatus: bigCalm:1,3,5 someOf:1,2,3,4 notOpen:2,3,5 noNote: rushed:2,4 mixed:1,3,4,5 byId:3 pageByTotal:2,5 openByItem:4,1,3 byNote:2,4,5,3 looseByRush:3,5,2,4 byLength:1,3,4,2,5 firstTwo:1,2'
       && res.sql === '(COALESCE(status = ?, 0) AND (NOT COALESCE(rush = ?, 0)))' && res.sqlLoose === '1'
+      && res.listSql.sql === 'WHERE COALESCE(status = ?, 0) ORDER BY (total IS NULL), total DESC, seq LIMIT 2 OFFSET 1' && !res.listSql.sort && !res.listSql.slice && !res.listSql.filter
+      && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
       && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)));
     good ? ok(`database where: same answers in memory, SQLite${url ? ' and PostgreSQL' : ''}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));

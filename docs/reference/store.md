@@ -47,6 +47,7 @@ Services call these on the store by name, for example `Orders.get(id)`. Every ca
 | `update(id, changes)` | The updated item. `changes` is an object (`{done: true}`) or a model value; its fields are merged over the current item and the result is validated again. The `id` never changes. | 404 if missing; 400 if the result breaks a rule or `changes` has an unknown field |
 | `remove(id)` | `true` | 404 if missing |
 | `where(x => condition)` | A list of copies of the items for which the condition is true. | never |
+| `list(where:, sortBy:, descending:, skip:, take:)` | A page of items: those for which `where` is true (all items without it), sorted by `sortBy` (smallest first, or largest first with `descending: yes`), then `skip` items left out and at most `take` kept. Every option is named and optional. See [Sorting and paging](#sorting-and-paging). | 400 if `skip` or `take` is not a whole number from 0 |
 | `count()` | The number of items. | never |
 | `clear()` | Removes every item and restarts ids at `1`. | never |
 
@@ -180,6 +181,31 @@ service OrderService
 * **`index on`** creates a database index on those fields (several fields make one combined index). Add one for fields you filter on often. JSON stores ignore indexes.
 * **`unique on email`** refuses `add` or `update` when another item already has that value (empty and missing values don't count): `Order with this email already exists` (409). SQLite and PostgreSQL also back it with a unique index, so two requests at the same moment can't both win. Adding `unique on` to a store whose saved data already has duplicates stops startup with a message naming the field.
 * Fields must be in the model (**E109**) and hold one value: text, number, bool, email, url, date or id (**E126**).
+
+## Sorting and paging
+
+`list` filters, sorts and pages in one call; in SQLite and PostgreSQL it runs in the database when it can:
+
+```cluub
+model Order
+  item: text, required
+  status: text = "open"
+  total: number = 0
+
+store Orders holds Order saved in sqlite "storage/app.db"
+  index on status, total
+
+service OrderService
+  uses Orders
+  action page(n: number) -> list of Order
+    return Orders.list(where: o => o.status is "open", sortBy: o => o.total, descending: yes, skip: n * 20, take: 20)
+  action newest() -> list of Order
+    return Orders.list(take: 10)
+```
+
+* **Order.** `sortBy` gives the value to sort on. Items without a value (`nothing`) come last, also with `descending: yes`. Items with the same value keep the order they were added in, and without `sortBy` the order is the order they were added in. Text sorts by character code (`"B"` before `"a"`), the same everywhere.
+* **What runs in SQL.** A plain field (`sortBy: o => o.total`) becomes `ORDER BY`; `skip` and `take` become `LIMIT` / `OFFSET` when the `where` condition runs completely in SQL (see [what runs in SQL](#queries-and-indexes)). Otherwise the database still filters what it can and the app sorts and pages the rest, so the answer is the same in every store; only the speed differs.
+* **Paging.** `skip` and `take` are whole numbers from 0; anything else fails with 400 (`` `take` must be a whole number from 0 ``). Pass the page number from the api: `skip: page * 20, take: 20`.
 
 ## PostgreSQL stores
 
@@ -352,7 +378,7 @@ test "counting"
 
 * **Memory and JSON stores keep everything in memory**, and `saved in "x.json"` rewrites the whole file on every change. This suits prototypes and small apps (thousands of items); use [SQLite](#sqlite-stores) or [PostgreSQL](#postgresql-stores) for more.
 * **One process per JSON or SQLite file.** Two servers writing the same JSON file overwrite each other. PostgreSQL is safe with several processes.
-* **No sorting or paging in the database.** `where` runs simple conditions in SQLite and PostgreSQL ([Queries and indexes](#queries-and-indexes)); sort and page the result with list helpers such as `.sortBy(x => ...)` and `.take(n)`.
+* **Sorting in SQL needs a plain field.** `list(sortBy: o => o.item.length)` works, but sorts in the app after reading every matching row ([Sorting and paging](#sorting-and-paging)).
 * **In memory and JSON stores, `where` runs your condition on copies of every item**, so cost grows with store size.
 * **`clear()` restarts ids at 1**, which can reuse ids that other data still refers to.
 * **Records loaded from a file must still match the model.** Adding a `required` field to a model can stop the server from starting until old records are fixed.

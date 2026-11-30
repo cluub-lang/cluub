@@ -111,6 +111,17 @@ class Gen {
       const vals = e.resolved.filled.map((a) => (a ? this.expr(a.value, cx) : 'undefined'));
       while (vals.length && vals[vals.length - 1] === 'undefined') vals.pop();
       const callee = e.callee.kind === 'Member' ? `${this.expr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
+      // Store.list(where:, sortBy:, ...): one options object; the where condition also goes as a query and a
+      // plain `o => o.field` sort as its field name, so database stores can sort and page in SQL.
+      if (e.callee.kind === 'Member' && e.callee.prop === 'list' && e.callee.obj.ref?.decl?.kind === 'Store') {
+        const names = ['where', 'sortBy', 'descending', 'skip', 'take'];
+        const opts = e.resolved.filled.map((a, i) => (a ? `${names[i]}: ${this.expr(a.value, cx)}` : null)).filter(Boolean);
+        const w = e.resolved.filled[0]?.value, sb = e.resolved.filled[1]?.value;
+        const q = w ? this.queryOf(w, cx) : null;
+        if (q) opts.push(`query: ${q}`);
+        if (sb?.kind === 'Lambda' && sb.params.length === 1 && sb.body.kind === 'Member' && sb.body.obj.kind === 'Name' && sb.body.obj.name === sb.params[0] && /^[A-Za-z_]\w*$/.test(sb.body.prop)) opts.push(`sortField: ${S(sb.body.prop)}`);
+        return `(await ${callee}({${opts.join(', ')}}))`;
+      }
       // Store.where(x => ...): also pass the condition as a query, so database stores filter in SQL.
       if (e.callee.kind === 'Member' && e.callee.prop === 'where' && e.callee.obj.ref?.decl?.kind === 'Store') {
         const q = this.queryOf(e.resolved.filled[0]?.value, cx);

@@ -410,7 +410,9 @@ export function fieldKind(M, name) {
 }
 const fits = (kind, v) => (kind === 'text' ? typeof v === 'string' : kind === 'number' ? typeof v === 'number' && Number.isFinite(v) : typeof v === 'boolean');
 // dialect: { col(field, kind) -> sql, param(value, kind) -> placeholder, yes, no }
-export function sqlWhere(q, M, d) {
+export function sqlWhere(q, M, d) { return sqlWhereParts(q, M, d).sql; }
+// { sql, exact }: exact when SQL gives the same rows as the condition itself.
+export function sqlWhereParts(q, M, d) {
   const ANY = { sql: d.yes, exact: false };
   const build = (q) => {
     if (!q) return ANY;
@@ -436,7 +438,48 @@ export function sqlWhere(q, M, d) {
     }
     return ANY;
   };
-  return build(q).sql;
+  const r = build(q);
+  return { sql: r.sql, exact: r === ANY ? !q : r.exact };
+}
+
+// ---------- list: where, sortBy, descending, skip, take ----------
+// Checks skip / take: whole numbers from 0.
+export function listCount(v, name) {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new Fail(`\`${name}\` must be a whole number from 0, not ${JSON.stringify(v)}`);
+  return v;
+}
+// In the app: sort (stable, so ties keep the order items were added; nothing comes last) then skip / take.
+export function listInApp(rows, o, { sort = true, slice = true } = {}) {
+  let out = rows;
+  if (sort && o.sortBy) {
+    const key = (x) => { const v = o.sortBy(x); return v === undefined ? null : v; };
+    const keyed = out.map((x) => [key(x), x]);
+    keyed.sort(([a], [b]) => {
+      if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+      const c = a < b ? -1 : a > b ? 1 : 0;
+      return o.descending ? -c : c;
+    });
+    out = keyed.map(([, x]) => x);
+  }
+  if (slice) {
+    const skip = listCount(o.skip, 'skip') || 0, take = listCount(o.take, 'take');
+    out = out.slice(skip, take === null ? undefined : skip + take);
+  }
+  return out;
+}
+// For database stores: WHERE, ORDER BY and LIMIT / OFFSET as far as SQL can give the same answer.
+// d also has order(col, kind) for how a column sorts, and limit(take, skip) for the paging clause.
+export function sqlList(o, M, d, seq) {
+  const w = o.where ? (o.query ? sqlWhereParts(o.query, M, d) : { sql: d.yes, exact: false }) : { sql: d.yes, exact: true };
+  const kind = o.sortField ? fieldKind(M, o.sortField) : null;
+  const sortInSql = !o.sortBy || !!kind;
+  let order = seq;
+  if (o.sortBy && kind) { const c = d.order(d.col(o.sortField, kind), kind); order = `(${c} IS NULL), ${c}${o.descending ? ' DESC' : ''}, ${seq}`; }
+  const skip = listCount(o.skip, 'skip'), take = listCount(o.take, 'take');
+  const sliceInSql = w.exact && sortInSql;
+  const limit = sliceInSql && (skip || take !== null) ? ` ${d.limit(take, skip || 0)}` : '';
+  return { sql: `WHERE ${w.sql} ORDER BY ${order}${limit}`, sort: !sortInSql, slice: !sliceInSql, filter: !w.exact };
 }
 const uniqueValue = (v) => v !== null && v !== undefined && v !== '';
 
@@ -546,6 +589,11 @@ export class MemoryStore {
   }
   async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); this.changed?.(); return true; }
   async where(fn) { return (await this.all()).filter(fn); }
+  // list(where:, sortBy:, descending:, skip:, take:): all named and optional.
+  async list(o = {}) {
+    listCount(o.skip, 'skip'); listCount(o.take, 'take');
+    return listInApp(o.where ? await this.where(o.where) : await this.all(), o);
+  }
   // `unique on email`: a second item with the same (non-empty) value is refused.
   async checkUnique(m, exceptId = null) {
     for (const f of this.unique || []) {

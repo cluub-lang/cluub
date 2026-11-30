@@ -25,7 +25,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Generated tests for models, services, apis, pages and buttons | ✅ |
 | Headless full-stack UI tests | ✅ |
 | `cluub explain` for PO / BA / QA / dev | ✅ |
-| `where` in SQL, `index on`, `unique on` | ✅ |
+| `where` in SQL, `index on`, `unique on`; sorting and paging in SQL with `list` | ✅ |
 | `transaction` blocks; PostgreSQL connection pool | ✅ |
 | `send email` (Resend, Postmark, SMTP); link tokens and password reset | ✅ |
 | File uploads: `file` type, `upload` element, disk or S3 storage | ✅ |
@@ -60,7 +60,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 4. ~~Routing extras~~ ✅ done: pages inside pages to any depth (`inside Settings`), `query` in pages, code splitting in builds, and route guards.
 
 ### Data
-5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding and backups are done; next sorting and paging in SQL.
+5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding, backups and sorting and paging in SQL (`list`) are done.
 6. **Choose a database when creating an app**: done for JSON files, SQLite and PostgreSQL (`npm create cluub` asks; `cluub new --db`), with a Compose file for local PostgreSQL; next MySQL and MongoDB stores.
 
 ### Robustness

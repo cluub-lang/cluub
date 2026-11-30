@@ -9,6 +9,8 @@ export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', '
 export const STORE_METHODS = {
   all: [], find: ['id'], get: ['id'], add: ['item'], update: ['id', 'changes'], remove: ['id'],
   where: ['test'], count: [], clear: [],
+  // all named and optional: Orders.list(where: o => ..., sortBy: o => o.total, descending: yes, skip: 20, take: 10)
+  list: ['where?', 'sortBy?', 'descending?', 'skip?', 'take?'],
 };
 export const BUILTINS = {
   now: { fn: true }, today: { fn: true }, round: { fn: true }, text: { fn: true }, number: { fn: true },
@@ -693,7 +695,7 @@ class Checker {
         const d = ref.decl;
         let params = null, what = null, names = [];
         if (d.kind === 'Service') { const a = d.actions.find((x) => x.name === c.prop); names = d.actions.map((x) => x.name); what = 'action'; if (a) params = a.params; }
-        else if (d.kind === 'Store') { names = Object.keys(STORE_METHODS); what = 'store method'; if (STORE_METHODS[c.prop]) params = STORE_METHODS[c.prop].map((n) => ({ name: n })); }
+        else if (d.kind === 'Store') { names = Object.keys(STORE_METHODS); what = 'store method'; if (STORE_METHODS[c.prop]) params = STORE_METHODS[c.prop].map((n) => (n.endsWith('?') ? { name: n.slice(0, -1), type: { optional: true } } : { name: n })); }
         else if (d.kind === 'Api' || d.kind === 'Client') {
           names = d.routes.map((x) => x.name); what = 'route';
           const r = d.routes.find((x) => x.name === c.prop);
