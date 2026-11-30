@@ -32,6 +32,7 @@ store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path
 | `upgrade N` | Steps that bring rows saved by an older version of the model up to date. See [Upgrades](#upgrades). | No | none |
 | `index on a, b` | Makes `where` on these fields fast in SQLite and PostgreSQL. See [Queries and indexes](#queries-and-indexes). | No | none |
 | `unique on email` | Refuses a second item with the same non-empty value (409). Works for every kind of store. | No | none |
+| `seed` | Items to add when the store is empty, one per line. See [Seeding](#seeding). | No | none |
 
 ### Methods
 
@@ -97,6 +98,30 @@ A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it a
 * **Durability.** The database runs in WAL mode with a 5 second busy timeout. Keep `storage/` on a volume in Docker (`cluub build --docker` does this).
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
 * `where` runs in SQLite for simple conditions; see [Queries and indexes](#queries-and-indexes).
+
+## Seeding
+
+```cluub
+model Plan
+  name: text, required
+  price: number = 0
+
+store Plans holds Plan saved in sqlite "storage/app.db"
+  seed
+    Plan(name: "Free")
+    Plan(name: "Pro", price: 10)
+```
+
+When the server starts, each store with a `seed` block that is **empty** gets those items, in order. A store that already has items is left alone, so seeds never duplicate or overwrite data. Every test also starts with the seeded stores. Each line creates one item of the stored model (**E127** otherwise).
+
+## Backups
+
+`cluub backup` writes every saved store (JSON, SQLite or PostgreSQL) as a plain JSON file, `backups/<date>/Orders.json`, plus a copy of uploaded files kept on disk, while the app can keep running. `cluub restore backups/<date>` loads such a backup back:
+
+* Restore refuses to add to a store that already has items; add `--replace` to empty those stores first.
+* A backup is not tied to the kind of store: back up a JSON-file app and restore it into the same app saved in PostgreSQL to move your data.
+* Ids, and therefore links between items, are kept. Seeds don't run during backup or restore.
+* Uploaded files in S3 are not copied; use your provider's versioning or replication. For large PostgreSQL databases, also use `pg_dump`.
 
 ## Transactions
 

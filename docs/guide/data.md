@@ -135,6 +135,22 @@ page EditProfile at "/profile"
 
 Files are kept in `storage/uploads/`, or in S3-compatible storage when `S3_BUCKET` is set. See [Files](/guide/deployment#uploaded-files) for storage and [`upload`](/reference/view-elements#upload) for the field.
 
+### Starting data and backups
+
+A `seed` block gives an empty store its first items (plans, categories, an admin account), and `cluub backup` / `cluub restore` save and load all stores as JSON:
+
+```cluub
+model Category
+  name: text, required
+
+store Categories holds Category saved in sqlite "storage/app.db"
+  seed
+    Category(name: "Books")
+    Category(name: "Music")
+```
+
+See [Seeding](/reference/store#seeding) and [Backups](/reference/store#backups).
+
 ### Changes that belong together
 
 Wrap changes that must all happen, or none, in a `transaction` block inside the service:

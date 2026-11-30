@@ -810,6 +810,17 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     }
   }
 
+  // `seed` blocks: fill each empty store once, when the app (or a test) starts.
+  async function seedStores() {
+    for (const [name, s] of Object.entries(prog.stores)) {
+      if (!s.seed) continue;
+      const store = get(name);
+      await store.ready;
+      if ((await store.count()) > 0) continue;
+      for (const item of s.seed()) await store.add(item);
+    }
+  }
+
   // Tests: `sign in with google as {...}` runs the oauth route's body with that profile.
   async function runOAuth(provider, profile, ctx) {
     const r = routes.find((x) => x.oauth === 'callback' && x.provider === provider);
@@ -821,7 +832,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     await ctxProvider.run(ctx, () => r.handler(d, { profile: p }));
   }
 
-  return { get, dispatch, routes, runOAuth };
+  return { get, dispatch, routes, runOAuth, seedStores };
 }
 
 export function errorResponse(e, where, dev, onError) {

@@ -177,6 +177,11 @@ class Checker {
     if (!m || m.kind !== 'Model') this.err('E105', `Store ${d.name} holds "${d.holds}", which is not a model.`,
       suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name)) ? `Did you mean "${suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name))}"?` : 'Declare the model first: `model Name`.', d.holdsAt);
     if (d.savedIn) this.expr(d.savedIn, this.ctx(d, 'Store'));
+    for (const item of d.seed || []) {
+      this.expr(item, this.ctx(d, 'Store'));
+      if (!(item.kind === 'Call' && item.isModel && item.callee.name === d.holds) && item.kind !== 'Object')
+        this.err('E127', `Each seed line is one ${d.holds}, like \`${d.holds}(name: "Free")\`.`, undefined, item);
+    }
     if (m?.kind === 'Model') for (const f of [...(d.indexes || []).flat(), ...(d.unique || [])]) {
       const field = f.name === 'id' ? { type: { name: 'id' } } : m.fields.find((x) => x.name === f.name);
       if (!field) { const s = suggest(f.name, m.fields.map((x) => x.name)); this.err('E109', `${m.name} has no field "${f.name}".`, s ? `Did you mean "${s}"?` : `Fields: ${m.fields.map((x) => x.name).join(', ')}.`, f, f.name.length); }

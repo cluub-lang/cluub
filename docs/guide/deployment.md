@@ -54,6 +54,10 @@ The server:
 
 Production mode simply means `cluub start` or `node dist/start.mjs` instead of `cluub dev`. `NODE_ENV` isn't used.
 
+## Backups
+
+Run `cluub backup` from the project folder (for example nightly from cron) and copy `backups/` somewhere safe. It reads the stores through the same settings as the app (`.env`, `DATABASE_URL`), so it works for JSON, SQLite and PostgreSQL stores alike, and `cluub restore <folder>` puts the data back. See [Backups](/reference/store#backups).
+
 ## Live updates
 
 Pages with `when "Orders" changes` keep a WebSocket open to `/_cluub/live`. Behind a reverse proxy, let it through:

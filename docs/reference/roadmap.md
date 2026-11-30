@@ -31,6 +31,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | File uploads: `file` type, `upload` element, disk or S3 storage | ✅ |
 | Live updates: `when "Orders" changes`, `notify`, WebSocket | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
+| `seed` blocks; `cluub backup` / `cluub restore` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
 | `cluub make` (AI writes code, compiler-checked repair loop) | ✅ (built; needs an AI key to run) |
@@ -55,7 +56,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 4. Routing extras: nested routes, query parameters in pages, code splitting (route guards are done: `page Admin ... for role "admin"`).
 
 ### Data
-5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes and transactions are done; next seeding and backups.
+5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding and backups are done; next sorting and paging in SQL.
 6. **Choose a database when creating an app**: `npm create cluub` asks SQL (PostgreSQL, MySQL, SQLite) or NoSQL (MongoDB) or none, writes the connection config and a Docker Compose service for it.
 
 ### Robustness

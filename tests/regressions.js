@@ -657,6 +657,23 @@ test "pages hear about changes"
   expect screen has "reloads 2"
   expect screen has "never" is false
 `,
+  'seed: empty stores start with their seed items': `model Plan
+  name: text, required
+  price: number = 0
+
+store Plans holds Plan
+  seed
+    Plan(name: "Free")
+    Plan(name: "Pro", price: 10)
+
+test "seeded"
+  expect Plans.count() is 2
+  expect Plans.get("2").price is 10
+  Plans.clear()
+
+test "every test starts seeded"
+  expect Plans.count() is 2
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -811,6 +828,7 @@ page Home at "/"
   'E112: upload not bound to state': ['E112', 'page P at "/"\n  view\n    upload\n'],
   'E120: sampleFile outside a test': ['E120', 'service S\n  action a() -> file\n    return sampleFile("a.txt")\n'],
   'E201: notify from a page': ['E201', 'page P at "/"\n  action go()\n    notify "x"\n  view\n    button "Go", on click go\n'],
+  'E127: seed line that is not the stored model': ['E127', 'model A\n  x: text\n\nmodel B\n  y: text\n\nstore As holds A\n  seed\n    B(y: "1")\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1309,6 +1327,42 @@ test "npm functions"
     finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
     res.crossSite && res.handshake && res.pushed && res.pong
       ? ok('live updates over WebSocket: handshake, same-site only, push, ping/pong') : bad('live updates over WebSocket: handshake, same-site only, push, ping/pong', JSON.stringify(res));
+  }
+  // Backups: every saved store as JSON, restorable into another kind of store; restore refuses to mix
+  // with existing data unless told to replace it; uploaded files are copied.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { backupApp, restoreApp } = await import('../runtime/node.js');
+    const app = (saved) => `model Note\n  text: text, required\n  file: file\n\nstore Notes holds Note saved in ${saved}\n  seed\n    Note(text: "first")\n\nstore Temp holds Note\n`;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-backup-'));
+    const res = {};
+    try {
+      const jsonCode = compile({ 'main.clb': app('"storage/notes.json"') }).server;
+      fsm.mkdirSync(pathm.join(dir, 'storage', 'uploads'), { recursive: true });
+      fsm.writeFileSync(pathm.join(dir, 'storage', 'notes.json'), JSON.stringify([{ id: '1', text: 'hello' }, { id: '7', text: 'world' }]));
+      fsm.writeFileSync(pathm.join(dir, 'storage', 'uploads', 'a'.repeat(32)), 'bytes');
+      const out = pathm.join(dir, 'backups', 'b1');
+      const b = await backupApp({ root: dir, serverCode: jsonCode, out });
+      res.backup = b.counts.Notes === 2 && b.counts.Temp === undefined && b.uploads === 1 && fsm.existsSync(pathm.join(out, 'uploads', 'a'.repeat(32)));
+      if (await import('node:sqlite').then(() => true, () => false)) {
+        const sqlCode = compile({ 'main.clb': app('sqlite "storage/app.db"') }).server;
+        const target = pathm.join(dir, 'other');
+        fsm.mkdirSync(target);
+        let refused = '';
+        // backup and restore never seed, so a fresh database starts empty.
+        await restoreApp({ root: target, serverCode: sqlCode, from: out }).catch((e) => { refused = e.message; });
+        res.empty = refused === '';
+        try { await restoreApp({ root: target, serverCode: sqlCode, from: out }); } catch (e) { refused = e.message; }
+        res.refused = /already has 2 items/.test(refused) && /--replace/.test(refused);
+        const r2 = await restoreApp({ root: target, serverCode: sqlCode, from: out, replace: true });
+        const back = await backupApp({ root: target, serverCode: sqlCode, out: pathm.join(dir, 'b2') });
+        const rows = JSON.parse(fsm.readFileSync(pathm.join(dir, 'b2', 'Notes.json'), 'utf8'));
+        res.restored = r2.counts.Notes === 2 && back.counts.Notes === 2 && rows.map((x) => `${x.id}:${x.text}`).join() === '1:hello,7:world' && r2.uploads === 1;
+      } else { res.empty = res.refused = res.restored = true; }
+    } catch (e) { res.error = e.message; }
+    finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    res.backup && res.empty && res.refused && res.restored
+      ? ok('backup and restore: portable JSON, refuses to mix data, copies uploads') : bad('backup and restore: portable JSON, refuses to mix data, copies uploads', JSON.stringify(res));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

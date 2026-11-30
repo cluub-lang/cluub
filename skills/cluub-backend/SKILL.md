@@ -15,6 +15,7 @@ description: Backend standards for Cluub apps - models, stores, clients, service
 - When a model changes in a way old saved rows don't fit (rename, new required field, new type), add a new `upgrade N` block to the store (`rename`, `remove`, `fill`, `change`); never edit an upgrade that has already run.
 - Filter with `Store.where(x => ...)` on the item's own fields so SQLite/PostgreSQL can run it in SQL; add `index on field` for fields you filter on often and `unique on email` for values that must not repeat (instead of checking by hand).
 - Changes that must happen together (a transfer, an order plus its stock) go in a `transaction` block in the service. Keep the block short: no AI or client calls inside it.
+- Starting data (plans, categories, the first admin) goes in a `seed` block on the store, not in a service; it is added only when the store is empty. Back up with `cluub backup`.
 - Store names are plural (`Orders holds Order`). Persist with `saved in "storage/<name>.json"` when data must survive restarts.
 - Use `get(id)` when a missing item is an error (404), `find(id)` when it is normal.
 - Email: `send email to x, subject "...", text "..."` from a service; links use `"{appUrl}/path/{token}"` with `makeToken` / `checkToken` (bind reset tokens to the password hash so they work once). Test with `sentEmails`. Never put secrets in a token or an email.

@@ -248,7 +248,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
-    storeFactory: (name, M, file, engine, upgrades, spec) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades, spec) : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades, spec) : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M)),
+    storeFactory: storeFactoryFor(root, sqlite),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message
@@ -259,6 +259,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const s = backend.get(name);
     if (s.ready) { try { await s.ready; } catch (e) { await closePostgres(); throw new Error(`Store ${name}: ${e.message}`); } }
   }
+  await backend.seedStores();
 
   const reloadClients = new Set();
   const publicDir = path.join(dist, 'public');
@@ -459,6 +460,75 @@ function acceptLive(req, socket, live) {
   });
   const gone = () => live.delete(socket);
   socket.on('close', gone); socket.on('error', gone);
+}
+
+export function storeFactoryFor(root, sqlite) {
+  return (name, M, file, engine, upgrades, spec) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades, spec)
+    : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades, spec)
+      : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M));
+}
+
+// ---------- backups (`cluub backup` / `cluub restore`) ----------
+// Every saved store as plain JSON, one file per store, so a backup can be restored into any kind of
+// store (a JSON-file backup into PostgreSQL, say). Uploaded files on disk are copied alongside.
+async function openStores(root, serverCode) {
+  const env = loadEnv(root);
+  const R = createBackendR({ env });
+  const prog = instantiate(serverCode, R);
+  const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
+  const backend = createBackend(prog, R, { storeFactory: storeFactoryFor(root, sqlite) });
+  const saved = Object.entries(prog.stores).filter(([, s]) => s.file).map(([n]) => n);
+  for (const n of saved) await backend.get(n).ready;
+  return { prog, backend, saved, env };
+}
+
+export async function backupApp({ root, serverCode, out }) {
+  const { prog, backend, saved, env } = await openStores(root, serverCode);
+  try {
+    fs.mkdirSync(out, { recursive: true });
+    const counts = {};
+    for (const name of saved) {
+      const rows = (await backend.get(name).all()).map((m) => m.toJSON());
+      fs.writeFileSync(path.join(out, `${name}.json`), JSON.stringify(rows, null, 2));
+      counts[name] = rows.length;
+    }
+    let uploads = null;
+    if (prog.app.files && !env.S3_BUCKET) {
+      const dir = path.resolve(root, env.CLUUB_UPLOADS || 'storage/uploads');
+      if (fs.existsSync(dir)) { fs.cpSync(dir, path.join(out, 'uploads'), { recursive: true }); uploads = fs.readdirSync(dir).filter((f) => !f.endsWith('.json')).length; }
+    }
+    fs.writeFileSync(path.join(out, 'backup.json'), JSON.stringify({ app: prog.app.name, createdAt: new Date().toISOString(), stores: counts, uploads, s3: !!(prog.app.files && env.S3_BUCKET) }, null, 2));
+    return { counts, uploads, s3: !!(prog.app.files && env.S3_BUCKET) };
+  } finally { await closePostgres(); }
+}
+
+export async function restoreApp({ root, serverCode, from, replace = false }) {
+  if (!fs.existsSync(path.join(from, 'backup.json'))) throw new Error(`${from} is not a Cluub backup (no backup.json).`);
+  const { prog, backend, saved, env } = await openStores(root, serverCode);
+  try {
+    const plan = saved.filter((n) => fs.existsSync(path.join(from, `${n}.json`)));
+    // Check everything before changing anything.
+    for (const name of plan) {
+      const n = await backend.get(name).count();
+      if (n && !replace) throw new Error(`Store ${name} already has ${n} item${n === 1 ? '' : 's'}. Restore into empty stores, or add --replace to delete what is there first.`);
+    }
+    const counts = {};
+    for (const name of plan) {
+      const store = backend.get(name);
+      const rows = JSON.parse(fs.readFileSync(path.join(from, `${name}.json`), 'utf8'));
+      if (replace) await store.clear();
+      for (const row of rows) await store.add(row);
+      counts[name] = rows.length;
+    }
+    let uploads = 0;
+    if (prog.app.files && !env.S3_BUCKET && fs.existsSync(path.join(from, 'uploads'))) {
+      const dir = path.resolve(root, env.CLUUB_UPLOADS || 'storage/uploads');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.cpSync(path.join(from, 'uploads'), dir, { recursive: true });
+      uploads = fs.readdirSync(path.join(from, 'uploads')).filter((f) => !f.endsWith('.json')).length;
+    }
+    return { counts, uploads, skipped: saved.filter((n) => !plan.includes(n)) };
+  } finally { await closePostgres(); }
 }
 
 // The visitor's address. Behind a proxy or load balancer every request comes from the proxy, so

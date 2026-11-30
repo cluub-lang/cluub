@@ -14,13 +14,14 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['no-generate', 'help', 'record-ai', 'docker', 'gitlab'];
+  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
 
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
+  backup: backupCmd, restore: restoreCmd,
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -52,6 +53,8 @@ ${bold('Ship')}
   cluub ci [--gitlab]                               Write a CI pipeline (GitHub Actions or GitLab CI)
   cluub build [--docker]                            Compile to dist/ (--docker: add Dockerfile + compose)
   cluub start [--port 3000]                         Run the built app
+  cluub backup [--out folder]                       Save every saved store (and uploads) as JSON
+  cluub restore <folder> [--replace]                Load a backup into the stores
   cluub errors [CODE]                               Look up an error code
 `);
 }
@@ -304,6 +307,31 @@ async function test() {
 }
 
 // `cluub ci`: a pipeline that runs check, test and build (and the Docker build when there is a Dockerfile).
+async function backupCmd() {
+  const root = findRoot();
+  const r = compileProject(root);
+  report(r, { quiet: true });
+  if (!r.ok) process.exit(1);
+  const out = path.resolve(flags.out || path.join(root, 'backups', new Date().toISOString().replace(/[:.]/g, '-')));
+  const { backupApp } = await import('../runtime/node.js');
+  const res = await backupApp({ root, serverCode: r.server, out });
+  const list = Object.entries(res.counts).map(([n, c]) => `${n} ${c}`).join(', ') || 'no saved stores';
+  console.log(`${green('✓')} Backed up ${list}${res.uploads !== null ? `, ${res.uploads} uploaded files` : ''} to ${path.relative(process.cwd(), out) || '.'}`);
+  if (res.s3) console.log(yellow('! Uploaded files are in S3 and were not copied. Back up the bucket with your provider (versioning or replication).'));
+}
+
+async function restoreCmd() {
+  const root = findRoot();
+  if (!args[0]) { console.error(red('Name the backup folder: cluub restore backups/2026-11-30T12-00-00-000Z')); process.exit(1); }
+  const r = compileProject(root);
+  report(r, { quiet: true });
+  if (!r.ok) process.exit(1);
+  const { restoreApp } = await import('../runtime/node.js');
+  const res = await restoreApp({ root, serverCode: r.server, from: path.resolve(args[0]), replace: !!flags.replace });
+  console.log(`${green('✓')} Restored ${Object.entries(res.counts).map(([n, c]) => `${n} ${c}`).join(', ') || 'nothing'}${res.uploads ? `, ${res.uploads} uploaded files` : ''}.`);
+  if (res.skipped.length) console.log(yellow(`! Not in the backup: ${res.skipped.join(', ')} (left as they are).`));
+}
+
 async function ciCmd() {
   const root = findRoot();
   const { writeCiFiles } = await import('./ci.js');

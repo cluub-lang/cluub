@@ -85,6 +85,8 @@ transaction
   Accounts.update(to, {balance: b.balance + amount})
 store Accounts holds Account saved in sqlite "storage/app.db"
   index on plan                # where(a => a.plan is "pro") runs in SQLite/PostgreSQL; index makes it fast
+  seed                         # added when the store is empty (on start and in every test); E127 if not the stored model
+    Account(email: "admin@example.com", role: "admin")
   unique on email              # a second account with the same email fails (409)
 store Orders holds Order saved in "storage/orders.json"
   upgrade 1                    # runs once on saved rows when the model changed; add new numbers, never edit old ones

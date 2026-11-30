@@ -45,6 +45,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     R.limits.clear(); // every test starts with fresh rate and AI limits
     R.outbox.length = 0; // and an empty outbox
     R.live = createBus(); // and no listeners left over from earlier tests
+    await backend.seedStores(); // seed blocks fill the fresh stores, as on a real start
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
     const session = { user: null };
     const call = async (m, u, b, hd = {}) => {

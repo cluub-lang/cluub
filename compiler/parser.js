@@ -228,7 +228,7 @@ class Parser {
       else if (this.isName('postgres') && !this.isOp('.', 1) && !this.is('newline', 1)) { this.next(); d.engine = 'postgres'; }
       d.savedIn = this.expr();
     }
-    d.upgrades = []; d.indexes = []; d.unique = [];
+    d.upgrades = []; d.indexes = []; d.unique = []; d.seed = [];
     // `index on status, createdAt` speeds up where; `unique on email` refuses a second item with the same value.
     const fieldList = (kind) => {
       this.word('on', `Write \`${kind} on fieldName\`.`);
@@ -238,7 +238,9 @@ class Parser {
       return out;
     };
     if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); }, upgrade: (ut) => d.upgrades.push(this.upgrade(ut)),
-      index: () => d.indexes.push(fieldList('index')), unique: () => d.unique.push(...fieldList('unique')) });
+      index: () => d.indexes.push(fieldList('index')), unique: () => d.unique.push(...fieldList('unique')),
+      // seed: one item per line, added when the store is empty.
+      seed: (st) => { d.seedAt = st; this.block(() => { d.seed.push(this.expr()); this.endLine(); }, 'the seed items'); } });
     else this.endLine();
     return d;
   }
