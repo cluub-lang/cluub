@@ -484,6 +484,10 @@ class Checker {
       case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
       case 'Try': sub(s.body); sub(s.handler, new Map([[s.errName, { kind: 'local' }]])); break;
+      case 'Transaction':
+        if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`transaction` groups store changes, so it belongs in a service action.', 'Move the changes into a service action and call it from here.', s);
+        sub(s.body);
+        break;
       case 'Log': this.expr(s.value, ctx, scopes); break;
       case 'ExprStmt': this.expr(s.expr, ctx, scopes); break;
       case 'About': break;

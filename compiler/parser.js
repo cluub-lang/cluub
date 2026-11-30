@@ -490,6 +490,11 @@ class Parser {
         s.iter = this.expr(); s.body = this.statements(); return s;
       }
       case 'while': { this.next(); const s = this.node('While', t, { cond: this.expr() }); s.body = this.statements(); return s; }
+      case 'transaction': {
+        if (!this.is('newline', 1)) break;
+        this.next();
+        return this.node('Transaction', t, { body: this.statements() });
+      }
       case 'try': {
         this.next();
         const s = this.node('Try', t, { body: this.statements(), errName: 'error', handler: [] });

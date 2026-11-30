@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
 
@@ -64,7 +64,7 @@ export class SqliteStore extends MemoryStore {
     const t = `"${name.replace(/"/g, '')}"`;
     db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
     this.db = db;
-    this.t = t;
+    this.t = t; this.full = full;
     this.upgrade(t, file, upgrades);
     this.makeIndexes(spec, file);
     this.q = {
@@ -96,13 +96,25 @@ export class SqliteStore extends MemoryStore {
       param: (v) => { params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); return '?'; } };
   }
   // where: the condition runs in SQLite as far as it can (see sqlWhere), then on each returned row.
+  // In a transaction: the app-wide lock, then BEGIN IMMEDIATE on this database file (once per file).
+  async enter() {
+    const tx = requestContext()?.tx;
+    if (!tx) return localGate.wait();
+    await tx.local();
+    await tx.part(`sqlite:${this.full}`, async () => {
+      this.db.exec('BEGIN IMMEDIATE');
+      return { commit: async () => this.db.exec('COMMIT'), rollback: async () => this.db.exec('ROLLBACK') };
+    });
+  }
   async where(fn, q) {
     if (!q) return super.where(fn);
+    await this.enter();
     const params = [];
     const sql = sqlWhere(q, this.M, this.dialect(params));
     return this.db.prepare(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY rowid`).all(...params).map((r) => this.row(r)).filter(fn);
   }
   async taken(f, v, exceptId) {
+    await this.enter();
     const params = [], d = this.dialect(params);
     const sql = `SELECT 1 AS x FROM ${this.t} WHERE ${d.col(f)} = ${d.param(v)}${exceptId !== null ? ` AND id <> ${d.param(String(exceptId))}` : ''} LIMIT 1`;
     return !!this.db.prepare(sql).get(...params);
@@ -130,15 +142,17 @@ export class SqliteStore extends MemoryStore {
     try { return new this.M(JSON.parse(r.data)); }
     catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
   }
-  async all() { return this.q.all.all().map((r) => this.row(r)); }
-  async find(id) { const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
+  async all() { await this.enter(); return this.q.all.all().map((r) => this.row(r)); }
+  async find(id) { await this.enter(); const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
   async get(id) { const x = await this.find(id); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return x; }
   async add(item) {
+    await this.enter();
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     if (m.id === undefined || m.id === '') m.id = String((this.q.maxId.get().n || 0) + 1);
     if (this.q.one.get(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
     await this.checkUnique(m);
-    this.q.insert.run(m.id, JSON.stringify(m));
+    try { this.q.insert.run(m.id, JSON.stringify(m)); }
+    catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ') || 'id'} already exists`, 409); throw e; }
     return new this.M(m.toJSON());
   }
   async update(id, changes) {
@@ -146,12 +160,13 @@ export class SqliteStore extends MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    this.q.update.run(JSON.stringify(m), m.id);
+    try { this.q.update.run(JSON.stringify(m), m.id); }
+    catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ')} already exists`, 409); throw e; }
     return new this.M(m.toJSON());
   }
   async remove(id) { await this.get(id); this.q.remove.run(String(id)); return true; }
-  async count() { return Number(this.q.count.get().n); }
-  async clear() { this.q.clear.run(); }
+  async count() { await this.enter(); return Number(this.q.count.get().n); }
+  async clear() { await this.enter(); this.q.clear.run(); }
 }
 
 // node:sqlite ships with Node 22.13+ (and 23.4+). Loaded only by apps that use it.

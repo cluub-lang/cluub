@@ -116,6 +116,44 @@ service OrderService
     return Orders.where(o => o.id is id)
 `;
 
+const TX_APP = (saved) => `model Account
+  name: text, required
+  balance: number = 0
+
+store Accounts holds Account${saved}
+
+service Bank
+  uses Accounts
+  action open(name: text, balance: number) -> Account
+    return Accounts.add(Account(name: name, balance: balance))
+  action transfer(from: text, to: text, amount: number) -> number
+    transaction
+      let a = Accounts.get(from)
+      Accounts.update(from, {balance: a.balance - amount})
+      let b = Accounts.get(to)
+      require a.balance >= amount, "Not enough money"
+      Accounts.update(to, {balance: b.balance + amount})
+      return a.balance - amount
+  action slowPair(pause: number)
+    transaction
+      Accounts.add(Account(name: "x1"))
+      sleep(pause)
+      Accounts.add(Account(name: "x2"))
+  action failingPair()
+    transaction
+      Accounts.add(Account(name: "y1"))
+      fail "Stop"
+  action nested() -> number
+    transaction
+      Accounts.add(Account(name: "n1"))
+      transaction
+        Accounts.add(Account(name: "n2"))
+        for a in Accounts.all()
+          if a.name is "n2"
+            return 7
+    return 0
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -437,6 +475,19 @@ test "unique email"
   Orders.update(b.id, {item: "f"})
   expect OrderService.byStatus("open").count is 4
 `,
+  'transaction: all changes or none, return and nesting': TX_APP('') + `
+test "transfer moves money or nothing"
+  let a = Bank.open("a", 10)
+  let b = Bank.open("b", 0)
+  expect Bank.transfer(a.id, b.id, 4) is 6
+  expect Bank.transfer(a.id, b.id, 50) fails with "Not enough money"
+  expect Accounts.get(a.id).balance is 6
+  expect Accounts.get(b.id).balance is 4
+  expect Bank.failingPair() fails with "Stop"
+  expect Accounts.count() is 2
+  expect Bank.nested() is 7
+  expect Accounts.count() is 4
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -584,6 +635,7 @@ page Home at "/"
   'E401: PostgreSQL password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in postgres "postgres://app:hunter2@db/app"\n'],
   'E126: index on a list field': ['E126', 'model A\n  tags: list of text\n\nstore As holds A\n  index on tags\n'],
   'E109: unique on an unknown field': ['E109', 'model A\n  x: text\n\nstore As holds A\n  unique on emial\n'],
+  'E201: transaction in an api': ['E201', 'api A at "/a"\n  get x at "/"\n    transaction\n      return 1\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -852,6 +904,55 @@ test "npm functions"
       && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)));
     good ? ok(`database where: same answers in memory, SQLite${url ? ' and PostgreSQL' : ''}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));
+  }
+  // Transactions: a failure undoes every change, and other requests never see half a transaction
+  // (memory and SQLite wait for it to finish; PostgreSQL shows the state from before it).
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { createBackendR, instantiate, createBackend, runInContext } = await import('../runtime/core.js');
+    const code = (saved) => { const r = compile({ 'main.clb': TX_APP(saved) }); if (!r.ok) throw new Error(formatAll(r.diagnostics, r.sources)); return r.server; };
+    const check = async (be, label, pgStyle) => {
+      const bank = be.get('Bank'), accounts = be.get('Accounts');
+      const a = await bank.open('a', 10), b = await bank.open('b', 0);
+      let failed = ''; try { await runInContext({}, () => bank.transfer(a.id, b.id, 50)); } catch (e) { failed = e.message; }
+      const after = [(await accounts.get(a.id)).balance, (await accounts.get(b.id)).balance].join(',');
+      const slow = runInContext({}, () => bank.slowPair(60));
+      await new Promise((r) => setTimeout(r, 15));
+      const seen = await runInContext({}, () => accounts.count()); // during the transaction
+      await slow;
+      const end = await accounts.count();
+      return { label, failed, after, seen, end, ok: /Not enough money/.test(failed) && after === '10,0' && seen === (pgStyle ? 2 : 4) && end === 4 };
+    };
+    const results = [];
+    { const R = createBackendR({}); results.push(await check(createBackend(instantiate(code(''), R), R), 'memory', false)); }
+    if (await import('node:sqlite').then(() => true, () => false)) {
+      const sqlite = await import('node:sqlite');
+      const { SqliteStore } = await import('../runtime/node.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-tx-'));
+      try {
+        const R = createBackendR({});
+        const be = createBackend(instantiate(code(' saved in sqlite "tx.db"'), R), R, { storeFactory: (name, M, file, engine, ups, spec) => new SqliteStore(name, M, file, dir, sqlite, ups, spec) });
+        results.push(await check(be, 'sqlite', false));
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    }
+    const url = process.env.CLUUB_TEST_POSTGRES_URL;
+    if (url) {
+      const { PgStore, PgClient, closePostgres } = await import('../runtime/postgres.js');
+      const T = `CluubTx${Date.now().toString(36)}`;
+      const admin = new PgClient(url);
+      try {
+        const R = createBackendR({ env: { DATABASE_URL: url } });
+        const prog = instantiate(code(' saved in postgres env.DATABASE_URL'), R);
+        const store = new PgStore(T, prog.models.Account, url, [], {}); await store.ready;
+        const svc = new prog.services.Bank({ Accounts: store });
+        results.push(await check({ get: (n) => (n === 'Bank' ? svc : store) }, 'postgres', true));
+        // Two transactions at once on the pool both finish.
+        await Promise.all([runInContext({}, () => svc.slowPair(30)), runInContext({}, () => svc.slowPair(30))]);
+        if ((await store.count()) !== 8) results.push({ label: 'postgres parallel', ok: false, count: await store.count() });
+      } catch (e) { results.push({ label: 'postgres', ok: false, error: e.message }); }
+      finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
+    }
+    results.every((r) => r.ok) ? ok(`transactions: rollback and isolation (${results.map((r) => r.label).join(', ')})`) : bad('transactions: rollback and isolation', JSON.stringify(results));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

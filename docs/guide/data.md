@@ -98,6 +98,21 @@ store Accounts holds Account saved in sqlite "storage/app.db"
 
 See [Queries and indexes](/reference/store#queries-and-indexes).
 
+### Changes that belong together
+
+Wrap changes that must all happen, or none, in a `transaction` block inside the service:
+
+```text
+action transfer(from: text, to: text, amount: number)
+  transaction
+    let a = Accounts.get(from)
+    require a.balance >= amount, "Not enough money"
+    Accounts.update(from, {balance: a.balance - amount})
+    Accounts.update(to, {balance: Accounts.get(to).balance + amount})
+```
+
+If the `require` fails, nothing changes. See [Transactions](/reference/store#transactions).
+
 ### Changing a model later
 
 Adding an optional field or a field with a default needs nothing. For a rename, a new required field or a changed type, tell the store how to upgrade the rows it already saved:

@@ -383,14 +383,57 @@ export function upgradeRows(rows, ups, from, M) {
   return out;
 }
 
+// ---------- transactions (`transaction` blocks) ----------
+// Stores kept in this process (memory, JSON files, SQLite) share one app-wide lock: a transaction takes
+// it at its first store call and keeps it to the end, and store calls outside it wait meanwhile.
+// PostgreSQL transactions use their own connection instead (see postgres.js).
+class Gate {
+  constructor() { this.held = null; }
+  async wait() { while (this.held) await this.held.done; }
+  async take() {
+    await this.wait();
+    let release;
+    this.held = { done: new Promise((r) => { release = r; }) };
+    return () => { this.held = null; release(); };
+  }
+}
+export const localGate = new Gate();
+export class Transaction {
+  constructor() { this.parts = new Map(); }
+  // One part per resource (the local lock, a SQLite file, a PostgreSQL connection), begun on first use.
+  async part(key, begin) {
+    if (!this.parts.has(key)) this.parts.set(key, await begin());
+    return this.parts.get(key);
+  }
+  // The local part: the lock, plus a copy of each in-process store before its first change.
+  local() {
+    return this.part('local', async () => {
+      const release = await localGate.take();
+      const saved = new Map();
+      return {
+        release, saved,
+        rollback: async () => { for (const [store, s] of saved) { store.items = s.items; store.next = s.next; await store.persist(); } },
+      };
+    });
+  }
+}
+
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
   copy(item) { return new this.M(item.toJSON()); }
   label() { return this.M.def.name; }
-  async all() { return [...this.items.values()].map((x) => this.copy(x)); }
-  async find(id) { const x = this.items.get(String(id)); return x ? this.copy(x) : null; }
-  async get(id) { const x = this.items.get(String(id)); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return this.copy(x); }
+  // Waits while another request's transaction holds the store, or joins this request's transaction.
+  async enter(write = false) {
+    const tx = requestContext()?.tx;
+    if (!tx) return localGate.wait();
+    const part = await tx.local();
+    if (write && this.items && !part.saved.has(this)) part.saved.set(this, { items: new Map(this.items), next: this.next });
+  }
+  async all() { await this.enter(); return [...this.items.values()].map((x) => this.copy(x)); }
+  async find(id) { await this.enter(); const x = this.items.get(String(id)); return x ? this.copy(x) : null; }
+  async get(id) { await this.enter(); const x = this.items.get(String(id)); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return this.copy(x); }
   async add(item) {
+    await this.enter(true);
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     if (m.id === undefined || m.id === '') m.id = String(this.next);
     if (this.items.has(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
@@ -401,6 +444,7 @@ export class MemoryStore {
     return this.copy(m);
   }
   async update(id, changes) {
+    await this.enter(true);
     const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
@@ -409,7 +453,7 @@ export class MemoryStore {
     await this.persist();
     return this.copy(m);
   }
-  async remove(id) { await this.get(id); this.items.delete(String(id)); await this.persist(); return true; }
+  async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); return true; }
   async where(fn) { return (await this.all()).filter(fn); }
   // `unique on email`: a second item with the same (non-empty) value is refused.
   async checkUnique(m, exceptId = null) {
@@ -419,8 +463,8 @@ export class MemoryStore {
     }
   }
   async taken(f, v, exceptId) { for (const x of this.items.values()) if (x.id !== exceptId && __eq(x[f], v)) return true; return false; }
-  async count() { return this.items.size; }
-  async clear() { this.items.clear(); this.next = 1; await this.persist(); }
+  async count() { await this.enter(); return this.items.size; }
+  async clear() { await this.enter(true); this.items.clear(); this.next = 1; await this.persist(); }
   load(list) { for (const x of list || []) { const m = new this.M(x); this.items.set(m.id, m); this.next = Math.max(this.next, (Number(m.id) || 0) + 1); } }
   async persist() {}
 }
@@ -740,6 +784,28 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
       for await (const piece of s) { full += piece; yield piece; }
       await (ctx ? ctxProvider.run(ctx, () => o.done(full)) : o.done(full));
     } };
+  };
+  // `transaction`: every store change inside happens, or none does. Nested blocks join the outer one.
+  R.transaction = async (fn) => {
+    let ctx = requestContext();
+    if (ctx?.tx) return fn();
+    const tx = new Transaction();
+    const run = async () => {
+      ctx.tx = tx;
+      try {
+        const out = await fn();
+        for (const p of tx.parts.values()) await p.commit?.();
+        return out;
+      } catch (e) {
+        for (const p of [...tx.parts.values()].reverse()) await p.rollback?.().catch(() => {});
+        throw e;
+      } finally {
+        ctx.tx = null;
+        for (const p of tx.parts.values()) p.release?.();
+      }
+    };
+    if (!ctx) { ctx = {}; return runInContext(ctx, run); }
+    return run();
   };
   R.authSecret = env.CLUUB_SECRET || null;
   R.user = () => requestContext()?.user || null;

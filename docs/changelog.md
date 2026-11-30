@@ -5,6 +5,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Transactions**: a `transaction` block in a service makes its store changes all or nothing. PostgreSQL uses a real transaction on its own connection; SQLite, JSON and memory stores use an app-wide lock with `BEGIN IMMEDIATE` or an undo copy.
+- **PostgreSQL connection pool**: up to 5 connections per address (`?pool=N`), and automatic ids no longer clash when two requests add at once.
 - **Database queries and indexes**: in SQLite and PostgreSQL stores, `where` runs simple conditions (`is`, `is one of`, comparisons, `has`, `and` / `or` / `not`) in SQL, with the same results as before. New store members `index on status, total` and `unique on email` (409 on a repeat, in every kind of store). New error **E126**.
 - **PostgreSQL stores**: `store Orders holds Order saved in postgres env.DATABASE_URL` keeps a store in PostgreSQL with no dependencies (Cluub speaks the wire protocol itself, with SCRAM-SHA-256 sign-in and `sslmode=require` / `verify-full`). Tables and upgrades are set up before the server starts; a password written in the address is **E401**.
 - **Sign-in with Google and GitHub**: `oauth google at "/google" then go to "/account"` in an api runs its body with the visitor's verified `profile` (authorization code flow with PKCE, signed state cookie). Keys come from `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (or `GITHUB_...`), and production needs `CLUUB_URL`. Tests use `sign in with google as {...}`. New error **E125**. Links to addresses that aren't pages (such as an api route) now do a normal browser visit.

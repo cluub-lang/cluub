@@ -170,7 +170,13 @@ class Gen {
       case 'About': return '';
       case 'Let': return `${pad}let ${id(s.name)} = ${E(s.value)};\n`;
       case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
-      case 'Return': return `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
+      // Inside a transaction block, return hands the value out of the block's function.
+      case 'Return': return cx.tx ? `${pad}return { r: ${s.value ? E(s.value) : 'undefined'} };\n` : `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
+      case 'Transaction': {
+        const n = `__tx${this.txN = (this.txN || 0) + 1}`;
+        const inner = { ...cx, tx: (cx.tx || 0) + 1 };
+        return `${pad}const ${n} = await R.transaction(async () => {\n${this.block(s.body, inner, ind + 1)}${pad}});\n${pad}if (${n}) return ${cx.tx ? n : `${n}.r`};\n`;
+      }
       case 'Require': return `${pad}if (!(${E(s.cond)})) throw new R.ValidationError(${E(s.message)});\n`;
       case 'StreamInto': return `${pad}s.${s.target} = ''; $.touch();\n${pad}for await (const __piece of R.pieces(${E(s.call)})) { s.${s.target} += __piece; $.touch(); }\n`;
       case 'SignIn': return `${pad}R.signIn(${E(s.value)});\n`;

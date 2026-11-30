@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, fieldKind } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, fieldKind, requestContext } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -46,14 +46,15 @@ export class PgClient {
     this.sock = null;
   }
 
-  // Runs fn(conn) alone on the connection.
+  // Runs fn(conn) alone on the connection. `pending` counts calls queued or running.
   run(fn) {
+    this.pending = (this.pending || 0) + 1;
     const next = this.queue.then(async () => {
       if (!this.sock) await this.connect();
       try { return await fn(); } catch (e) { if (!(e instanceof PgError)) this.drop(); throw e; }
     });
     this.queue = next.catch(() => {});
-    return next;
+    return next.finally(() => { this.pending--; this.onIdle?.(); });
   }
 
   drop() { try { this.sock?.destroy(); } catch { /* already gone */ } this.sock = null; }
@@ -187,13 +188,54 @@ export class PgClient {
   }
 }
 
+// ---------- the pool ----------
+// Up to `?pool=N` connections per address (default 5). Ordinary queries go to the least busy connection;
+// a transaction takes one connection for itself until it commits or rolls back.
+export class PgPool {
+  constructor(url) {
+    const u = new URL(url);
+    this.max = Math.min(100, Math.max(1, Number(u.searchParams.get('pool')) || 5));
+    u.searchParams.delete('pool');
+    this.url = u.toString();
+    this.conns = [];
+    this.waiting = [];
+  }
+  add() { const c = new PgClient(this.url); c.onIdle = () => this.wake(); this.conns.push(c); return c; }
+  wake() { const w = this.waiting.shift(); w?.(); }
+  free() { return this.conns.filter((c) => !c.held); }
+  shared() {
+    const free = this.free();
+    const idle = free.find((c) => !c.pending);
+    if (idle) return idle;
+    if (this.conns.length < this.max) return this.add();
+    if (free.length) return free.reduce((a, b) => (a.pending <= b.pending ? a : b));
+    return null;
+  }
+  async query(sql, params) {
+    let c;
+    while (!(c = this.shared())) await new Promise((r) => this.waiting.push(r));
+    return c.query(sql, params);
+  }
+  async acquire() {
+    for (;;) {
+      const c = this.free().find((x) => !x.pending) || (this.conns.length < this.max ? this.add() : null);
+      if (c) { c.held = true; return c; }
+      await new Promise((r) => this.waiting.push(r));
+    }
+  }
+  release(c) { c.held = false; this.wake(); }
+  // For upgrades at startup: BEGIN ... COMMIT on one connection.
+  async transaction(fn) { const c = await this.acquire(); try { return await c.transaction(fn); } finally { this.release(c); } }
+  close() { return Promise.all(this.conns.map((c) => c.close().catch(() => {}))); }
+}
+
 // ---------- the store ----------
 // A store saved in PostgreSQL: one table per store (id, data as JSONB, seq for insertion order), and
 // upgrade versions in _cluub_versions, like SQLite. Stores with the same address share one connection.
 
 const clients = new Map();
 export function pgClient(url) {
-  if (!clients.has(url)) clients.set(url, new PgClient(url));
+  if (!clients.has(url)) clients.set(url, new PgPool(url));
   return clients.get(url);
 }
 export async function closePostgres() { await Promise.all([...clients.values()].map((c) => c.close().catch(() => {}))); clients.clear(); }
@@ -248,14 +290,25 @@ export class PgStore extends MemoryStore {
     await this.ready;
     const params = [];
     const sql = sqlWhere(query, this.M, this.dialect(params));
-    return (await this.db.query(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY seq`, params)).rows.map((r) => this.row(r)).filter(fn);
+    return (await this.q(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY seq`, params)).rows.map((r) => this.row(r)).filter(fn);
   }
   async taken(f, v, exceptId) {
     const params = [], d = this.dialect(params), kind = fieldKind(this.M, f);
     const sql = `SELECT 1 AS x FROM ${this.t} WHERE ${d.col(f, kind)} = ${d.param(v, kind)}${exceptId !== null ? ` AND id <> ${d.param(String(exceptId), 'text')}` : ''} LIMIT 1`;
     return (await this.q(sql, params)).rows.length > 0;
   }
-  async q(sql, params) { await this.ready; return this.db.query(sql, params); }
+  // Inside a `transaction` block every query of this database runs on the transaction's own connection.
+  async q(sql, params) {
+    await this.ready;
+    const tx = requestContext()?.tx;
+    if (!tx) return this.db.query(sql, params);
+    const part = await tx.part(`pg:${this.db.url}`, async () => {
+      const c = await this.db.acquire();
+      try { await c.query('BEGIN'); } catch (e) { this.db.release(c); throw e; }
+      return { c, commit: () => c.query('COMMIT'), rollback: () => c.query('ROLLBACK'), release: () => this.db.release(c) };
+    });
+    return part.c.query(sql, params);
+  }
   row(r) {
     try { return new this.M(JSON.parse(r.data)); }
     catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
@@ -265,16 +318,18 @@ export class PgStore extends MemoryStore {
   async get(id) { const x = await this.find(id); if (!x) throw new NotFound(messages.notFound(this.label(), id)); return x; }
   async add(item) {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
-    if (m.id === undefined || m.id === '') {
-      const n = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) + 1 AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n;
-      m.id = String(n);
-    }
+    const auto = m.id === undefined || m.id === '';
     await this.checkUnique(m);
-    let r;
-    try { r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]); }
-    catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
-    if (!r.count) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
-    return new this.M(m.toJSON());
+    // An automatic id is the highest number + 1. Two requests (or transactions) can pick the same one at
+    // once; the loser waits for the winner, sees the clash and takes the next number.
+    for (let attempt = 0; ; attempt++) {
+      if (auto) m.id = String((await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) + 1 AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n);
+      let r;
+      try { r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]); }
+      catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
+      if (r.count) return new this.M(m.toJSON());
+      if (!auto || attempt >= 20) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+    }
   }
   async update(id, changes) {
     const current = await this.get(id);

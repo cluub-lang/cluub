@@ -187,6 +187,36 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `transaction`
+
+```text
+transaction
+  statements
+```
+
+Service actions (and tests) only. Every store change inside the block happens, or none does: if anything fails (a `require`, a `fail`, a store error, a program error), the changes made so far are undone and the error continues as usual. `return` inside the block returns from the action. A `transaction` inside another one joins it.
+
+```cluub
+model Account
+  name: text, required
+  balance: number = 0
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+
+service Bank
+  uses Accounts
+  action transfer(from: text, to: text, amount: number) -> number
+    transaction
+      let a = Accounts.get(from)
+      require a.balance >= amount, "Not enough money"
+      Accounts.update(from, {balance: a.balance - amount})
+      let b = Accounts.get(to)
+      Accounts.update(to, {balance: b.balance + amount})
+      return a.balance - amount
+```
+
+See [Transactions](/reference/store#transactions) for how each kind of store does it.
+
 ## `stream ... into`
 
 ```text

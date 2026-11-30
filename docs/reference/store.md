@@ -98,6 +98,35 @@ A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it a
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
 * `where` runs in SQLite for simple conditions; see [Queries and indexes](#queries-and-indexes).
 
+## Transactions
+
+A `transaction` block in a service makes a group of store changes all or nothing:
+
+```cluub
+model Account
+  name: text, required
+  balance: number = 0
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+
+service Bank
+  uses Accounts
+  action transfer(from: text, to: text, amount: number) -> number
+    transaction
+      let a = Accounts.get(from)
+      require a.balance >= amount, "Not enough money"
+      Accounts.update(from, {balance: a.balance - amount})
+      let b = Accounts.get(to)
+      Accounts.update(to, {balance: b.balance + amount})
+      return a.balance - amount
+```
+
+* **PostgreSQL** runs the block as a real database transaction on a connection of its own, so other requests keep working and see the data as it was until the block commits.
+* **SQLite, JSON and memory stores** share one app-wide lock: the block takes it at its first store call, and other requests' store calls wait until the block ends. SQLite uses `BEGIN IMMEDIATE` / `COMMIT`; JSON and memory stores keep a copy of what they held before their first change and put it back on failure.
+* **Keep blocks short.** While a SQLite, JSON or memory transaction runs, every other store call in the app waits, so don't call an AI or another server inside one.
+* **Several databases.** A block that changes stores in two databases (say SQLite and PostgreSQL) undoes both on failure, but the two commits at the end happen one after the other, not as one step.
+* `transaction` works only in services and tests (**E201** elsewhere).
+
 ## Queries and indexes
 
 In SQLite and PostgreSQL stores, `where` runs in the database when it can, so only matching rows are read:
@@ -149,7 +178,8 @@ Cluub talks to PostgreSQL itself (the wire protocol over `node:net` and `node:tl
 * **Encryption.** `?sslmode=require` encrypts the connection without checking the certificate (like `psql`); `verify-full` also checks it against the trusted certificates (use it with managed databases that have a public certificate); without `sslmode` the connection is not encrypted, which is only fine on a private network.
 * **Sign-in.** SCRAM-SHA-256 (the PostgreSQL default), MD5 and plain passwords are supported. Client certificates are not.
 * **Startup.** The server connects, creates the tables and runs [upgrades](#upgrades) (in one transaction per store) before it accepts requests. A wrong password or an unreachable server stops startup with the reason: `Store Orders: password authentication failed for user "app"`.
-* **One connection.** Stores with the same address share one connection, and queries run one after another, which is enough for small and medium apps. Values are always sent as query parameters, never pasted into SQL.
+* **Connections.** Stores with the same address share a pool of up to 5 connections (`?pool=10` in the address changes it). Ordinary queries go to the least busy connection, and each `transaction` gets a connection of its own. Values are always sent as query parameters, never pasted into SQL.
+* **Ids.** When two requests add an item at the same moment, the one that loses the race takes the next id instead of failing.
 * **Ids** continue from the highest numeric id. `where` runs in PostgreSQL for simple conditions, as with SQLite ([Queries and indexes](#queries-and-indexes)).
 * **Tests** use fresh in-memory stores, so `cluub test` doesn't need a database.
 

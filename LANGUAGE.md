@@ -75,6 +75,10 @@ store Customers holds Customer                          # in memory
 store Orders holds Order saved in "storage/orders.json" # persisted (JSON file)
 store Notes holds Note saved in sqlite "storage/app.db"   # persisted (SQLite, Node 22.13+)
 store Users holds User saved in postgres env.DATABASE_URL  # PostgreSQL (postgres://user:pw@host/db?sslmode=require); E401 if the password is in code
+# in a service action: every store change in the block happens, or none (E201 outside services/tests)
+transaction
+  Accounts.update(from, {balance: a.balance - amount})
+  Accounts.update(to, {balance: b.balance + amount})
 store Accounts holds Account saved in sqlite "storage/app.db"
   index on plan                # where(a => a.plan is "pro") runs in SQLite/PostgreSQL; index makes it fast
   unique on email              # a second account with the same email fails (409)
