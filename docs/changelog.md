@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Routing**: pages can be `inside` another page (drawn in its `slot`, which stays open between its inner pages), pages read the query string as `query`, and `cluub build` splits each page into its own file loaded on first visit. New error **E128**.
 - **Component state and slots**: components can have `state` and `action` (each use keeps its own copy, also per row of a `for` loop) and wrap the caller's indented content with `slot`.
 - **Seeding**: a `seed` block on a store adds its items when the store is empty, at startup and in every test. New error **E127**.
 - **Backups**: `cluub backup` writes every saved store as JSON (plus uploaded files on disk); `cluub restore <folder> [--replace]` loads it into any kind of store, so it also moves data between JSON, SQLite and PostgreSQL.

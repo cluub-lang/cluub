@@ -30,6 +30,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | `send email` (Resend, Postmark, SMTP); link tokens and password reset | ✅ |
 | File uploads: `file` type, `upload` element, disk or S3 storage | ✅ |
 | Live updates: `when "Orders" changes`, `notify`, WebSocket | ✅ |
+| Routing: pages `inside` pages, `query`, code splitting in builds | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | `seed` blocks; `cluub backup` / `cluub restore` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
@@ -53,7 +54,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 1. **Cluub UI kit**: accessible, themeable ready-made components in the spirit of MUI, Chakra and shadcn/ui: data table (sort, filter, paginate), modal, drawer, tabs, menu, toast, date picker, autocomplete, file upload, charts, form builder with field errors.
 2. ~~**Component state** and slots for custom components~~ ✅ done (`state` and `action` in components, `slot`); next named slots.
 3. **Styling options**: design tokens, multiple themes, optional Tailwind-style utility classes, CSS modules.
-4. Routing extras: nested routes, query parameters in pages, code splitting (route guards are done: `page Admin ... for role "admin"`).
+4. ~~Routing extras~~ ✅ done: pages inside pages (`inside Settings`), `query` in pages, code splitting in builds, and route guards.
 
 ### Data
 5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding and backups are done; next sorting and paging in SQL.

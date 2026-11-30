@@ -95,7 +95,7 @@ class Gen {
         if (cx.mode === 'page') return `api.${e.name}`;
         if (cx.mode === 'test') return `T.dep(${S(e.name)})`;
         return e.name;
-      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? '(await T.screen())' : e.name === 'sentEmails' ? 'T.sentEmails()' : e.name === 'sampleFile' ? 'T.sampleFile'
+      case 'builtin': return e.name === 'query' ? '$.query' : e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? '(await T.screen())' : e.name === 'sentEmails' ? 'T.sentEmails()' : e.name === 'sampleFile' ? 'T.sampleFile'
         : e.name === 'appUrl' ? 'R.appUrl()' : ['makeToken', 'checkToken'].includes(e.name) ? `R.${e.name}` : `B.${e.name}`;
       default: return id(e.name);
     }
@@ -340,11 +340,18 @@ class Gen {
     const vcx = { mode: 'page', safe: true };
     const fixed = (e) => e.kind === 'List' ? e.items.map(fixed) : e.parts.map((p) => p.text).join('');
     const guard = d.guard ? S({ role: d.guard.role ? [fixed(d.guard.role)].flat() : null, redirect: d.guard.redirect ? fixed(d.guard.redirect) : null }) : 'null';
-    let out = `pages.push({name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard},\n create($) {\n`;
+    const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}`;
+    let out = `pages.push({${meta},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C;\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
     for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  };\n`;
     const changed = (d.onChange || []).map((w) => `${S(w.channel)}: async () => {\n${this.block(w.body, cx, 4)}    }`).join(', ');
-    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    changed: {${changed}},\n    view: () => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
+    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
+    // Code splitting (cluub build): the page's code goes to its own file; the main bundle keeps only
+    // what the router needs and loads the rest on the first visit.
+    if (this.split) {
+      this.pageModules[d.name] = out.replace(`pages.push({${meta},\n create($) {`, 'return {\n create($) {').replace(/\}\}\);\n$/, '}};\n');
+      return `pages.push({${meta}, lazy: ${S(d.name)}});\n`;
+    }
     return out;
   }
 
@@ -496,5 +503,10 @@ export function npmModule(decls) {
 
 export function generate(decls, app) {
   const g = new Gen(decls);
-  return { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls) };
+  const out = { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls) };
+  // The same client with each page in its own module, for production builds.
+  const split = new Gen(decls); split.split = true; split.pageModules = {};
+  out.clientShell = split.clientProgram(decls, app);
+  out.pageModules = Object.fromEntries(Object.entries(split.pageModules).map(([n, code]) => [n, `${header()}const models = shared.models;\n${code}`]));
+  return out;
 }

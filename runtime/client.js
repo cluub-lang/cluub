@@ -91,7 +91,7 @@ export function findNode(nodes, pred) {
 }
 
 // ---------- the app ----------
-export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null } = {}) {
+export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null } = {}) {
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
@@ -120,7 +120,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   const matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
   function match(to) {
     const clean = to.split('?')[0].replace(/\/+$/, '') || '/';
-    for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: { ...(m.groups || {}) } }; }
+    // The query string (?page=2&q=tea) is readable in the page as `query`.
+    const query = Object.fromEntries(new URLSearchParams(to.split('?')[1] || ''));
+    for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: { ...(m.groups || {}) }, query }; }
     return null;
   }
 
@@ -159,10 +161,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     }
   }
 
-  function makeDollar(params) {
+  function makeDollar(params, query = {}) {
     const localStates = new Map();
     return {
-      api, params, C: prog.components,
+      api, params, query, C: prog.components,
       state(init) {
         return new Proxy(init, { set(t, k, v) { t[k] = v; schedule(); return true; } });
       },
@@ -223,14 +225,15 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (!m) { page = { notFound: true }; render(); return; }
     // A guarded page asks the server who is signed in before it draws anything. This is for the
     // visitor's convenience; the api guards are what actually protect the data.
-    if (m.p.guard) {
+    const guard = m.p.guard || (m.p.parent && byName[m.p.parent]?.guard) || null;
+    if (guard) {
       page = { checking: true }; render();
       run(async () => {
         const res = await request('GET', ME_PATH, null, {});
         if (mine !== visit) return; // the visitor already went somewhere else
-        const access = pageAccess(m.p.guard, res.status < 400 ? res.body?.user : null);
+        const access = pageAccess(guard, res.status < 400 ? res.body?.user : null);
         if (access === 'ok') return open(m);
-        if (access === 'signin' && m.p.guard.redirect) return go(m.p.guard.redirect, true);
+        if (access === 'signin' && guard.redirect) return go(guard.redirect, true);
         page = { blocked: access }; render();
       });
       return;
@@ -244,7 +247,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   const liveTimers = {};
   function onLive(name) {
     const p = page;
-    const handlers = p?.inst?.changed || {};
+    const handlers = { ...(p?.parent?.inst?.changed || {}), ...(p?.inst?.changed || {}) };
     for (const n of name === '*' ? Object.keys(handlers) : [name]) {
       if (!handlers[n]) continue;
       if (headless) { run(() => handlers[n]()); continue; }
@@ -253,12 +256,33 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     }
   }
 
+  const byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
   function open(m, replace = true) {
-    const $ = makeDollar(m.params);
-    page = { def: m.p, $, inst: m.p.create($) };
-    if (live && !liveOff && Object.keys(page.inst.changed || {}).length) liveOff = live(onLive);
+    const mine = visit;
+    const parentDef = m.p.parent ? byName[m.p.parent] : null;
+    // Pages built into their own files (cluub build) are loaded on the first visit.
+    const missing = [m.p, parentDef].filter((d) => d && !d.create);
+    if (missing.length) {
+      page = { checking: true }; render();
+      run(async () => {
+        for (const d of missing) { if (!loadPage || !d.lazy) throw new Error(`Page ${d.name} is not loaded.`); Object.assign(d, await loadPage(d.lazy)); }
+        if (mine === visit) open(m, replace);
+      });
+      return;
+    }
+    // A page `inside` another: the outer page stays (with its state) while moving between its inner pages.
+    let parent = null;
+    if (parentDef) {
+      const old = page?.parent;
+      const same = old && old.def === parentDef && parentDef.params.every((k) => old.$.params[k] === m.params[k]);
+      parent = same ? { ...old, fresh: false } : (() => { const $p = makeDollar(m.params, m.query); return { def: parentDef, $: $p, inst: parentDef.create($p), fresh: true }; })();
+    }
+    const $ = makeDollar(m.params, m.query);
+    page = { def: m.p, $, inst: m.p.create($), parent };
+    if (live && !liveOff && Object.keys({ ...(page.inst.changed || {}), ...(parent?.inst.changed || {}) }).length) liveOff = live(onLive);
     render();
     if (!replace && !headless) queueMicrotask(() => { const main = root?.querySelector('main'); if (main) { main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: false }); } });
+    if (parent?.fresh) run(() => parent.inst.load());
     run(() => page.inst.load());
   }
 
@@ -271,8 +295,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (page.notFound) return [h('main', { class: 'cluub-page' }, [h('h1', {}, ['Page not found']), h('p', {}, [`Nothing lives at ${path}.`]), h('a', { href: '/', onclick: makeDollar({}).link('/') }, ['Go home'])])];
     let out;
     try {
-      const body = page.inst.view();
-      const L = page.def.layout && prog.layouts[page.def.layout];
+      const body = page.parent ? page.parent.inst.view(page.inst.view()) : page.inst.view();
+      const outer = page.parent?.def || page.def;
+      const L = outer.layout && prog.layouts[outer.layout];
       out = L ? L([h('main', { class: 'cluub-page' }, [body])], page.$) : [h('main', { class: 'cluub-page' }, [body])];
     } catch (e) {
       if (strict) crash = crash || e;
@@ -317,7 +342,9 @@ export function bootClient(program, opts) {
   const R = makeR({ h });
   const prog = typeof program === 'function' ? program(R) : instantiate(program, R);
   R.models = prog.models;
-  return createFrontend(prog, opts);
+  // pageModule(name) imports a page built into its own file; it gets R and the shared models.
+  const loadPage = opts?.pageModule ? async (name) => (await opts.pageModule(name)).default(R, prog) : null;
+  return createFrontend(prog, { ...opts, loadPage });
 }
 
 export { makeR, instantiate };

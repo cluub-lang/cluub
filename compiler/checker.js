@@ -14,7 +14,7 @@ export const BUILTINS = {
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
   hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
   makeToken: { fn: true, backend: true }, checkToken: { fn: true, backend: true }, tokenId: { fn: true, backend: true }, appUrl: { backend: true },
-  env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
+  query: { page: true }, env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
 };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
 export const LAYERS = {
@@ -350,6 +350,16 @@ class Checker {
   dPage(d) {
     this.usesCheck(d);
     const ctx = this.ctx(d, 'Page');
+    if (d.parent) {
+      const p = this.decls.get(d.parent.name);
+      if (!p || p.kind !== 'Page') this.err('E105', `"${d.parent.name}" is not a page.`, 'Write `inside` and the name of the page this one is drawn in.', d.parent, d.parent.name.length);
+      else if (p === d || p.parent?.name === d.name) this.err('E128', `Page ${d.name} can't be inside itself.`, undefined, d.parent, d.parent.name.length);
+      else if (!(d.pathText === p.pathText || d.pathText.startsWith(p.pathText.replace(/\/$/, '') + '/'))) this.err('E128', `Page ${d.name} is inside ${p.name}, so its path must start with "${p.pathText}".`, `For example \`at "${p.pathText.replace(/\/$/, '')}/${d.name.toLowerCase()}"\`.`, d);
+    }
+    // Pages with pages inside them draw those in a `slot`.
+    ctx.isParent = [...this.decls.values()].some((x) => x.kind === 'Page' && x.parent?.name === d.name);
+    if (ctx.isParent && !JSON.stringify(d.view || [], (k, v) => (k === 'ref' || k === 'decl' ? undefined : v)).includes('"kind":"Slot"'))
+      this.err('E128', `Pages are drawn inside ${d.name}, but its view has no \`slot\` to show them.`, 'Add a `slot` line where the inner page should go.', d);
     if (d.guard) this.pageGuard(d);
     for (const s of d.states) { this.camelName(s.name, 'state', s); this.checkType(s.type); this.expr(s.init, ctx); }
     if (d.layout) {
@@ -615,6 +625,7 @@ class Checker {
     if (b) {
       if (b.backend && UI.includes(ctx.kind)) this.err('E205', n === 'env' ? '`env` holds server secrets and cannot be read in the UI.' : `\`${n}\` only works on the server, not in the UI.`, 'Read it in a service and send only what the page needs through an api.', e);
       if (b.test && ctx.kind !== 'Test') this.err('E120', `\`${n}\` is only available in tests.`, undefined, e);
+      if (b.page && ctx.kind !== 'Page') this.err('E201', `\`${n}\` is the address's query string, so it only works in a page.`, 'Pass the value to the component or api that needs it.', e);
       e.ref = { kind: 'builtin' };
       return;
     }
@@ -758,7 +769,7 @@ class Checker {
         if (n.else) for (const c of n.else) this.vnode(c, ctx, scopes);
         return;
       case 'Slot':
-        if (ctx.kind !== 'Layout' && ctx.kind !== 'Component') this.err('E013', '`slot` only makes sense inside a layout or a component (it marks where the content goes).', undefined, n);
+        if (ctx.kind !== 'Layout' && ctx.kind !== 'Component' && !(ctx.kind === 'Page' && ctx.isParent)) this.err('E013', '`slot` only makes sense inside a layout, a component, or a page that other pages are `inside` (it marks where the content goes).', undefined, n);
         return;
       case 'Comp': {
         const d = this.decls.get(n.name);

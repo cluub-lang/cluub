@@ -58,6 +58,7 @@ Members can appear in any order.
 | Member | What it does | Required? | Default |
 |---|---|---|---|
 | `at "/path"` | The URL. `{name}` segments become path parameters, readable by name anywhere in the page (as text). | Yes | none |
+| `inside OuterPage` | After `at`: this page is drawn in `OuterPage`'s `slot`. See [Pages inside pages](#pages-inside-pages). | No | a page of its own |
 | `for signed in` / `for role "admin"` | After `at`: only signed-in users (or users with that role, or one of a list of roles) see the page. Add `else go to "/signin"` to send other visitors to a page instead of showing a message. See [Guards](#guards). | No | open to everyone |
 | `about "text"` | Describes the page (W104 if missing). | No (suggested) | none |
 | `title <expr>` | Browser tab title. An expression, so `"Order {id}"` or state can be used. | No | the page name |
@@ -90,6 +91,39 @@ Before a guarded page opens, the browser asks the server who is signed in (`GET 
 The role is fixed text or a list of texts (`for role ["admin", "staff"]`), and `else go to` takes a fixed path to another page; anything else is **E123**. A page guard only decides what the browser shows. The data is protected by the guards on the [api routes](/reference/api#guards-for-signed-in-for-role) the page calls, so guard those too.
 
 Generated tests for a guarded page check that a visitor who isn't signed in is turned away. To test the signed-in view, use `sign in` in a test before `render`.
+
+## Pages inside pages
+
+```cluub
+page Settings at "/settings"
+  view
+    heading "Settings"
+    row
+      link "Profile" to "/settings/profile"
+      link "Billing" to "/settings/billing?tab=invoices"
+    slot
+
+page Profile at "/settings/profile" inside Settings
+  view
+    text "Profile form"
+
+page Billing at "/settings/billing" inside Settings
+  state tab = query.tab or "overview"
+  view
+    text "Billing: {tab}"
+```
+
+* **The outer page stays.** Moving between `/settings/profile` and `/settings/billing` keeps `Settings` open: its state is kept and its `when loaded` doesn't run again. Going to a page outside `Settings` closes it.
+* **Paths.** An inner page's path starts with the outer page's path (**E128** otherwise), and the outer page's view has a `slot` (**E128**). Both pages can use the path's `{parameters}`.
+* **Shared parts.** The outer page's layout and guard apply to its inner pages; the inner page's title is used.
+
+## Query strings
+
+`query` holds the query string of the address as text values: on `/settings/billing?tab=invoices`, `query.tab` is `"invoices"`, and a missing name is `nothing`. Use it in state starting values, `when loaded` or the view, and link to pages with query strings (`link "Page 2" to "/blog?page=2"`, `go to "/shop?q={search}"`). `query` only works in pages (**E201** elsewhere).
+
+## Code splitting
+
+`cluub build` puts each page's code in its own file (`_cluub/pages/Billing.js`), so the browser downloads a page the first time it is visited, not up front. `cluub dev` and tests keep everything in one file. Nothing changes in your code.
 
 ## Live updates
 
@@ -275,7 +309,7 @@ page OrderDetail at "/orders/{id}"
 * **Starting values can only use earlier states.** `state b = a + 1` works when `a` is declared above `b`. If `a` is declared below, it is still `nothing` at that point and `b` is computed from `nothing`, without an error.
 * **Changing a field of a state value** (`user.name = "Ada"`) does not schedule a redraw by itself; the view still updates after the current action or event finishes.
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
-* **No query string access.** The query string is ignored when matching, and there is no built-in way to read it.
+* **Query strings are not matched.** `?tab=x` doesn't choose between pages; read it with [`query`](#query-strings) in the page.
 * **Page order matters** when two paths could match the same URL (for example `/orders/new` and `/orders/{id}`): the first declared page wins. Across files, the order depends on the order the compiler reads them, so avoid overlapping paths or keep such pages in one file.
 * **No nested routes or lazy loading.** Guards and their redirects are covered in [Guards](#guards).
 * **`title` sets the tab title in the browser only**; it is not rendered on the page.

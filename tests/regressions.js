@@ -260,6 +260,30 @@ page Board at "/board"
       text n.text
 `;
 
+const NESTED_APP = `page Settings at "/settings"
+  state visits = 0
+  when loaded
+    visits = visits + 1
+  view
+    heading "Settings (opened {visits})"
+    link "Profile" to "/settings/profile"
+    link "Billing" to "/settings/billing?tab=invoices"
+    slot
+
+page Profile at "/settings/profile" inside Settings
+  view
+    text "Profile form"
+
+page Billing at "/settings/billing" inside Settings
+  state tab = query.tab or "overview"
+  view
+    text "Billing: {tab}"
+
+page Home at "/"
+  view
+    text "Home"
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -719,6 +743,20 @@ test "each panel keeps its own state"
   expect screen has "Votes for Returns: 0"
   expect screen has "Shipping (1)"
 `,
+  'nested pages and query strings': NESTED_APP + `
+test "inner pages share the outer page"
+  go to "/settings/profile"
+  expect screen has "Settings (opened 1)"
+  expect screen has "Profile form"
+  click "Billing"
+  expect screen has "Billing: invoices"
+  expect screen has "Settings (opened 1)"
+  go to "/settings/billing"
+  expect screen has "Billing: overview"
+  go to "/"
+  go to "/settings/profile"
+  expect screen has "Settings (opened 1)"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -875,6 +913,9 @@ page Home at "/"
   'E201: notify from a page': ['E201', 'page P at "/"\n  action go()\n    notify "x"\n  view\n    button "Go", on click go\n'],
   'E127: seed line that is not the stored model': ['E127', 'model A\n  x: text\n\nmodel B\n  y: text\n\nstore As holds A\n  seed\n    B(y: "1")\n'],
   'E013: slot in a page': ['E013', 'page P at "/"\n  view\n    slot\n'],
+  'E128: inner page path outside its parent': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/b" inside A\n  view\n    text "x"\n'],
+  'E128: parent page without a slot': ['E128', 'page A at "/a"\n  view\n    text "x"\n\npage B at "/a/b" inside A\n  view\n    text "x"\n'],
+  'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1409,6 +1450,22 @@ test "npm functions"
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     res.backup && res.empty && res.refused && res.restored
       ? ok('backup and restore: portable JSON, refuses to mix data, copies uploads') : bad('backup and restore: portable JSON, refuses to mix data, copies uploads', JSON.stringify(res));
+  }
+  // Code splitting: the build's main bundle has no page code; each page loads from its own module.
+  {
+    const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
+    const r = compile({ 'main.clb': NESTED_APP });
+    const R = makeR({ h });
+    const prog = instantiate(r.clientShell, R);
+    const loaded = [];
+    const loadPage = async (name) => { loaded.push(name); return new Function('R', 'shared', r.pageModules[name])(R, prog); };
+    const fe = createFrontend(prog, { request: async () => ({ status: 200, body: null }), headless: true, loadPage });
+    fe.start('/settings/billing?tab=x');
+    await fe.settle();
+    const text = textOf(fe.tree);
+    const good = !r.clientShell.includes('Billing: {') && !/Profile form/.test(r.clientShell) && /Profile form/.test(r.pageModules.Profile)
+      && loaded.join() === 'Billing,Settings' && text.includes('Billing: x') && text.includes('Settings (opened 1)');
+    good ? ok('code splitting: pages load from their own modules') : bad('code splitting: pages load from their own modules', JSON.stringify({ loaded, text }));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

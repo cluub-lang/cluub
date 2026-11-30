@@ -118,9 +118,19 @@ function writeDist(root, result, { dev = false } = {}) {
   }
   // The source map points browser dev tools and error locations at the .clb files. Development embeds
   // the .clb text of the pages, components and models (sourcesContent); a build only names files and lines.
-  const map = sourceMap(result.client, { file: 'app.client.js', lineOffset: 1, sources: dev ? result.sources : null });
-  fs.writeFileSync(path.join(pub, '_cluub', 'app.client.js'), `export default function (R) {\n${result.client}}\n//# sourceMappingURL=app.client.js.map\n`);
+  // A build puts each page in its own file (loaded on first visit); development keeps one bundle.
+  const split = !dev && Object.keys(result.pageModules || {}).length > 1;
+  const main = split ? result.clientShell : result.client;
+  const map = sourceMap(main, { file: 'app.client.js', lineOffset: 1, sources: dev ? result.sources : null });
+  fs.writeFileSync(path.join(pub, '_cluub', 'app.client.js'), `export default function (R) {\n${main}}\n//# sourceMappingURL=app.client.js.map\n`);
   fs.writeFileSync(path.join(pub, '_cluub', 'app.client.js.map'), JSON.stringify(map));
+  if (split) {
+    fs.mkdirSync(path.join(pub, '_cluub', 'pages'), { recursive: true });
+    for (const [name, code] of Object.entries(result.pageModules)) {
+      fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.js`), `export default function (R, shared) {\n${code}}\n//# sourceMappingURL=${name}.js.map\n`);
+      fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.js.map`), JSON.stringify(sourceMap(code, { file: `${name}.js`, lineOffset: 1 })));
+    }
+  }
   // Browser runtime
   for (const f of ['client.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
@@ -158,7 +168,7 @@ const live = (cb) => {
   open();
   return () => { stopped = true; ws.close(); };
 };
-bootClient(program, { root: document.getElementById('app'), request, live${dev ? ', dev: true' : ''} }).start();
+bootClient(program, { root: document.getElementById('app'), request, live, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Live reload: reload when the dev server reports a new build.
 let build = null;
 new EventSource('/_cluub/reload').onmessage = (e) => { if (build === null) build = e.data; else if (e.data !== build) location.reload(); };` : ''}

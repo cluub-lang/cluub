@@ -378,6 +378,8 @@ class Parser {
     this.word('at', 'Pages look like `page Home at "/"`.');
     d.path = this.expr();
     d.pathText = this.rawPath(d.path, t);
+    // `inside Settings`: drawn in that page's `slot`, which stays open while moving between its pages.
+    if (this.eat('inside')) { const pt = this.peek(); d.parent = { name: this.name('the parent page'), line: pt.line, col: pt.col, file: this.file }; }
     // `for signed in` / `for role "admin"`, optionally `else go to "/signin"`.
     d.guard = this.guard();
     if (d.guard && this.eat('else')) {

@@ -41,6 +41,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e125">**E125**</span> | Sign-in provider route is not valid | `oauth` routes name a supported provider (`google`, `github`), have a fixed path, live in an api without a guard, and `then go to` a fixed path in the app. A test's `sign in with google as {...}` needs an api with an `oauth google` route. |
 | <span id="e126">**E126**</span> | Field can not be indexed | `index on` and `unique on` take fields of the stored model that hold one value: text, number, bool, email, url, date or id. Lists and nested models can't be indexed. |
 | <span id="e127">**E127**</span> | Seed item is not the stored model | Each line of a store's `seed` block creates one item of the model the store holds, like `Plan(name: "Free")`. |
+| <span id="e128">**E128**</span> | Nested page is not valid | A page `inside` another names an existing page, its path starts with that page's path, and the outer page has a `slot` to draw it in. |
 | <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |

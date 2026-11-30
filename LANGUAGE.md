@@ -156,6 +156,13 @@ page Admin at "/admin" for role "admin"            # browser check only; also gu
 page Account at "/account" for signed in else go to "/login"
 ```
 
+### pages inside pages, query strings
+```
+page Settings at "/settings"              # its view has a `slot` for the inner page
+page Billing at "/settings/billing" inside Settings
+  state tab = query.tab or "overview"     # query: the address's ?tab=... (pages only)
+```
+
 ### component state and slots
 ```
 component Panel
