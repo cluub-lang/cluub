@@ -573,7 +573,9 @@ test "npm functions"
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
-  {
+  // node:sqlite needs Node 22.13+; older Nodes (still supported for everything else) skip this case.
+  if (!(await import('node:sqlite').then(() => true, () => false))) ok('sqlite store: skipped (needs Node 22.13+)');
+  else {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
     const { SqliteStore, loadSqlite } = await import('../runtime/node.js');
     const { createBackendR, instantiate } = await import('../runtime/core.js');
