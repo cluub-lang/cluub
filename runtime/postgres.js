@@ -193,7 +193,9 @@ export class PgClient {
 // Up to `?pool=N` connections per address (default 5). Ordinary queries go to the least busy connection;
 // a transaction takes one connection for itself until it commits or rolls back.
 export class PgPool {
-  constructor(url) {
+  // Client: the connection class (PgClient here; runtime/mysql.js reuses the pool with its own client).
+  constructor(url, Client = PgClient) {
+    this.Client = Client;
     const u = new URL(url);
     this.max = Math.min(100, Math.max(1, Number(u.searchParams.get('pool')) || 5));
     u.searchParams.delete('pool');
@@ -201,7 +203,7 @@ export class PgPool {
     this.conns = [];
     this.waiting = [];
   }
-  add() { const c = new PgClient(this.url); c.onIdle = () => this.wake(); this.conns.push(c); return c; }
+  add() { const c = new this.Client(this.url); c.onIdle = () => this.wake(); this.conns.push(c); return c; }
   wake() { const w = this.waiting.shift(); w?.(); }
   free() { return this.conns.filter((c) => !c.held); }
   shared() {

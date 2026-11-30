@@ -132,7 +132,7 @@ Add a failing case to `tests/regressions.js` first: a small program with a `test
 
 ## Coding conventions
 
-* **Zero dependencies.** No npm packages in the compiler, the runtime, the CLI or the generated code. Only Node built-ins (`node:fs`, `node:path`, `node:http`, `node:url`, `node:net`, `node:tls`, `node:crypto`), and only in `cli/`, `runtime/node.js` and `runtime/postgres.js`.
+* **Zero dependencies.** No npm packages in the compiler, the runtime, the CLI or the generated code. Only Node built-ins (`node:fs`, `node:path`, `node:http`, `node:url`, `node:net`, `node:tls`, `node:crypto`), and only in `cli/` and the Node-only runtime files (`runtime/node.js`, `postgres.js`, `mysql.js`, `mongo.js`, `email.js`, `files.js`).
 * **Browser-safe core.** `compiler/*`, `runtime/core.js`, `client.js`, `ai.js`, `errors.js`, `messages.js` and `testing.js` are imported by the docs playground, so they must not import Node modules.
 * **ES modules**, two-space indentation, single quotes, semicolons, and compact functions in the style of the surrounding code.
 * **Precise errors over clever code.** Every user-facing failure gets a code or a plain-English runtime message that names the field, value or file.

@@ -1087,6 +1087,8 @@ page Home at "/"
   'E125: test signs in with a provider no api offers': ['E125', 'test "t"\n  sign in with github as {id: "1"}\n'],
   'E120: sign in with google outside a test': ['E120', 'service S\n  action a()\n    sign in with google as {id: "1"}\n'],
   'E401: PostgreSQL password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in postgres "postgres://app:hunter2@db/app"\n'],
+  'E401: MySQL password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in mysql "mysql://app:hunter2@db/app"\n'],
+  'E401: MongoDB password in the code': ['E401', 'model A\n  x: text\n\nstore As holds A saved in mongo "mongodb://app:hunter2@db/app"\n'],
   'E126: index on a list field': ['E126', 'model A\n  tags: list of text\n\nstore As holds A\n  index on tags\n'],
   'E109: unique on an unknown field': ['E109', 'model A\n  x: text\n\nstore As holds A\n  unique on emial\n'],
   'E201: transaction in an api': ['E201', 'api A at "/a"\n  get x at "/"\n    transaction\n      return 1\n'],
@@ -1414,13 +1416,42 @@ test "npm functions"
       finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
     }
     // list: totals 5,12,30,0,8.5; items Green tea,Cake,tea pot,Bread,Jam; notes x,'',gift,'',''; rush f,t,f,t,f.
+    // MySQL and MongoDB: the same answers, indexes (MongoDB) and unique, when their test addresses are set.
+    const others = [['mysql', process.env.CLUUB_TEST_MYSQL_URL, '../runtime/mysql.js', 'MyStore', 'closeMysql'], ['mongo', process.env.CLUUB_TEST_MONGO_URL, '../runtime/mongo.js', 'MongoStore', 'closeMongo']];
+    for (const [engine, u, file, cls, close] of others) {
+      if (!u) continue;
+      const mod = await import(file);
+      const T = `CluubQ${engine}${Date.now().toString(36)}`;
+      let store;
+      try {
+        const R = createBackendR({ env: { DATABASE_URL: u } });
+        const prog = instantiate(code(` saved in ${engine} env.DATABASE_URL`).replace(/stores\.Orders = /, `stores.${T} = `).replace(/"Orders"/g, `"${T}"`), R);
+        const be = createBackend(prog, R, { storeFactory: (name, M, f, eng, ups, spec) => new mod[cls](name, M, f, ups, spec) });
+        store = be.get(T); await store.ready;
+        const svc = new prog.services.OrderService({ Orders: store });
+        for (const r of ROWS) await store.add(r);
+        const out = []; for (const [a, ...args] of CALLS) out.push(`${a}:${(await svc[a](...args)).map((o) => o.id).join(',')}`);
+        res[engine] = out.join(' ');
+        let dup = ''; try { await store.add({ item: 'z', email: 'b@example.com' }); } catch (e) { dup = e.message; }
+        res[`${engine}Dup`] = dup;
+        if (engine === 'mongo') res.mongoIdx = (await store.db.query({ listIndexes: T, cursor: {} })).cursor.firstBatch.map((x) => x.name).filter((n) => n.includes('__')).sort().join(',');
+      } catch (e) { res[`${engine}Error`] = e.message; }
+      finally {
+        if (engine === 'mysql') { await store?.db.query(`DROP TABLE IF EXISTS \`${T}\``).catch(() => {}); await store?.db.query('DELETE FROM _cluub_versions WHERE store = ?', [T]).catch(() => {}); }
+        else { await store?.db.query({ drop: T }).catch(() => {}); await store?.db.query({ delete: '_cluub_counters', deletes: [{ q: { _id: T }, limit: 1 }] }).catch(() => {}); }
+        await mod[close]();
+      }
+    }
     const good = expected === 'byStatus:1,4 byStatus: bigCalm:1,3,5 someOf:1,2,3,4 notOpen:2,3,5 noNote: rushed:2,4 mixed:1,3,4,5 byId:3 pageByTotal:2,5 openByItem:4,1,3 byNote:2,4,5,3 looseByRush:3,5,2,4 byLength:1,3,4,2,5 firstTwo:1,2'
       && res.sql === '(COALESCE(status = ?, 0) AND (NOT COALESCE(rush = ?, 0)))' && res.sqlLoose === '1'
       && res.listSql.sql === 'WHERE COALESCE(status = ?, 0) ORDER BY (total IS NULL), total DESC, seq LIMIT 2 OFFSET 1' && !res.listSql.sort && !res.listSql.slice && !res.listSql.filter
       && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
       && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
-      && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)));
-    good ? ok(`database where: same answers in memory, SQLite${url ? ' and PostgreSQL' : ''}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));
+      && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)))
+      && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup)))
+      && (!process.env.CLUUB_TEST_MONGO_URL || (res.mongo === expected && /__status,.*__status_total,.*__u_email/.test(res.mongoIdx) && /email already exists/.test(res.mongoDup)));
+    const engines = [url && 'PostgreSQL', process.env.CLUUB_TEST_MYSQL_URL && 'MySQL', process.env.CLUUB_TEST_MONGO_URL && 'MongoDB'].filter(Boolean);
+    good ? ok(`database where: same answers in memory, SQLite${engines.map((e) => `, ${e}`).join('')}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));
   }
   // Transactions: a failure undoes every change, and other requests never see half a transaction
   // (memory and SQLite wait for it to finish; PostgreSQL shows the state from before it).
@@ -1468,6 +1499,38 @@ test "npm functions"
         if ((await store.count()) !== 8) results.push({ label: 'postgres parallel', ok: false, count: await store.count() });
       } catch (e) { results.push({ label: 'postgres', ok: false, error: e.message }); }
       finally { await admin.query(`DROP TABLE IF EXISTS "${T}"`).catch(() => {}); await admin.query('DELETE FROM _cluub_versions WHERE store = $1', [T]).catch(() => {}); await admin.close(); await closePostgres(); }
+    }
+    // MySQL: like PostgreSQL (InnoDB shows the state from before the transaction). MongoDB refuses transactions.
+    const myUrl = process.env.CLUUB_TEST_MYSQL_URL;
+    if (myUrl) {
+      const { MyStore, closeMysql } = await import('../runtime/mysql.js');
+      const T = `CluubTx${Date.now().toString(36)}`;
+      let store;
+      try {
+        const R = createBackendR({ env: { DATABASE_URL: myUrl } });
+        const prog = instantiate(code(' saved in mysql env.DATABASE_URL'), R);
+        store = new MyStore(T, prog.models.Account, myUrl, [], {}); await store.ready;
+        const svc = new prog.services.Bank({ Accounts: store });
+        results.push(await check({ get: (n) => (n === 'Bank' ? svc : store) }, 'mysql', true));
+        await Promise.all([runInContext({}, () => svc.slowPair(30)), runInContext({}, () => svc.slowPair(30))]);
+        if ((await store.count()) !== 8) results.push({ label: 'mysql parallel', ok: false, count: await store.count() });
+      } catch (e) { results.push({ label: 'mysql', ok: false, error: e.message }); }
+      finally { await store?.db.query(`DROP TABLE IF EXISTS \`${T}\``).catch(() => {}); await store?.db.query('DELETE FROM _cluub_versions WHERE store = ?', [T]).catch(() => {}); await closeMysql(); }
+    }
+    const mgUrl = process.env.CLUUB_TEST_MONGO_URL;
+    if (mgUrl) {
+      const { MongoStore, closeMongo } = await import('../runtime/mongo.js');
+      const T = `CluubTx${Date.now().toString(36)}`;
+      let store;
+      try {
+        const R = createBackendR({ env: { DATABASE_URL: mgUrl } });
+        const prog = instantiate(code(' saved in mongo env.DATABASE_URL'), R);
+        store = new MongoStore(T, prog.models.Account, mgUrl, [], {}); await store.ready;
+        const svc = new prog.services.Bank({ Accounts: store });
+        let refused = ''; try { await runInContext({}, () => svc.slowPair(1)); } catch (e) { refused = e.message; }
+        results.push({ label: 'mongo refuses', ok: /can not be used inside a `transaction`/.test(refused) && (await store.count()) === 0, refused });
+      } catch (e) { results.push({ label: 'mongo', ok: false, error: e.message }); }
+      finally { await store?.db.query({ drop: T }).catch(() => {}); await closeMongo(); }
     }
     results.every((r) => r.ok) ? ok(`transactions: rollback and isolation (${results.map((r) => r.label).join(', ')})`) : bad('transactions: rollback and isolation', JSON.stringify(results));
   }
@@ -1862,6 +1925,72 @@ page Keys at "/account/admin/keys" inside Admin
       }
       res.crud && res.rollback && res.untouched && res.upgraded && res.version
         ? ok('postgres store: CRUD, ids, quoting, restart, upgrades with rollback') : bad('postgres store: CRUD, ids, quoting, restart, upgrades with rollback', JSON.stringify(res));
+    }
+  }
+  // MySQL and MongoDB: the sign-in scrambles check out the way the servers check them, BSON round-trips,
+  // and with CLUUB_TEST_MYSQL_URL / CLUUB_TEST_MONGO_URL set, CRUD, ids, quoting, restart and upgrades.
+  {
+    const crypto = await import('node:crypto');
+    const { nativeScramble, sha2Scramble, MyStore, closeMysql } = await import('../runtime/mysql.js');
+    const { bson, unbson, mongoWhere, MongoStore, closeMongo } = await import('../runtime/mongo.js');
+    const H = (alg, ...p) => { const h = crypto.createHash(alg); for (const x of p) h.update(x); return h.digest(); };
+    const X = (a, b) => Buffer.from(a.map((v, i) => v ^ b[i]));
+    const nonce = Buffer.from('0123456789abcdefghij');
+    const s1 = H('sha1', H('sha1', 'pencil')), s2 = H('sha256', H('sha256', 'pencil'));
+    const nativeOk = H('sha1', X(nativeScramble('pencil', nonce), H('sha1', nonce, s1))).equals(s1);
+    const sha2Ok = H('sha256', X(sha2Scramble('pencil', nonce), H('sha256', s2, nonce))).equals(s2);
+    const doc = { a: 1, b: -2.5, c: 'hé', d: true, e: null, f: [1, 'x', { g: 3 }], h: { i: 'j' }, k: 2 ** 40, l: Buffer.from([1, 2]) };
+    const back = unbson(bson(doc));
+    const bsonOk = JSON.stringify(back) === JSON.stringify(doc);
+    const mw = mongoWhere({ and: [{ field: 'status', op: 'is', value: () => 'open' }, { not: { field: 'rush', op: 'truthy' } }] }, { def: { fields: [{ name: 'status', type: { name: 'text' } }, { name: 'rush', type: { name: 'bool' } }] } });
+    const whereOk = JSON.stringify(mw) === '{"filter":{"$and":[{"data.status":"open"},{"$nor":[{"data.rush":true}]}]},"exact":true}';
+    nativeOk && sha2Ok && bsonOk && whereOk ? ok('mysql and mongo: sign-in scrambles, BSON, where as a filter') : bad('mysql and mongo: sign-in scrambles, BSON, where as a filter', JSON.stringify({ nativeOk, sha2Ok, bsonOk, back, whereOk, mw }));
+    const { createBackendR, instantiate } = await import('../runtime/core.js');
+    for (const [engine, u, Store, close] of [['mysql', process.env.CLUUB_TEST_MYSQL_URL, MyStore, closeMysql], ['mongo', process.env.CLUUB_TEST_MONGO_URL, MongoStore, closeMongo]]) {
+      if (!u) { ok(`${engine} store: skipped (set CLUUB_TEST_${engine.toUpperCase()}_URL to run it)`); continue; }
+      const res = {};
+      const T = `CluubT${engine}${Date.now().toString(36)}`, U = `${T}Up`;
+      let a, raw;
+      try {
+        const src = `model Item\n  title: text, required\n  qty: number = 1\n\nstore ${T} holds Item saved in ${engine} env.DATABASE_URL\n`;
+        const p = instantiate(compile({ 'main.clb': src }).server, createBackendR({ env: { DATABASE_URL: u } }));
+        const open = () => new Store(T, p.models.Item, p.stores[T].file, p.stores[T].upgrades);
+        a = open();
+        const x = await a.add({ title: 'one' }); await a.add({ title: 'two', qty: 3 });
+        await a.update(x.id, { qty: 5 });
+        let dup = ''; try { await a.add({ id: '1', title: 'again' }); } catch (e) { dup = e.message; }
+        await close();
+        const b = open();
+        const all = await b.all();
+        const tricky = "it's \"quoted\" $1 -- ? \\ {$gt: 1}";
+        const third = await b.add({ title: tricky });
+        await b.remove('2');
+        let missing = ''; try { await b.get('2'); } catch (e) { missing = e.message; }
+        res.crud = all.length === 2 && all[0].qty === 5 && third.id === '3' && (await b.find('3')).title === tricky && (await b.count()) === 2
+          && /already exists/.test(dup) && /not found/.test(missing);
+        await b.clear(); res.cleared = (await b.count()) === 0 && (await b.add({ title: 'again' })).id === '1';
+        // Upgrades on rows saved before the store had any.
+        raw = new Store(`${T}Raw`, p.models.Item, u, [], {}); await raw.ready;
+        if (engine === 'mysql') {
+          await raw.db.query(`CREATE TABLE \`${U}\` (id VARCHAR(191) NOT NULL PRIMARY KEY, data JSON NOT NULL, seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_bin`);
+          await raw.db.query(`INSERT INTO \`${U}\` (id, data) VALUES ('1', '{"id":"1","item":"tea","state":"open"}')`);
+        } else await raw.db.query({ insert: U, documents: [{ _id: '1', seq: 1, data: { id: '1', item: 'tea', state: 'open' } }] });
+        const up = (steps) => { const q = instantiate(compile({ 'main.clb': `model Order\n  item: text, required\n  status: text, required\n  priority: text, required\n\nstore ${U} holds Order saved in ${engine} env.DATABASE_URL\n${steps}` }).server, createBackendR({ env: { DATABASE_URL: u } })); return new Store(U, q.models.Order, q.stores[U].file, q.stores[U].upgrades); };
+        const broken = up('  upgrade 1\n    rename state to status\n');
+        try { await broken.ready; } catch (e) { res.rollback = /fill priority/.test(e.message); }
+        const good = up('  upgrade 1\n    rename state to status\n    fill priority with "normal"\n');
+        const rows = await good.all();
+        res.upgraded = rows.length === 1 && rows[0].status === 'open' && rows[0].priority === 'normal';
+        res.version = engine === 'mysql' ? Number((await raw.db.query('SELECT version FROM _cluub_versions WHERE store = ?', [U])).rows[0]?.version) === 1
+          : (await raw.db.query({ find: '_cluub_versions', filter: { _id: U } })).cursor.firstBatch[0]?.version === 1;
+      } catch (e) { res.error = e.message; }
+      finally {
+        if (raw && engine === 'mysql') { await raw.db.query(`DROP TABLE IF EXISTS \`${T}\`, \`${U}\`, \`${T}Raw\``).catch(() => {}); await raw.db.query('DELETE FROM _cluub_versions WHERE store IN (?, ?, ?)', [T, U, `${T}Raw`]).catch(() => {}); }
+        if (raw && engine === 'mongo') { for (const c of [T, U, `${T}Raw`]) await raw.db.query({ drop: c }).catch(() => {}); await raw.db.query({ delete: '_cluub_versions', deletes: [{ q: { _id: U }, limit: 1 }] }).catch(() => {}); await raw.db.query({ delete: '_cluub_counters', deletes: [{ q: { _id: { $in: [T, U, `${T}Raw`] } }, limit: 0 }] }).catch(() => {}); }
+        await close();
+      }
+      res.crud && res.cleared && res.rollback && res.upgraded && res.version
+        ? ok(`${engine} store: CRUD, ids, quoting, restart, upgrades`) : bad(`${engine} store: CRUD, ids, quoting, restart, upgrades`, JSON.stringify(res));
     }
   }
   // Store upgrades: old JSON and SQLite rows are upgraded once at startup, with a backup or a transaction.

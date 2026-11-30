@@ -226,7 +226,7 @@ class Parser {
     if (this.eat('saved')) {
       this.word('in');
       if (this.isName('sqlite') && this.is('string', 1)) { this.next(); d.engine = 'sqlite'; }
-      else if (this.isName('postgres') && !this.isOp('.', 1) && !this.is('newline', 1)) { this.next(); d.engine = 'postgres'; }
+      else if (['postgres', 'mysql', 'mongo'].some((e) => this.isName(e)) && !this.isOp('.', 1) && !this.is('newline', 1)) { d.engine = this.next().value; }
       d.savedIn = this.expr();
     }
     d.upgrades = []; d.indexes = []; d.unique = []; d.seed = [];

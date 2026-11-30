@@ -7,7 +7,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | Area | Status |
 |---|---|
 | Lexer, parser, checker, code generator, runtime and CLI (zero dependencies, ~6,800 lines) | ✅ |
-| Models with validation, stores (memory, JSON file, SQLite, PostgreSQL), clients | ✅ |
+| Models with validation, stores (memory, JSON file, SQLite, PostgreSQL, MySQL, MongoDB), clients | ✅ |
 | Services, typed and validated APIs, dependency injection | ✅ |
 | Pages, components (with their own state and slots), layouts, reactive state, routing, toasts | ✅ |
 | Enforced folder structure, layer rules, naming rules | ✅ |
@@ -35,6 +35,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | UI kit: `table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `field` | ✅ |
 | Database choice in `npm create cluub` / `cluub new --db` (JSON, SQLite, PostgreSQL) | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
+| MySQL and MongoDB stores: `saved in mysql ...`, `saved in mongo ...` | ✅ (no `index on` in MySQL; no transactions in MongoDB) |
 | `seed` blocks; `cluub backup` / `cluub restore` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
@@ -46,7 +47,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 * **Type checking is partial.** Names, dependencies, fields in model construction, call arguments and layers are checked at compile time; values are checked at runtime boundaries (models, apis). Full type inference is next.
 * **Source maps** cover the browser bundle; the server shows `.clb` lines in messages and logs but Node's own stack traces still name `cluub-program-N.js`.
-* Stores are memory, JSON files, SQLite or PostgreSQL. JSON and SQLite stores (and rate limits and live updates) assume one server process; MySQL and MongoDB are not supported.
+* Stores are memory, JSON files, SQLite, PostgreSQL, MySQL or MongoDB. JSON and SQLite stores (and rate limits and live updates) assume one server process. MySQL stores don't create indexes yet and check `unique on` in the app; MongoDB stores can't be used in `transaction` blocks and don't support `mongodb+srv://` addresses.
 * Component state is kept per position on the page and resets when the visitor leaves the page.
 * Auth covers passwords, Google, GitHub, Microsoft and Okta sign-in, sessions and role guards on apis and pages; no SAML yet. Uploaded files can be opened by anyone with their address.
 
@@ -61,7 +62,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 
 ### Data
 5. **Database stores**: SQLite, PostgreSQL (with a connection pool), store upgrades, queries in the database, indexes, transactions, seeding, backups and sorting and paging in SQL (`list`) are done.
-6. **Choose a database when creating an app**: done for JSON files, SQLite and PostgreSQL (`npm create cluub` asks; `cluub new --db`), with a Compose file for local PostgreSQL; next MySQL and MongoDB stores.
+6. **Choose a database when creating an app**: done for JSON files, SQLite and PostgreSQL (`npm create cluub` asks; `cluub new --db`), with a Compose file for local PostgreSQL. MySQL and MongoDB stores are done (`saved in mysql` / `saved in mongo`); next offering them in `npm create cluub`, MySQL indexes and MongoDB transactions.
 
 ### Robustness
 7. **Full static type checker** with inference: wrong field access, wrong return types and nothing-safety caught at compile time.

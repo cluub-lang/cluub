@@ -52,7 +52,7 @@ No packages to install, for you or for Cluub:
 
 | | |
 |---|---|
-| **Data** | stores in memory, a JSON file, SQLite or PostgreSQL (pick one in `npm create cluub`); `where` runs in the database, `index on`, `unique on`, `transaction` blocks, `upgrade` steps, `seed` data, `cluub backup` / `restore` |
+| **Data** | stores in memory, a JSON file, SQLite, PostgreSQL, MySQL or MongoDB (pick JSON, SQLite or PostgreSQL in `npm create cluub`); `where` and `list` (sorting and paging) run in the database, `index on`, `unique on`, `transaction` blocks, `upgrade` steps, `seed` data, `cluub backup` / `restore` |
 | **Sign-in** | passwords and sessions, Google, GitHub, Microsoft and Okta sign-in, password reset links, `for signed in` / `for role "admin"` on apis and pages |
 | **AI** | `ask ai` with typed answers (`-> Model`), tools (`with tools Service.action`), streaming (`stream ai`), usage limits; Claude, OpenAI, Gemini, Ollama; recorded replies for tests |
 | **UI** | a built-in UI kit (`table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `field` with server errors), pages inside pages, query strings, components with their own state and slots, themes with design tokens, utility classes, code splitting in builds |

@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **MySQL and MongoDB stores**: `saved in mysql env.DATABASE_URL` (MySQL 8, `caching_sha2_password` and `mysql_native_password`, prepared statements, transactions) and `saved in mongo env.DATABASE_URL` (OP_MSG and BSON, SCRAM-SHA-256, indexes and `unique on`; no transactions yet), both with no dependencies. `where` and `list` run in the database as with PostgreSQL; `cluub backup` / `restore` move data between all of them.
 - **Sorting and paging in the database**: `Orders.list(where: o => ..., sortBy: o => o.total, descending: yes, skip: 20, take: 10)`, all named and optional. SQLite and PostgreSQL stores turn it into `ORDER BY` and `LIMIT` / `OFFSET` when that gives the same answer as the app; nothing sorts last.
 - **Pages nested to any depth**: a page `inside` another can have pages inside it too; each outer page stays open while its path matches, the outermost page's layout and the nearest guard apply. E128 now only refuses a page that ends up inside itself.
 - **Scoped component styles**: a `css """..."""` block in a component holds CSS that applies only to that component's elements (also inside `@media`), written to `/_cluub/themes.css`. New error **E130**.

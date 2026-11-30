@@ -138,7 +138,7 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
   fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
-  for (const f of ['node.js', 'postgres.js', 'email.js', 'files.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
+  for (const f of ['node.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
@@ -231,7 +231,7 @@ async function dockerCmd(root, r) {
   if (!pj.devDependencies?.['@cluub-lang/cluub'] && !pj.dependencies?.['@cluub-lang/cluub'])
     console.log(yellow('! package.json does not list @cluub-lang/cluub. The image builds with it: run `npm install -D @cluub-lang/cluub`.'));
   const port = r.app?.settings?.port?.kind === 'Num' ? Number(r.app.settings.port.value) : 3000;
-  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn && d.engine !== 'postgres');
+  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn && !['postgres', 'mysql', 'mongo'].includes(d.engine));
   const postgres = r.decls.some((d) => d.kind === 'Store' && d.engine === 'postgres');
   const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, postgres });
   if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''}${postgres ? ', PostgreSQL service' : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);

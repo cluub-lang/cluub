@@ -26,7 +26,7 @@ Cluub files end in **`.clb`**, the command is **`cluub`**, the code lives at **[
 |---|---|
 | React / Vue + router + state lib + CSS framework | `page` (nested, with query strings), `component` (with state and slots), `layout`, `state`, `theme` and utility classes |
 | Express / Fastify + validation | `api` with typed, validated parameters |
-| ORM / repository layer + migrations | `store` in memory, a JSON file, SQLite or PostgreSQL, with indexes, transactions and `upgrade` steps |
+| ORM / repository layer + migrations | `store` in memory, a JSON file, SQLite, PostgreSQL, MySQL or MongoDB, with indexes, transactions and `upgrade` steps |
 | Axios / fetch wrappers | `client` (network layer) |
 | OpenAI / Anthropic SDKs | `ask ai` (typed answers, tools, streaming) for Claude, OpenAI, Gemini and Ollama |
 | Passport / NextAuth | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in, guards on apis and pages |

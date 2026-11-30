@@ -84,7 +84,7 @@ Set `DATABASE_URL=postgres://user:password@host:5432/app` (add `?sslmode=require
 
 ### Fast queries and unique values
 
-With SQLite or PostgreSQL, `Orders.where(o => o.status is "open")` runs in the database. Add an index for fields you search often, and `unique on` for values that must not repeat:
+With SQLite, PostgreSQL, MySQL or MongoDB, `Orders.where(o => o.status is "open")` runs in the database, and `Orders.list(sortBy: o => o.total, take: 20)` sorts and pages there. Add an index for fields you search often, and `unique on` for values that must not repeat:
 
 ```cluub
 model Account

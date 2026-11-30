@@ -194,9 +194,10 @@ class Checker {
       else if (!INDEXABLE.includes(field.type?.name)) this.err('E126', `"${f.name}" is a ${field.type?.name || 'value'}, which can't be indexed.`, 'Index text, number, bool, email, url, date or id fields.', f, f.name.length);
     }
     if (d.upgrades?.length) this.upgrades(d, m?.kind === 'Model' ? m : null);
-    if (d.engine === 'postgres' && d.savedIn?.kind === 'Str') {
+    if (['postgres', 'mysql', 'mongo'].includes(d.engine) && d.savedIn?.kind === 'Str') {
       const text = d.savedIn.parts.map((p) => p.text ?? '').join('');
-      if (/:\/\/[^/@\s]*:[^/@\s]+@/.test(text)) this.err('E401', 'This PostgreSQL address has a password written directly in the code.', 'Put the address in .env as DATABASE_URL and write `saved in postgres env.DATABASE_URL`.', d.savedIn);
+      const label = { postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' }[d.engine];
+      if (/:\/\/[^/@\s]*:[^/@\s]+@/.test(text)) this.err('E401', `This ${label} address has a password written directly in the code.`, `Put the address in .env as DATABASE_URL and write \`saved in ${d.engine} env.DATABASE_URL\`.`, d.savedIn);
     }
   }
 

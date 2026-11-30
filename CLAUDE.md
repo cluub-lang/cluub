@@ -10,7 +10,7 @@ Cluub is a zero-dependency language and framework (compiler + runtime + CLI) tha
 - `docs/` VitePress site, published to https://cluub-lang.github.io/. `tests/run.js` self-test, `tests/regressions.js` one case per fixed bug.
 
 ## Rules
-- No runtime dependencies. Node built-ins only in `runtime/node.js`, `runtime/postgres.js`, `runtime/email.js`, `runtime/files.js` and `cli/`.
+- No runtime dependencies. Node built-ins only in `runtime/node.js`, `runtime/postgres.js`, `runtime/mysql.js`, `runtime/mongo.js`, `runtime/email.js`, `runtime/files.js` and `cli/`.
 - Every behaviour change needs a regression test, docs and a changelog line.
 - `npm test` must print "All good" before anything is committed. Use Node 18+ (`nvm use 22`).
 - Never commit secrets; never log AI keys or request headers.

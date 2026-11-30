@@ -7,7 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
-import { PgStore, closePostgres } from './postgres.js';
+import { PgStore, closePostgres as closePg } from './postgres.js';
+import { MyStore, closeMysql } from './mysql.js';
+import { MongoStore, closeMongo } from './mongo.js';
+// Closes every database connection pool (PostgreSQL, MySQL, MongoDB).
+const closePostgres = () => Promise.all([closePg(), closeMysql(), closeMongo()]);
 import { createMailer } from './email.js';
 import { createFileStorage } from './files.js';
 import nodeCrypto from 'node:crypto';
@@ -472,6 +476,8 @@ function acceptLive(req, socket, live) {
 
 export function storeFactoryFor(root, sqlite) {
   return (name, M, file, engine, upgrades, spec) => (engine === 'postgres' ? new PgStore(name, M, file, upgrades, spec)
+    : engine === 'mysql' ? new MyStore(name, M, file, upgrades, spec)
+    : engine === 'mongo' ? new MongoStore(name, M, file, upgrades, spec)
     : engine === 'sqlite' ? new SqliteStore(name, M, file, root, sqlite, upgrades, spec)
       : file ? new FileStore(name, M, file, root, upgrades) : new MemoryStore(name, M));
 }

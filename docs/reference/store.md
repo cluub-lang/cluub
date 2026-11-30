@@ -16,7 +16,7 @@ store Orders holds Order saved in "storage/orders.json"
 The full shape:
 
 ```text
-store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path/to/app.db"]
+store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path/to/app.db" | saved in postgres|mysql|mongo env.DATABASE_URL]
   [about "description"]
 ```
 
@@ -117,7 +117,7 @@ When the server starts, each store with a `seed` block that is **empty** gets th
 
 ## Backups
 
-`cluub backup` writes every saved store (JSON, SQLite or PostgreSQL) as a plain JSON file, `backups/<date>/Orders.json`, plus a copy of uploaded files kept on disk, while the app can keep running. `cluub restore backups/<date>` loads such a backup back:
+`cluub backup` writes every saved store (JSON, SQLite, PostgreSQL, MySQL or MongoDB) as a plain JSON file, `backups/<date>/Orders.json`, plus a copy of uploaded files kept on disk, while the app can keep running. `cluub restore backups/<date>` loads such a backup back:
 
 * Restore refuses to add to a store that already has items; add `--replace` to empty those stores first.
 * A backup is not tied to the kind of store: back up a JSON-file app and restore it into the same app saved in PostgreSQL to move your data.
@@ -155,7 +155,7 @@ service Bank
 
 ## Queries and indexes
 
-In SQLite and PostgreSQL stores, `where` runs in the database when it can, so only matching rows are read:
+In SQLite, PostgreSQL, MySQL and MongoDB stores, `where` runs in the database when it can, so only matching rows are read:
 
 ```cluub
 model Order
@@ -184,7 +184,7 @@ service OrderService
 
 ## Sorting and paging
 
-`list` filters, sorts and pages in one call; in SQLite and PostgreSQL it runs in the database when it can:
+`list` filters, sorts and pages in one call; in SQLite, PostgreSQL, MySQL and MongoDB it runs in the database when it can:
 
 ```cluub
 model Order
@@ -233,6 +233,52 @@ Cluub talks to PostgreSQL itself (the wire protocol over `node:net` and `node:tl
 * **Ids.** When two requests add an item at the same moment, the one that loses the race takes the next id instead of failing.
 * **Ids** continue from the highest numeric id. `where` runs in PostgreSQL for simple conditions, as with SQLite ([Queries and indexes](#queries-and-indexes)).
 * **Tests** use fresh in-memory stores, so `cluub test` doesn't need a database.
+
+## MySQL stores
+
+```cluub
+model Order
+  item: text, required
+  qty: number = 1
+
+store Orders holds Order saved in mysql env.DATABASE_URL
+```
+
+```text
+# .env
+DATABASE_URL=mysql://app:secret@db.example.com:3306/shop?ssl-mode=required
+```
+
+Like PostgreSQL, Cluub speaks the MySQL protocol itself (MySQL 8.0.17 or newer; tested with 8.4), so nothing is installed.
+
+* **Layout.** One table per store with `id`, `data` (the model as `JSON`) and `seq`, in `utf8mb4_bin`, so text compares and sorts by character code exactly as in the app. Upgrade versions live in `_cluub_versions`.
+* **Address.** `mysql://user:password@host:port/database`, kept in `.env` (a literal address with a password is **E401**). `?ssl-mode=required` encrypts without checking the certificate, `verify-full` also checks it; `?pool=10` changes the pool size (default 5).
+* **Sign-in.** `caching_sha2_password` (the MySQL 8 default; over an unencrypted connection the password is sent encrypted with the server's RSA key) and `mysql_native_password`.
+* **Queries.** `where` and `list` run in MySQL as in PostgreSQL ([Queries and indexes](#queries-and-indexes), [Sorting and paging](#sorting-and-paging)), with values sent as prepared-statement parameters. Sessions use `READ COMMITTED`, like PostgreSQL, and `transaction` blocks work the same way.
+* **Indexes.** `index on` is not created in MySQL yet (queries still run in the database), and `unique on` is checked by the app, not by a database index, so two requests at exactly the same moment could both pass.
+
+## MongoDB stores
+
+```cluub
+model Order
+  item: text, required
+  qty: number = 1
+
+store Orders holds Order saved in mongo env.DATABASE_URL
+```
+
+```text
+# .env
+DATABASE_URL=mongodb://app:secret@db.example.com:27017/shop?authSource=admin&tls=true
+```
+
+Cluub speaks the MongoDB protocol itself (OP_MSG and BSON, MongoDB 5.0 or newer; tested with 7.0).
+
+* **Layout.** One collection per store, named after it, with documents `{_id: id, seq: insertion order, data: the item}`. Upgrade versions live in `_cluub_versions` and insertion counters in `_cluub_counters`.
+* **Address.** `mongodb://user:password@host:port/database`, with `?authSource=admin` when the user was created in `admin` (as with the Docker image's root user) and `?tls=true` to encrypt (`tlsInsecure=true` skips the certificate check). Without a database name the data goes to `cluub`. `mongodb+srv://` addresses and replica set lists are not supported yet; give one host.
+* **Sign-in.** SCRAM-SHA-256.
+* **Queries.** `where` and `list` become MongoDB filters and an aggregation (`$match`, `$sort`, `$skip`, `$limit`) with the same rules as SQL: only parts that give exactly the app's answer, nothing sorts last. `index on` and `unique on` create MongoDB indexes (`unique on` ignores empty values).
+* **No transactions.** A `transaction` block that uses a MongoDB store fails with 500 (`MongoDB stores can not be used inside a transaction block yet`). Upgrades write item by item, so a failure part way can leave some items upgraded; the check before writing catches most problems.
 
 ## Upgrades
 
