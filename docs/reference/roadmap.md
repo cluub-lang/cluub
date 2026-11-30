@@ -64,3 +64,17 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 ### AI
 22. AI tools and agents with typed, permissioned access to service actions; streaming replies in the UI; usage and cost limits per user key.
 
+
+### Speed
+Cluub's compiler sees the whole app (pages, APIs, data and AI) at once, so it can optimise across the frontend and the backend in ways separate frameworks can't.
+
+23. **Automatic data preloading**: the compiler knows which APIs each page calls when it opens, so the server starts those queries while it sends the page, or embeds the data in it. No "page, then script, then data" waterfall and no hand-written loaders.
+24. **Server rendering by default**: the first view arrives as ready HTML.
+25. **Compiled reactivity**: replace the virtual DOM with code that updates exactly the DOM nodes that depend on each piece of state, in the style of Svelte and Solid.
+26. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML; only interactive parts load scripts.
+27. **Automatic caching**: read-only service actions are cached and the cache is cleared when the stores they read change.
+28. **Automatic indexes and request batching**: indexes are created from the queries in the code, and several small API calls from one page are merged into one round trip.
+29. **Fast AI**: streaming replies by default, caching of repeated questions, independent `ask ai` calls run in parallel, and model routing (simple tasks to a fast, cheap model; hard ones to a larger model).
+30. **Fast development loop**: incremental compilation and hot updates that keep page state.
+31. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later, an optional native backend through WebAssembly.
+32. **Public benchmarks**: Cluub in the js-framework-benchmark and TechEmpower benchmarks, and a "same app" comparison with Next.js, NestJS + React and SvelteKit (page load, JavaScript size, requests per second, build time, lines of code), run in CI on every release so speed never silently gets worse.

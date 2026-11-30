@@ -4,6 +4,9 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- Docs: a **Speed** section on the roadmap (automatic data preloading, server rendering, compiled reactivity, automatic caching, fast AI and public benchmarks).
+
 ### Fixed
 - Docs: all text now meets WCAG AA contrast (4.5 : 1) in light and dark mode. Diagrams keep a light background in dark mode, code uses GitHub's higher-contrast themes, and the playground's line numbers and labels are easier to read.
 
