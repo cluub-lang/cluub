@@ -12,6 +12,7 @@ description: Frontend standards for Cluub apps - pages, components, layouts, sta
 - Pages for signed-in users get a guard after `at`: `for signed in else go to "/login"` or `for role "admin"`. It only hides the page; the api routes it calls need their own guards.
 
 - Sections with sub-pages (settings, account) use an outer page with a `slot` and inner pages `inside` it; filters and paging belong in the address (`go to "/shop?q={q}"`, read with `query.q`) so links can be shared.
+- Colours, radius and fonts come from a `theme` in `ui/themes/` (tokens like `primary "#7c3aed"`), never hard-coded per element; use utility classes (`p-2`, `text-muted`, `hide-small`) before writing CSS.
 - Pages that show shared data (boards, queues, chats) add `when "StoreName" changes` and reload through the api there; never send data over `notify`.
 - File inputs are `upload photo, label "Photo", accept "image/*"` bound to a state; send the state to an api `file` parameter and show images with `image photo.url, alt "..."`.
 

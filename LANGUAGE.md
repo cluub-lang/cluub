@@ -156,6 +156,15 @@ page Admin at "/admin" for role "admin"            # browser check only; also gu
 page Account at "/account" for signed in else go to "/login"
 ```
 
+### theme (ui/themes)
+```
+theme Brand
+  primary "#7c3aed"          # tokens: background surface text muted border controlBorder primary primaryText danger success radius gap font mode
+  radius "14px"
+# app: theme "Brand" (default); in a page action: use theme "Night"; read currentTheme
+# utility classes for `class`: p-0..4 m-0..4 text-center text-muted bold small w-full max-w-md center flex wrap grow rounded shadow hide-small
+```
+
 ### pages inside pages, query strings
 ```
 page Settings at "/settings"              # its view has a `slot` for the inner page

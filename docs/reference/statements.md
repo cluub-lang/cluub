@@ -187,6 +187,14 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `use theme`
+
+```text
+use theme "Night"
+```
+
+Pages and components only (**E201** elsewhere). Switches the app to that [theme](/reference/theme) and remembers the choice in this browser. The name must be a declared theme (**E105**).
+
 ## `notify`
 
 ```text

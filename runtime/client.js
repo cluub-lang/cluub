@@ -95,6 +95,11 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
+  // The theme: the one this browser chose last, else the app's `theme` setting.
+  let theme = null;
+  try { if (!headless) theme = localStorage.getItem('cluub-theme'); } catch { /* private mode */ }
+  theme ||= prog.app?.settings?.theme || null;
+  if (theme && !headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
 
   const api = {};
   for (const [name, routes] of Object.entries(prog.apiSpec)) {
@@ -193,6 +198,14 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         ])];
       },
       touch: schedule,
+      // `use theme "Dark"`: switches the theme and remembers it in this browser.
+      useTheme(name) {
+        theme = String(name);
+        if (!headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
+        try { if (!headless) localStorage.setItem('cluub-theme', theme); } catch { /* private mode */ }
+        schedule();
+      },
+      theme: () => theme,
       // Component state, one copy per place on the page (kept until the visitor leaves the page).
       local(key, init) {
         if (!localStates.has(key)) localStates.set(key, new Proxy(init(), { set(t, k, v) { t[k] = v; schedule(); return true; } }));

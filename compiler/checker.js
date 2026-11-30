@@ -14,7 +14,7 @@ export const BUILTINS = {
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
   hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
   makeToken: { fn: true, backend: true }, checkToken: { fn: true, backend: true }, tokenId: { fn: true, backend: true }, appUrl: { backend: true },
-  query: { page: true }, env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
+  query: { page: true }, currentTheme: {}, env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
 };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
 export const LAYERS = {
@@ -25,12 +25,15 @@ export const LAYERS = {
 };
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
+// Design tokens and the CSS variables they set.
+export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
+  primary: '--primary', primaryText: '--primary-text', danger: '--danger', success: '--success', radius: '--radius', gap: '--gap', font: '--font', mode: 'color-scheme' };
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
-  Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Test: 'tests',
+  Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
 };
 const UI = ['Page', 'Component', 'Layout'];
 const SECRET = /(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/;
@@ -387,6 +390,16 @@ class Checker {
     if (d.view) this.view(d.view, ctx, new Map());
   }
 
+  // Tokens are fixed text; each becomes a CSS variable of the theme.
+  dTheme(d) {
+    for (const tk of d.tokens) {
+      if (!THEME_TOKENS[tk.key]) { const s = suggest(tk.key, Object.keys(THEME_TOKENS)); this.err('E129', `"${tk.key}" is not a design token.`, s ? `Did you mean "${s}"?` : `Tokens: ${Object.keys(THEME_TOKENS).join(', ')}.`, tk, tk.key.length); continue; }
+      const text = tk.value.kind === 'Str' && tk.value.parts.every((p) => p.text !== undefined) ? tk.value.parts.map((p) => p.text).join('') : null;
+      if (text === null || /[;{}<>]/.test(text)) this.err('E129', `\`${tk.key}\` needs fixed text like "#7c3aed" or "12px".`, 'Theme values are CSS values written as plain text.', tk.value);
+      else if (tk.key === 'mode' && !['light', 'dark'].includes(text)) this.err('E129', '`mode` is "light" or "dark".', undefined, tk.value);
+    }
+  }
+
   dLayout(d) {
     if (d.view) this.view(d.view, this.ctx(d, 'Layout'), new Map());
     const slots = JSON.stringify(d.view || [], (k, v) => (k === 'ref' || k === 'decl' ? undefined : v)).split('"kind":"Slot"').length - 1;
@@ -513,6 +526,14 @@ class Checker {
       case 'SendEmail':
         if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`send email` belongs in a service action.', 'Send it from a service and call the service from here.', s);
         this.expr(s.to, ctx, scopes); this.expr(s.subject, ctx, scopes); this.expr(s.text, ctx, scopes);
+        break;
+      case 'UseTheme':
+        if (!['Page', 'Component'].includes(ctx.kind)) this.err('E201', '`use theme` changes how the page looks, so it belongs in a page or component action.', undefined, s);
+        this.expr(s.theme, ctx, scopes);
+        if (s.theme.kind === 'Str' && s.theme.parts.every((p) => p.text !== undefined)) {
+          const name = s.theme.parts.map((p) => p.text).join('');
+          if (!(this.decls.get(name)?.kind === 'Theme')) this.err('E105', `"${name}" is not a theme.`, 'Declare it with `theme ' + name + '`.', s.theme);
+        }
         break;
       case 'Transaction':
         if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`transaction` groups store changes, so it belongs in a service action.', 'Move the changes into a service action and call it from here.', s);

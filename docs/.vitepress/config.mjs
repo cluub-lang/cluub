@@ -100,6 +100,7 @@ export default defineConfig({
           { text: 'page', link: '/reference/page' },
           { text: 'component', link: '/reference/component' },
           { text: 'layout', link: '/reference/layout' },
+          { text: 'theme', link: '/reference/theme' },
           { text: 'test', link: '/reference/test' },
         ] },
         { text: 'UI', items: [

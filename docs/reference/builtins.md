@@ -97,6 +97,10 @@ On the server it is always `no`: the server sees a user's key only inside the re
 
 `hashPassword` returns PBKDF2-SHA256 text (210,000 rounds, a random 16-byte salt) that is safe to save in a store. `checkPassword` compares in constant time and returns `no` for a wrong password or a value that is not such a hash. Both run on the server only (**E205** in the UI). Never store or log the password itself. See [Sign-in and roles](/guide/auth).
 
+## `currentTheme`
+
+The name of the active [theme](/reference/theme) (set by `use theme "Night"`, or the app's `theme` setting), or `nothing`. Pages and components.
+
 ## `query`
 
 Pages only (**E201** elsewhere). The address's query string as text values: on `/shop?page=2&q=tea`, `query.page` is `"2"` and `query.q` is `"tea"`; a missing name is `nothing`. Convert with `number(query.page)`. See [Query strings](/reference/page#query-strings).

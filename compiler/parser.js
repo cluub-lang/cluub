@@ -5,7 +5,7 @@ import { CluubError, suggest } from './diagnostics.js';
 
 const NPM_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/[\w.~-]+)*$/;
 
-export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'test'];
+export const DECL_KEYWORDS = ['app', 'model', 'store', 'client', 'service', 'api', 'page', 'component', 'layout', 'theme', 'test'];
 export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input', 'checkbox', 'link', 'image', 'label', 'badge', 'item', 'select', 'upload'];
 export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form'];
 export const VOID_TAGS = ['divider', 'spinner', 'aikey'];
@@ -437,6 +437,19 @@ class Parser {
     return d;
   }
 
+  // theme Brand: design tokens, one per line (`primary "#7c3aed"`), and `mode dark` for dark themes.
+  decl_theme(t) {
+    const d = this.node('Theme', t, { name: this.name('the theme name'), tokens: [] });
+    this.block(() => {
+      const kt = this.peek();
+      const key = this.name('a design token such as primary, background or radius');
+      if (key === 'about') { d.about = this.expr(); this.endLine(); return; }
+      d.tokens.push({ key, value: this.expr(), line: kt.line, col: kt.col, file: this.file });
+      this.endLine();
+    }, 'the theme tokens');
+    return d;
+  }
+
   decl_layout(t) {
     const d = this.node('Layout', t, { name: this.name('the layout name'), view: null });
     this.members('layout', { about: () => { d.about = this.aboutLine(); }, view: () => { d.view = this.view(); } });
@@ -532,6 +545,12 @@ class Parser {
         if (!this.is('string', 1)) break;
         this.next();
         const s = this.node('Notify', t, { channel: this.expr() });
+        this.endLine(); return s;
+      }
+      case 'use': {
+        if (!this.isName('theme', 1)) break;
+        this.next(); this.next();
+        const s = this.node('UseTheme', t, { theme: this.expr() });
         this.endLine(); return s;
       }
       case 'transaction': {

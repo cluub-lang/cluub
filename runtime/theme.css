@@ -47,3 +47,15 @@ img { max-width: 100%; border-radius: var(--radius); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .cluub-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); background: var(--danger); color: #fff; padding: 12px 18px; border-radius: var(--radius); box-shadow: 0 8px 30px rgba(0,0,0,.2); cursor: pointer; z-index: 50; }
 .cluub-crash { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); padding: 14px; border-radius: var(--radius); }
+/* Utility classes for `class "..."`: spacing (0-4 steps of --gap), text, layout. */
+.p-0 { padding: 0; } .p-1 { padding: calc(var(--gap) / 2); } .p-2 { padding: var(--gap); } .p-3 { padding: calc(var(--gap) * 2); } .p-4 { padding: calc(var(--gap) * 3); }
+.m-0 { margin: 0; } .m-1 { margin: calc(var(--gap) / 2); } .m-2 { margin: var(--gap); } .m-3 { margin: calc(var(--gap) * 2); } .m-4 { margin: calc(var(--gap) * 3); }
+.mt-2 { margin-top: var(--gap); } .mb-2 { margin-bottom: var(--gap); } .gap-0 { gap: 0; } .gap-1 { gap: calc(var(--gap) / 2); } .gap-3 { gap: calc(var(--gap) * 2); }
+.text-left { text-align: left; } .text-center { text-align: center; } .text-right { text-align: right; }
+.text-muted { color: var(--muted); } .text-primary { color: var(--primary); } .text-danger { color: var(--danger); } .text-success { color: var(--success); }
+.small { font-size: .875em; } .large { font-size: 1.25em; } .bold { font-weight: 700; } .italic { font-style: italic; } .nowrap { white-space: nowrap; }
+.w-full { width: 100%; } .max-w-sm { max-width: 24rem; } .max-w-md { max-width: 40rem; } .center { margin-left: auto; margin-right: auto; }
+.flex { display: flex; } .wrap { flex-wrap: wrap; } .grow { flex: 1; } .items-center { align-items: center; } .justify-between { justify-content: space-between; }
+.rounded { border-radius: var(--radius); } .shadow { box-shadow: 0 2px 10px rgb(0 0 0 / .08); } .border { border: 1px solid var(--border); }
+@media (max-width: 640px) { .hide-small { display: none !important; } }
+@media (min-width: 641px) { .only-small { display: none !important; } }

@@ -757,6 +757,31 @@ test "inner pages share the outer page"
   go to "/settings/profile"
   expect screen has "Settings (opened 1)"
 `,
+  'themes: tokens, default theme and use theme': `app ThemeApp
+  theme "Brand"
+
+theme Brand
+  primary "#7c3aed"
+  radius "14px"
+
+theme Night
+  mode "dark"
+  background "#0b1020"
+  text "#e5e7eb"
+
+page Home at "/"
+  action dark()
+    use theme "Night"
+  view
+    text "Theme: {currentTheme}", class "p-2 text-center"
+    button "Dark", on click dark
+
+test "switching themes"
+  render Home
+  expect screen has "Theme: Brand"
+  click "Dark"
+  expect screen has "Theme: Night"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -916,6 +941,9 @@ page Home at "/"
   'E128: inner page path outside its parent': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/b" inside A\n  view\n    text "x"\n'],
   'E128: parent page without a slot': ['E128', 'page A at "/a"\n  view\n    text "x"\n\npage B at "/a/b" inside A\n  view\n    text "x"\n'],
   'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
+  'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],
+  'E129: computed token value': ['E129', 'theme Brand\n  primary env.COLOR\n'],
+  'E105: use theme that does not exist': ['E105', 'page P at "/"\n  action go()\n    use theme "Nope"\n  view\n    button "Go", on click go\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1450,6 +1478,14 @@ test "npm functions"
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     res.backup && res.empty && res.refused && res.restored
       ? ok('backup and restore: portable JSON, refuses to mix data, copies uploads') : bad('backup and restore: portable JSON, refuses to mix data, copies uploads', JSON.stringify(res));
+  }
+  // Themes compile to CSS variables scoped to data-theme, with nothing unsafe passed through.
+  {
+    const { themesCss } = await import('../compiler/codegen.js');
+    const r = compile({ 'main.clb': 'theme Brand\n  primary "#7c3aed"\n  font "Inter, sans-serif"\n  mode "dark"\n' });
+    const css = r.themes;
+    css === ':root[data-theme="Brand"] {\n  --primary: #7c3aed;\n  --font: Inter, sans-serif;\n  color-scheme: dark;\n}\n' && typeof themesCss === 'function'
+      ? ok('themes: tokens become scoped CSS variables') : bad('themes: tokens become scoped CSS variables', JSON.stringify(css));
   }
   // Code splitting: the build's main bundle has no page code; each page loads from its own module.
   {

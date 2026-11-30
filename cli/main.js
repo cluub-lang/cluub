@@ -135,6 +135,7 @@ function writeDist(root, result, { dev = false } = {}) {
   for (const f of ['client.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
+  fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
   for (const f of ['node.js', 'postgres.js', 'email.js', 'files.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
@@ -185,7 +186,8 @@ new EventSource('/_cluub/reload').onmessage = (e) => { if (build === null) build
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<link rel="stylesheet" href="/_cluub/theme.css">${fs.existsSync(userCss) ? '\n<link rel="stylesheet" href="/assets/theme.css">' : ''}
+<link rel="stylesheet" href="/_cluub/theme.css">
+<link rel="stylesheet" href="/_cluub/themes.css">${fs.existsSync(userCss) ? '\n<link rel="stylesheet" href="/assets/theme.css">' : ''}
 </head>
 <body>
 <div id="app"></div>
