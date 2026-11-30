@@ -54,7 +54,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 
 ### UI and components
 Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) with a small hand-written virtual DOM and **plain CSS** (one theme file with variables, light/dark mode, the brand palette). There is no Tailwind and no component library yet.
-1. **Cluub UI kit**: `table` (sort, search, pages), `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `upload` and `field` with server errors are done; next a form builder that draws a whole model, more chart types, and a combo box with its own listbox.
+1. **Cluub UI kit**: `table` (sort, search, pages), `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `chart`, `upload`, `field` with server errors and `fields` (a whole form from a model) are done; next more chart types and a combo box with its own listbox.
 2. ~~**Component state** and slots for custom components~~ ✅ done (`state` and `action` in components, `slot`); next named slots.
 3. **Styling options**: design tokens, multiple themes (`theme Brand`, `use theme "Night"`) and utility classes are done; next CSS modules (styles scoped to a component).
 4. ~~Routing extras~~ ✅ done: pages inside pages (`inside Settings`), `query` in pages, code splitting in builds, and route guards.

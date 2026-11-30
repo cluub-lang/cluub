@@ -86,3 +86,4 @@ img { max-width: 100%; border-radius: var(--radius); }
 .cluub-menu { position: relative; display: inline-block; }
 .cluub-menu [role=menu] { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 12rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .12); padding: 4px; display: flex; flex-direction: column; }
 .cluub-menu [role=menu] > * { text-align: left; }
+.cluub-fields { display: flex; flex-direction: column; } .cluub-field-check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 8px; }

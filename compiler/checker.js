@@ -759,7 +759,12 @@ class Checker {
       case 'El': {
         if (n.arg) this.viewExpr(n.arg, ctx, scopes);
         // UI kit elements that keep what the user picks need a state to keep it in.
-        if (['modal', 'drawer', 'date', 'autocomplete', 'field'].includes(n.tag)) {
+        if (n.tag === 'fields') {
+          const t = n.props.find((p) => p.name === 'type')?.value;
+          if (!(t?.kind === 'Name' && this.decls.get(t.name)?.kind === 'Model'))
+            this.err('E114', '`fields` needs the model to draw, like `fields draft, type Order`.', 'Name a model with `type`.', t || n);
+        }
+        if (['modal', 'drawer', 'date', 'autocomplete', 'field', 'fields'].includes(n.tag)) {
           let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
           if (!n.arg || root?.kind !== 'Name' || root.ref?.kind !== 'state')
             this.err('E112', `\`${n.tag}\` must be bound to a state, like \`${n.tag} ${n.tag === 'modal' || n.tag === 'drawer' ? 'editing' : 'due'}\`.`, n.tag === 'modal' || n.tag === 'drawer' ? 'Declare `state editing = false`; the modal shows while it is true.' : 'Declare the state on the page or component.', n.arg || n);

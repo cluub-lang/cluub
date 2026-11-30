@@ -860,6 +860,47 @@ test "the kit works together"
   click "Close"
   expect screen has "Save" is false
 `,
+  'form builder: fields for a model': `model Signup
+  name: text, required
+  email: email, required
+  plan: text, one of ["free", "pro"]
+  age: number
+  newsletter: bool = false
+
+store Signups holds Signup
+
+service SignupService
+  uses Signups
+  action add(s: Signup) -> Signup
+    return Signups.add(s)
+
+api SignupApi at "/api/signups"
+  uses SignupService
+  post add at "/" with s: Signup
+    return SignupService.add(s)
+
+page Join at "/join"
+  uses SignupApi
+  state draft = {name: "", email: ""}
+  state done = ""
+  action send()
+    let saved = SignupApi.add(draft)
+    done = "Welcome {saved.name}"
+  view
+    fields draft, type Signup
+    button "Join", on click send
+    text done
+
+test "fields draw the model and show errors"
+  render Join
+  expect screen has "Newsletter"
+  click "Join"
+  expect screen has "name is required"
+  type "Ada" into ""
+  click "Join"
+  expect screen has "email"
+  expect screen has "Welcome" is false
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -1025,6 +1066,7 @@ page Home at "/"
   'E105: use theme that does not exist': ['E105', 'page P at "/"\n  action go()\n    use theme "Nope"\n  view\n    button "Go", on click go\n'],
   'E112: modal not bound to state': ['E112', 'page P at "/"\n  view\n    modal\n      text "x"\n'],
   'E013: tabs with a child that is not a tab': ['E013', 'page P at "/"\n  view\n    tabs\n      text "x"\n'],
+  'E114: fields without a model': ['E114', 'page P at "/"\n  state d = {}\n  view\n    fields d\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],

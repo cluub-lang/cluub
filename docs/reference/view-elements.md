@@ -56,6 +56,7 @@ These take an optional primary argument, which becomes their text (or value, for
 | `date` | `<input type="date">` | a state | See [UI kit](#ui-kit). |
 | `autocomplete` | a text input with suggestions | a state | See [UI kit](#ui-kit). |
 | `field` | label + input + the server's error for that field | a state | See [UI kit](#ui-kit). |
+| `fields` | one labelled input per field of a model | a state | See [UI kit](#ui-kit). |
 | `modal`, `drawer` | a dialog in the middle or at the side | a yes/no state | Container. See [UI kit](#ui-kit). |
 | `tabs`, `tab` | tabs and their panels | `tab "Name"` | Container. See [UI kit](#ui-kit). |
 | `menu` | a button that opens a list of actions | `menu "Actions"` | Container. See [UI kit](#ui-kit). |
@@ -333,13 +334,13 @@ page OrderBoard at "/orders"
 | `date due` | a state holding `"2026-12-01"` text | `min`, `max`, `label` | The browser's date picker; the state gets the chosen date or `nothing`. |
 | `autocomplete city` | a text state | `options list`, `label`, `placeholder` | A text input that suggests the options while typing; any text is allowed. |
 | `field item` | a state (or a field of one, `draft.title`) | `label`, `type "number"` / `"email"` / `"multiline"`, `placeholder` | A labelled input. When an api call fails validation for a parameter with the same name (`Missing required value "item"`), the message shows under this input and the input is marked invalid until the user types. |
+| `fields draft, type Signup` | a state holding the values (`state draft = {}`) | `type Model` (required, **E114**), `columns ["name", "email"]` to pick and order fields | A whole form: one labelled input per field, chosen by its type: text, number, email, url and date inputs, a checkbox for `bool`, a select for `one of [...]`. Lists, files and nested models are left out. The state gets the values as the user types, and the server's errors appear under each input. Send the state to an api parameter typed with the model. |
 | `modal editing` / `drawer editing` | a yes/no state | `label` | Shows its indented content as a dialog while the state is yes. Escape, the Close button or a click on the backdrop set it to no. Focus moves to the dialog when it opens. |
 | `tabs` with `tab "Name"` lines | | `label` | Tabs; each `tab` holds its content indented under it. Arrow keys move between tabs. |
 | `menu "Actions"` | the button text | | A button that opens its indented items (buttons or links); choosing one or pressing Escape closes it. |
 
 * Bound elements need a state (**E112**); every line inside `tabs` is a `tab` (**E013**).
 * Generated tests don't click inside `menu`, `modal`, `drawer` or `tabs`, because their content only shows after the user opens them; test those flows yourself, as in `click "Actions"` then `click "New order"`.
-* A `form builder` that draws every field of a model by itself isn't part of the kit yet; use one `field` per input.
 
 ## Containers: `row`, `column`, `card`, `box`, `grid`, `list`, `header`, `footer`, `nav`, `section`
 

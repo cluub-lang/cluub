@@ -401,7 +401,13 @@ class Gen {
   kit(n, cx, ind) {
     const prop = (name) => n.props.find((p) => p.name === name);
     const opts = [];
-    for (const k of ['label', 'columns', 'pageSize', 'search', 'min', 'max', 'type', 'placeholder', 'options']) { const p = prop(k); if (p) opts.push(`${k}: ${this.expr(p.value, cx)}`); }
+    for (const k of ['label', 'columns', 'pageSize', 'search', 'min', 'max', 'type', 'placeholder', 'options']) {
+      const p = prop(k);
+      if (!p) continue;
+      // `fields draft, type Order` passes the model itself.
+      if (n.tag === 'fields' && k === 'type' && p.value.kind === 'Name') opts.push(`type: models.${p.value.name}`);
+      else opts.push(`${k}: ${this.expr(p.value, cx)}`);
+    }
     const cls = prop('class'); if (cls) opts.push(`class: ${this.expr(cls.value, cx)}`);
     const site = `${this.siteN = (this.siteN || 0) + 1}`;
     opts.push(`key: ${cx.mode === 'component' ? 'k + "/"' : '""'} + ${S(`${n.tag}#${site}`)}${(cx.loops || []).map((i) => ` + "." + ${i}`).join('')}`);
@@ -419,7 +425,7 @@ class Gen {
 
   element(n, cx, ind) {
     if (n.tag === 'aikey') return '$.aiKeyForm()';
-    if (['table', 'chart', 'date', 'autocomplete', 'field', 'modal', 'drawer', 'tabs', 'tab', 'menu'].includes(n.tag)) return this.kit(n, cx, ind);
+    if (['table', 'chart', 'date', 'autocomplete', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu'].includes(n.tag)) return this.kit(n, cx, ind);
     const P = {};
     const prop = (name) => n.props.find((p) => p.name === name);
     const classes = [];

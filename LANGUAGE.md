@@ -163,6 +163,7 @@ chart totals, type "line", label "Sales"          # numbers or {label, value}; b
 date due, min "2026-01-01"                         # bound to a state
 autocomplete city, options cities                  # suggestions while typing
 field item, label "Item"                           # shows the api's validation error for `item`
+fields draft, type Signup                          # a whole form: one input per model field (state draft = {})
 modal editing, label "New order"                   # shown while `editing` is yes; drawer works the same
   field item, label "Item"
 tabs

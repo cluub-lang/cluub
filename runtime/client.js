@@ -180,6 +180,36 @@ export function uiKit($, { headless, focus }) {
       ].filter(Boolean))];
     },
 
+    // fields draft, type Order: one labelled input per field of the model, chosen by the field's type.
+    fields(value, o) {
+      const def = o.type?.def;
+      if (!def) return [];
+      const only = Array.isArray(o.columns) ? o.columns.map(String) : null;
+      const cur = value && typeof value === 'object' ? (value.toJSON ? value.toJSON() : value) : {};
+      const set = (name, v) => { delete $.errors[name]; o.set?.({ ...cur, [name]: v }); };
+      const out = [];
+      for (const f of def.fields) {
+        if (only && !only.includes(f.name)) continue;
+        const t = f.type?.name;
+        if (t === 'list' || t === 'any' || t === 'file' || ($.models && $.models[t])) continue; // not a simple input
+        const id = `cluub-f-${o.key.replace(/[^\w-]/g, '_')}-${f.name}`;
+        const err = $.errors[f.name];
+        const v = cur[f.name] ?? (f.default ? f.default() : t === 'bool' ? false : '');
+        const common = { id, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, 'aria-required': f.required ? 'true' : null };
+        let input;
+        if (t === 'bool') input = h('input', { ...common, type: 'checkbox', checked: !!v, onchange: (e) => set(f.name, e.target.checked) }, []);
+        else if (Array.isArray(f.oneOf)) input = h('select', { ...common, value: v ?? '', onchange: (e) => set(f.name, e.target.value) },
+          [...(f.required ? [] : [h('option', { value: '' }, [''])]), ...f.oneOf.map((x) => h('option', { value: String(x) }, [String(x)]))]);
+        else input = h('input', { ...common, type: { number: 'number', email: 'email', url: 'url', date: 'date' }[t] || 'text', value: v ?? '',
+          oninput: (e) => set(f.name, t === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value) }, []);
+        out.push(h('div', { class: t === 'bool' ? 'cluub-field cluub-field-check' : 'cluub-field' }, [
+          h('label', { for: id }, [humanize(f.name)]), input,
+          err ? h('p', { id: `${id}-err`, class: 'cluub-field-error', role: 'alert' }, [err]) : null,
+        ].filter(Boolean)));
+      }
+      return [h('div', { class: cls('cluub-fields', o) }, out)];
+    },
+
     // modal editing, label "Edit order": shown while the state is true; Escape, the × or the backdrop close it
     modal(open, o, children) { return this.dialog(open, o, children, 'cluub-modal'); },
     drawer(open, o, children) { return this.dialog(open, o, children, 'cluub-drawer'); },
@@ -304,7 +334,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     const localStates = new Map();
     const $d = {
       api, params, query, C: prog.components,
-      errors: {}, // field errors from the last failed api call, shown by `field`
+      errors: {}, // field errors from the last failed api call, shown by `field` and `fields`
+      models: prog.models,
       state(init) {
         return new Proxy(init, { set(t, k, v) { t[k] = v; schedule(); return true; } });
       },
