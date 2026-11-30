@@ -180,9 +180,21 @@ Publish `cluub` first: `create-cluub` depends on it. To try the packages without
 
 The documentation is published at **https://cluub-lang.github.io/** by GitHub Pages, automatically:
 
-1. On every push to `main` in `cluub-lang/cluub`, the **Docs** workflow (`.github/workflows/docs.yml`) builds the site.
-2. It pushes the built files to the `cluub-lang/cluub-lang.github.io` repository, using a deploy key that can write to that one repository only (stored as the `DOCS_DEPLOY_KEY` secret in `cluub-lang/cluub`).
-3. GitHub Pages serves `cluub-lang/cluub-lang.github.io` at `https://cluub-lang.github.io/` (a repository named `<org>.github.io` is published at the organization's root address).
+1. On every push to `main` in `cluub-lang/cluub`, the **Docs** workflow (`.github/workflows/docs.yml`) builds the site as a check.
+2. The **Pages** workflow in `cluub-lang/cluub-lang.github.io` builds the docs from `cluub-lang/cluub` itself and deploys them with GitHub Pages (Pages source: GitHub Actions). It runs when the docs changed (checked every 30 minutes), on request, or at once when the Docs workflow sends a `docs` dispatch (only if `cluub-lang/cluub` has a `DOCS_DISPATCH_TOKEN` secret). Publishing makes no commits.
+3. GitHub Pages serves it at `https://cluub-lang.github.io/` (a repository named `<org>.github.io` is published at the organization's root address). `/build-sha.txt` names the `cluub` commit the live site was built from.
+
+## Signed commits
+
+Commits to both repositories are signed, so GitHub shows them as **Verified**. Sign with a key that is registered as a *signing key* on your GitHub account and matches the commit email, for example an SSH key:
+
+```bash
+git config --local gpg.format ssh
+git config --local user.signingkey ~/.ssh/your_signing_key.pub
+git config --local commit.gpgsign true
+```
+
+Add the public key under GitHub **Settings → SSH and GPG keys → New SSH key → Key type: Signing Key**, and check with `git log --show-signature -1`.
 
 To build the site yourself:
 
