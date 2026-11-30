@@ -395,7 +395,17 @@ class Parser {
         this.endLine();
         d.states.push(s);
       },
-      when: () => { this.word('loaded', 'Use `when loaded` to run code when the page opens.'); d.onLoad = this.statements(); },
+      when: (wt) => {
+        // `when "Orders" changes`: runs whenever that store (or a `notify "orders"`) reports a change.
+        if (this.is('string')) {
+          const ct = this.peek(); const name = this.primary();
+          if (name.kind !== 'Str' || name.parts.some((p) => p.text === undefined)) this.fail('Name what changes as plain text, like `when "Orders" changes`.', undefined, ct);
+          this.word('changes', 'Write `when "Orders" changes`.');
+          (d.onChange ||= []).push({ channel: name.parts.map((p) => p.text).join(''), body: this.statements(), line: wt.line, col: wt.col, file: this.file });
+          return;
+        }
+        this.word('loaded', 'Use `when loaded` to run code when the page opens, or `when "Orders" changes`.'); d.onLoad = this.statements();
+      },
       action: (a) => { d.actions.push(this.action(a)); },
       view: () => { d.view = this.view(); },
     });
@@ -502,6 +512,12 @@ class Parser {
           s[key] = this.expr();
         }
         if (!s.subject || !s.text) this.fail('An email needs a `subject` and a `text`.', 'Write `send email to account.email, subject "Welcome", text "Hello"`.', t);
+        this.endLine(); return s;
+      }
+      case 'notify': {
+        if (!this.is('string', 1)) break;
+        this.next();
+        const s = this.node('Notify', t, { channel: this.expr() });
         this.endLine(); return s;
       }
       case 'transaction': {

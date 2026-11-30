@@ -143,7 +143,19 @@ const request = async (method, url, body, extra = {}) => {
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };
-bootClient(program, { root: document.getElementById('app'), request${dev ? ', dev: true' : ''} }).start();
+// Live updates (pages with \`when "x" changes\`): a WebSocket that reconnects, then asks the page to catch up.
+const live = (cb) => {
+  let ws, tries = 0, stopped = false;
+  const open = () => {
+    ws = new WebSocket(\`\${location.protocol === 'https:' ? 'wss' : 'ws'}://\${location.host}/_cluub/live\`);
+    ws.onopen = () => { if (tries) cb('*'); tries = 0; };
+    ws.onmessage = (e) => { try { cb(JSON.parse(e.data).changed); } catch { /* not for us */ } };
+    ws.onclose = () => { if (!stopped) setTimeout(open, Math.min(30000, 500 * 2 ** tries++)); };
+  };
+  open();
+  return () => { stopped = true; ws.close(); };
+};
+bootClient(program, { root: document.getElementById('app'), request, live${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Live reload: reload when the dev server reports a new build.
 let build = null;
 new EventSource('/_cluub/reload').onmessage = (e) => { if (build === null) build = e.data; else if (e.data !== build) location.reload(); };` : ''}

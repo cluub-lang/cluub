@@ -156,6 +156,7 @@ page Account at "/account" for signed in else go to "/login"
 
 ### page (UI)
 ```
+# live updates: `when "Orders" changes` runs when that store changes or a service runs `notify "Orders"`
 page Orders at "/orders"
   about "Lists orders"
   title "Orders"

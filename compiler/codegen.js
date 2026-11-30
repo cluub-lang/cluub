@@ -95,7 +95,7 @@ class Gen {
         if (cx.mode === 'page') return `api.${e.name}`;
         if (cx.mode === 'test') return `T.dep(${S(e.name)})`;
         return e.name;
-      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : e.name === 'sentEmails' ? 'T.sentEmails()' : e.name === 'sampleFile' ? 'T.sampleFile'
+      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? '(await T.screen())' : e.name === 'sentEmails' ? 'T.sentEmails()' : e.name === 'sampleFile' ? 'T.sampleFile'
         : e.name === 'appUrl' ? 'R.appUrl()' : ['makeToken', 'checkToken'].includes(e.name) ? `R.${e.name}` : `B.${e.name}`;
       default: return id(e.name);
     }
@@ -173,6 +173,7 @@ class Gen {
       case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
       // Inside a transaction block, return hands the value out of the block's function.
       case 'Return': return cx.tx ? `${pad}return { r: ${s.value ? E(s.value) : 'undefined'} };\n` : `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
+      case 'Notify': return `${pad}R.notify(${E(s.channel)});\n`;
       case 'SendEmail': return `${pad}await R.email({ to: ${E(s.to)}, subject: ${E(s.subject)}, text: ${E(s.text)} });\n`;
       case 'Transaction': {
         const n = `__tx${this.txN = (this.txN || 0) + 1}`;
@@ -334,7 +335,8 @@ class Gen {
     let out = `pages.push({name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C;\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
     for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  };\n`;
-    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    view: () => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
+    const changed = (d.onChange || []).map((w) => `${S(w.channel)}: async () => {\n${this.block(w.body, cx, 4)}    }`).join(', ');
+    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    changed: {${changed}},\n    view: () => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
     return out;
   }
 

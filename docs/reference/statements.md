@@ -187,6 +187,14 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `notify`
+
+```text
+notify "board"
+```
+
+Services and tests only (**E201** elsewhere). Tells open pages with `when "board" changes` that something changed; nothing else is sent. Stores already notify under their own name, so use `notify` for changes that aren't a store write (a job finished, an outside service called back). Inside a `transaction` it waits until the transaction commits. See [Live updates](/reference/page#live-updates).
+
 ## `send email`
 
 ```text

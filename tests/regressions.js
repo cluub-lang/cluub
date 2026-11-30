@@ -213,6 +213,53 @@ page ProfilePage at "/profiles"
       text "{p.name}: {p.photo.name} ({p.photo.type})"
 `;
 
+const LIVE_APP = `model Note
+  text: text, required
+
+store Notes holds Note
+
+service NoteService
+  uses Notes
+  action add(text: text) -> Note
+    return Notes.add(Note(text: text))
+  action all() -> list of Note
+    return Notes.all()
+  action ping()
+    notify "board"
+  action twoInOne()
+    transaction
+      Notes.add(Note(text: "first"))
+      Notes.add(Note(text: "second"))
+  action failing()
+    transaction
+      Notes.add(Note(text: "never"))
+      fail "Stop"
+
+api NoteApi at "/api/notes"
+  uses NoteService
+  get all at "/"
+    return NoteService.all()
+  post add at "/" with text: text
+    return NoteService.add(text)
+
+page Board at "/board"
+  uses NoteApi
+  state notes = []
+  state reloads = 0
+  state pings = 0
+  when loaded
+    notes = NoteApi.all()
+  when "Notes" changes
+    notes = NoteApi.all()
+    reloads = reloads + 1
+  when "board" changes
+    pings = pings + 1
+  view
+    text "reloads {reloads} pings {pings}"
+    for n in notes
+      text n.text
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -594,6 +641,22 @@ test "files in services and apis"
   let bad = request post "/api/profiles" with {name: "Eve", photo: {id: "nope", name: "x"}}
   expect bad.status is 400
 `,
+  'live updates: when "x" changes, notify, transactions': LIVE_APP + `
+test "pages hear about changes"
+  render Board
+  expect screen has "reloads 0 pings 0"
+  NoteService.add("Hello")
+  expect screen has "Hello"
+  expect screen has "reloads 1"
+  NoteService.ping()
+  expect screen has "pings 1"
+  NoteService.twoInOne()
+  expect screen has "second"
+  expect screen has "reloads 2"
+  expect NoteService.failing() fails with "Stop"
+  expect screen has "reloads 2"
+  expect screen has "never" is false
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -747,6 +810,7 @@ page Home at "/"
   'E205: makeToken in the UI': ['E205', 'page P at "/"\n  state t = ""\n  action go()\n    t = makeToken("a", "1", 5)\n  view\n    text t\n'],
   'E112: upload not bound to state': ['E112', 'page P at "/"\n  view\n    upload\n'],
   'E120: sampleFile outside a test': ['E120', 'service S\n  action a() -> file\n    return sampleFile("a.txt")\n'],
+  'E201: notify from a page': ['E201', 'page P at "/"\n  action go()\n    notify "x"\n  view\n    button "Go", on click go\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
   'E109: upgrade fills a field the model lacks': ['E109', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 1\n    fill y with "a"\n'],
@@ -1200,6 +1264,51 @@ test "npm functions"
     });
     Object.values(res).every(Boolean) && Object.keys(res).length === 8
       ? ok('uploads over HTTP: stored, served safely, size limit, S3 signature') : bad('uploads over HTTP: stored, served safely, size limit, S3 signature', JSON.stringify(res));
+  }
+  // Live updates over a real WebSocket: handshake, same-site only, a change is pushed, ping gets pong.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), net = await import('node:net'), nodeCrypto = await import('node:crypto');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-live-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': LIVE_APP }).server);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+    const port = srv.server.address().port;
+    const res = {};
+    const connect = (origin) => new Promise((resolve) => {
+      const sock = net.connect(port, '127.0.0.1');
+      const key = nodeCrypto.randomBytes(16).toString('base64');
+      let data = Buffer.alloc(0);
+      sock.on('data', (d) => { data = Buffer.concat([data, d]); });
+      sock.write(`GET /_cluub/live HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nOrigin: ${origin}\r\n\r\n`);
+      setTimeout(() => resolve({ sock, key, read: () => data, clear: () => { data = Buffer.alloc(0); } }), 150);
+    });
+    try {
+      const bad = await connect('https://evil.example.com');
+      res.crossSite = /^HTTP\/1.1 403/.test(bad.read().toString());
+      bad.sock.destroy();
+      const ws = await connect(`http://127.0.0.1:${port}`);
+      const head = ws.read().toString();
+      const accept = nodeCrypto.createHash('sha1').update(`${ws.key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+      res.handshake = /^HTTP\/1.1 101/.test(head) && head.includes(`Sec-WebSocket-Accept: ${accept}`);
+      ws.clear();
+      await httpFetch(`http://127.0.0.1:${port}/api/notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) });
+      await new Promise((r) => setTimeout(r, 100));
+      const f = ws.read();
+      res.pushed = f[0] === 0x81 && f.subarray(2, 2 + f[1]).toString() === '{"changed":"Notes"}';
+      ws.clear();
+      const mask = Buffer.from([1, 2, 3, 4]), payload = Buffer.from('hey').map((b, i) => b ^ mask[i & 3]);
+      ws.sock.write(Buffer.concat([Buffer.from([0x89, 0x80 | 3]), mask, payload]));
+      await new Promise((r) => setTimeout(r, 100));
+      const pong = ws.read();
+      res.pong = pong[0] === 0x8a && pong.subarray(2, 5).toString() === 'hey';
+      ws.sock.destroy();
+    } catch (e) { res.error = e.message; }
+    finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    res.crossSite && res.handshake && res.pushed && res.pong
+      ? ok('live updates over WebSocket: handshake, same-site only, push, ping/pong') : bad('live updates over WebSocket: handshake, same-site only, push, ping/pong', JSON.stringify(res));
   }
   // PostgreSQL: SCRAM-SHA-256 matches RFC 7677; with CLUUB_TEST_POSTGRES_URL set, a real database is used.
   {

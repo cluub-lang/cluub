@@ -5,6 +5,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ## [Unreleased]
 
 ### Added
+- **Live updates**: `when "Orders" changes` in a page runs whenever that store changes (or a service runs `notify "board"`), over a built-in WebSocket at `/_cluub/live` that carries only the name. Changes inside a transaction are announced after it commits. In tests, `screen` waits for the page to settle.
 - **Sign-in with Microsoft and Okta**: `oauth microsoft` (with `MICROSOFT_TENANT`) and `oauth okta` (with `OKTA_ISSUER`) routes, using OpenID Connect with PKCE. Emails are passed on only when the provider vouches for them.
 - **File uploads**: a `file` type, an `upload` view element (`upload photo, accept "image/*"`), `maxUpload` in `app.clb`, storage in `storage/uploads/` or S3-compatible storage (`S3_BUCKET`, signed with Cluub's own SigV4), and safe serving at `/_cluub/files/<id>`. Tests use `sampleFile("cat.png")` and `upload "cat.png" into "Photo"`.
 - **Email**: `send email to x, subject "...", text "..."` sends through Resend, Postmark or any SMTP server (Cluub's own SMTP client, with STARTTLS); development prints emails to the log and tests collect them in `sentEmails`.

@@ -29,6 +29,7 @@ Cluub 0.1 is in **beta**. Here is exactly what exists today and what comes next.
 | `transaction` blocks; PostgreSQL connection pool | ✅ |
 | `send email` (Resend, Postmark, SMTP); link tokens and password reset | ✅ |
 | File uploads: `file` type, `upload` element, disk or S3 storage | ✅ |
+| Live updates: `when "Orders" changes`, `notify`, WebSocket | ✅ |
 | PostgreSQL stores: `saved in postgres env.DATABASE_URL` | ✅ |
 | Store upgrades: `upgrade N` with rename / remove / fill / change | ✅ |
 | Source maps: `.clb` lines in server errors, tests and the browser bundle | ✅ |
@@ -76,7 +77,7 @@ Today Cluub renders its built-in elements (`button`, `card`, `row`, `input`…) 
 18. **CI/CD**: generated GitHub Actions / GitLab CI / Azure Pipelines that run `cluub check`, `cluub test` and deploy.
 19. **Cloud deploy**: `cluub deploy` targets for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart).
 20. Observability: structured logs, health and readiness routes, metrics (Prometheus/OpenTelemetry), tracing.
-21. Performance: clustering, caching, streaming AI replies, websockets, background jobs and scheduled tasks.
+21. Performance: streaming AI replies and live updates over WebSockets are done; next clustering (with live updates across processes), caching, background jobs and scheduled tasks.
 
 ### AI
 22. AI tools (`with tools`), streaming replies in the UI (`stream ai`, `stream ... into`) and usage limits (`aiLimit`, `aiBudget`, `rateLimit`) are done.

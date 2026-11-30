@@ -91,7 +91,7 @@ export function findNode(nodes, pred) {
 }
 
 // ---------- the app ----------
-export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map' } = {}) {
+export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null } = {}) {
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
@@ -232,9 +232,25 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     open(m, replace);
   }
 
+  // Live updates: one subscription for the app, opened by the first page with `when "x" changes`.
+  // Bursts of changes are folded into one run per name; "*" (after a reconnect) runs them all.
+  let liveOff = null;
+  const liveTimers = {};
+  function onLive(name) {
+    const p = page;
+    const handlers = p?.inst?.changed || {};
+    for (const n of name === '*' ? Object.keys(handlers) : [name]) {
+      if (!handlers[n]) continue;
+      if (headless) { run(() => handlers[n]()); continue; }
+      clearTimeout(liveTimers[n]);
+      liveTimers[n] = setTimeout(() => { if (page === p) run(() => handlers[n]()); }, 50);
+    }
+  }
+
   function open(m, replace = true) {
     const $ = makeDollar(m.params);
     page = { def: m.p, $, inst: m.p.create($) };
+    if (live && !liveOff && Object.keys(page.inst.changed || {}).length) liveOff = live(onLive);
     render();
     if (!replace && !headless) queueMicrotask(() => { const main = root?.querySelector('main'); if (main) { main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: false }); } });
     run(() => page.inst.load());

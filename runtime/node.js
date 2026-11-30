@@ -10,6 +10,7 @@ import { msg } from './messages.js';
 import { PgStore, closePostgres } from './postgres.js';
 import { createMailer } from './email.js';
 import { createFileStorage } from './files.js';
+import nodeCrypto from 'node:crypto';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -155,6 +156,7 @@ export class SqliteStore extends MemoryStore {
     await this.checkUnique(m);
     try { this.q.insert.run(m.id, JSON.stringify(m)); }
     catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ') || 'id'} already exists`, 409); throw e; }
+    this.changed?.();
     return new this.M(m.toJSON());
   }
   async update(id, changes) {
@@ -164,11 +166,12 @@ export class SqliteStore extends MemoryStore {
     await this.checkUnique(m, m.id);
     try { this.q.update.run(JSON.stringify(m), m.id); }
     catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ')} already exists`, 409); throw e; }
+    this.changed?.();
     return new this.M(m.toJSON());
   }
-  async remove(id) { await this.get(id); this.q.remove.run(String(id)); return true; }
+  async remove(id) { await this.get(id); this.q.remove.run(String(id)); this.changed?.(); return true; }
   async count() { await this.enter(); return Number(this.q.count.get().n); }
-  async clear() { await this.enter(); this.q.clear.run(); }
+  async clear() { await this.enter(); this.q.clear.run(); this.changed?.(); }
 }
 
 // node:sqlite ships with Node 22.13+ (and 23.4+). Loaded only by apps that use it.
@@ -372,6 +375,17 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     fs.createReadStream(file).pipe(res);
   });
 
+  // Live updates: browsers connect to /_cluub/live with a WebSocket and hear {"changed": "Orders"}.
+  const live = new Set();
+  const stopLive = R.live.subscribe((name) => { const f = wsFrame(JSON.stringify({ changed: name })); for (const s of live) s.write(f); });
+  server.on('upgrade', (req, socket) => {
+    const url = (req.url || '').split('?')[0];
+    if (url !== '/_cluub/live') { socket.destroy(); return; }
+    acceptLive(req, socket, live);
+  });
+  const heartbeat = setInterval(() => { for (const s of live) { if (s.missed++ >= 2) { s.destroy(); live.delete(s); } else s.write(wsFrame('', 0x9)); } }, 30000);
+  heartbeat.unref?.();
+
   port = Number(port || settings.port || 3000);
   await new Promise((resolve, reject) => {
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is already in use. Stop the other program or run with --port ${port + 1}.`) : e));
@@ -379,7 +393,13 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   });
   return {
     server, port,
-    close() { for (const cl of reloadClients) cl.end(); server.closeAllConnections?.(); return new Promise((r) => server.close(r)).then(closePostgres); },
+    close() {
+      for (const cl of reloadClients) cl.end();
+      clearInterval(heartbeat); stopLive();
+      for (const s of live) s.destroy();
+      server.closeAllConnections?.();
+      return new Promise((r) => server.close(r)).then(closePostgres);
+    },
   };
 }
 
@@ -395,6 +415,50 @@ async function sendStream(res, stream, onError) {
   try { for (let n = await it.next(); !n.done; n = await it.next()) res.write(n.value); }
   catch (e) { onError(e); }
   res.end();
+}
+
+// ---------- WebSocket (RFC 6455), only what live updates need: text frames out, ping/pong, close ----------
+export function wsFrame(text, opcode = 0x1) {
+  const body = Buffer.from(text, 'utf8');
+  const head = body.length < 126 ? Buffer.from([0x80 | opcode, body.length])
+    : body.length < 65536 ? Buffer.from([0x80 | opcode, 126, body.length >> 8, body.length & 255])
+      : Buffer.concat([Buffer.from([0x80 | opcode, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(body.length)); return b; })()]);
+  return Buffer.concat([head, body]);
+}
+function acceptLive(req, socket, live) {
+  const key = req.headers['sec-websocket-key'];
+  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+  // Only pages of this site may listen (a browser always sends Origin with a WebSocket).
+  let sameSite = false;
+  try { sameSite = new URL(req.headers.origin).host === req.headers.host; } catch { /* no or bad Origin */ }
+  if (!sameSite) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+  const accept = nodeCrypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.setNoDelay(true);
+  socket.missed = 0;
+  live.add(socket);
+  let buf = Buffer.alloc(0);
+  socket.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    if (buf.length > 1 << 16) { socket.destroy(); return; } // clients only send tiny control frames
+    while (buf.length >= 2) {
+      const op = buf[0] & 0x0f, masked = buf[1] & 0x80;
+      let len = buf[1] & 0x7f, at = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; }
+      else if (len === 127) { socket.destroy(); return; }
+      const need = at + (masked ? 4 : 0) + len;
+      if (buf.length < need) return;
+      const mask = masked ? buf.subarray(at, at + 4) : null;
+      const payload = Buffer.from(buf.subarray(at + (masked ? 4 : 0), need));
+      if (mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+      buf = buf.subarray(need);
+      if (op === 0x8) { socket.end(Buffer.concat([Buffer.from([0x88, payload.length]), payload])); live.delete(socket); return; }
+      if (op === 0x9) socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload]));
+      if (op === 0xa) socket.missed = 0;
+    }
+  });
+  const gone = () => live.delete(socket);
+  socket.on('close', gone); socket.on('error', gone);
 }
 
 // The visitor's address. Behind a proxy or load balancer every request comes from the proxy, so

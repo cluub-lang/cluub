@@ -54,6 +54,22 @@ The server:
 
 Production mode simply means `cluub start` or `node dist/start.mjs` instead of `cluub dev`. `NODE_ENV` isn't used.
 
+## Live updates
+
+Pages with `when "Orders" changes` keep a WebSocket open to `/_cluub/live`. Behind a reverse proxy, let it through:
+
+```text
+location /_cluub/live {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Host $host;
+}
+```
+
+Changes are announced within one server process. If you run several processes, a page hears only about changes made through its own process. See [Live updates](/reference/page#live-updates).
+
 ## Uploaded files
 
 Apps with `file` values accept uploads at `POST /_cluub/upload` and serve them at `/_cluub/files/<id>`:

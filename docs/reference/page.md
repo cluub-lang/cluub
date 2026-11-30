@@ -43,6 +43,8 @@ page Name at "/path/{param}"
   [state name[: type] = <starting value>]...
   [when loaded
     statements...]
+  [when "Name" changes
+    statements...]...
   [action name[(params)] [-> type]
     statements...]...
   view
@@ -63,6 +65,7 @@ Members can appear in any order.
 | `uses Api1, Api2` | Apis this page calls. | No | none |
 | `state name = value` | A piece of page state with a starting value. States are set up in the order written, so a starting value can use earlier states (`state total = price * 2`). An optional type (`state user: User = nothing`) documents it. | No | none |
 | `when loaded` | Statements run every time the page opens. | No | none |
+| `when "Orders" changes` | Statements run while the page is open whenever that store changes, or a service runs `notify "Orders"`. See [Live updates](#live-updates). | No | none |
 | `action name(...)` | An async function the view's events call. Same syntax as service actions. | No | none |
 | `view` | The elements on screen. See [View elements](/reference/view-elements) and [Properties & events](/reference/properties-events). | No, but W106 without it | blank page |
 
@@ -87,6 +90,48 @@ Before a guarded page opens, the browser asks the server who is signed in (`GET 
 The role is fixed text or a list of texts (`for role ["admin", "staff"]`), and `else go to` takes a fixed path to another page; anything else is **E123**. A page guard only decides what the browser shows. The data is protected by the guards on the [api routes](/reference/api#guards-for-signed-in-for-role) the page calls, so guard those too.
 
 Generated tests for a guarded page check that a visitor who isn't signed in is turned away. To test the signed-in view, use `sign in` in a test before `render`.
+
+## Live updates
+
+A page can follow changes made by other people, other tabs or background work:
+
+```cluub
+model Order
+  item: text, required
+  status: text = "open"
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action all() -> list of Order
+    return Orders.all()
+
+api OrderApi at "/api/orders"
+  uses OrderService
+  get all at "/"
+    return OrderService.all()
+
+page Kitchen at "/kitchen"
+  uses OrderApi
+  state orders = []
+  when loaded
+    orders = OrderApi.all()
+  when "Orders" changes
+    orders = OrderApi.all()
+  view
+    heading "Open orders"
+    for o in orders
+      text "{o.item}: {o.status}"
+```
+
+* **Names.** Every store reports its own name (`"Orders"`) after `add`, `update`, `remove` and `clear`. A service can report anything else with [`notify "board"`](/reference/statements#notify).
+* **Only the name travels.** The server tells the page *that* something changed, never what: the page reloads through its apis, so api guards still decide what each user sees.
+* **How.** The first page with a `when ... changes` block opens one WebSocket to `/_cluub/live`; it reconnects by itself and then runs every handler once to catch up. Bursts of changes run each handler once (after 50 ms). Only pages served by the same site may connect.
+* **Transactions.** Changes inside a [`transaction`](/reference/statements#transaction) are announced once, after it commits; a failed transaction announces nothing.
+* **One server process.** Changes are announced to pages connected to the same process. With several processes behind a load balancer, pages only hear about changes made through their own process.
+* **Proxies** must pass WebSocket upgrades for `/_cluub/live` (nginx: `proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade";`).
+* **Tests.** In `render` tests changes are delivered at once, so `expect screen has ...` right after a change sees the reloaded page.
 
 ## Behaviour
 

@@ -355,6 +355,7 @@ class Checker {
     if (d.title) this.viewExpr(d.title, ctx);
     this.actions(d, d.actions, ctx);
     if (d.onLoad) this.block(d.onLoad, ctx, new Map());
+    for (const w of d.onChange || []) this.block(w.body, ctx, new Map());
     if (d.view) this.view(d.view, ctx, new Map());
     else this.warn('W106', `Page ${d.name} has no \`view\`, so it will be blank.`, 'Add a `view` block.', d);
     for (const s of d.states) if (!ctx.usedStates.has(s.name))
@@ -487,6 +488,10 @@ class Checker {
       case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
       case 'Try': sub(s.body); sub(s.handler, new Map([[s.errName, { kind: 'local' }]])); break;
+      case 'Notify':
+        if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`notify` tells pages that something changed, so it belongs in a service action.', 'Call a service that notifies.', s);
+        this.expr(s.channel, ctx, scopes);
+        break;
       case 'SendEmail':
         if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`send email` belongs in a service action.', 'Send it from a service and call the service from here.', s);
         this.expr(s.to, ctx, scopes); this.expr(s.subject, ctx, scopes); this.expr(s.text, ctx, scopes);

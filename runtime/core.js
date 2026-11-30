@@ -463,6 +463,15 @@ export function upgradeRows(rows, ups, from, M) {
   return out;
 }
 
+// ---------- live updates ----------
+export function createBus() {
+  const subs = new Set();
+  return {
+    subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
+    publish(name) { for (const cb of subs) { try { cb(name); } catch { /* a listener's problem stays its own */ } } },
+  };
+}
+
 // ---------- transactions (`transaction` blocks) ----------
 // Stores kept in this process (memory, JSON files, SQLite) share one app-wide lock: a transaction takes
 // it at its first store call and keeps it to the end, and store calls outside it wait meanwhile.
@@ -479,7 +488,7 @@ class Gate {
 }
 export const localGate = new Gate();
 export class Transaction {
-  constructor() { this.parts = new Map(); }
+  constructor() { this.parts = new Map(); this.after = new Set(); }
   // One part per resource (the local lock, a SQLite file, a PostgreSQL connection), begun on first use.
   async part(key, begin) {
     if (!this.parts.has(key)) this.parts.set(key, await begin());
@@ -521,6 +530,7 @@ export class MemoryStore {
     this.next = Math.max(this.next, (Number(m.id) || 0)) + 1;
     this.items.set(m.id, m);
     await this.persist();
+    this.changed?.();
     return this.copy(m);
   }
   async update(id, changes) {
@@ -531,9 +541,10 @@ export class MemoryStore {
     await this.checkUnique(m, m.id);
     this.items.set(m.id, m);
     await this.persist();
+    this.changed?.();
     return this.copy(m);
   }
-  async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); return true; }
+  async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); this.changed?.(); return true; }
   async where(fn) { return (await this.all()).filter(fn); }
   // `unique on email`: a second item with the same (non-empty) value is refused.
   async checkUnique(m, exceptId = null) {
@@ -544,7 +555,7 @@ export class MemoryStore {
   }
   async taken(f, v, exceptId) { for (const x of this.items.values()) if (x.id !== exceptId && __eq(x[f], v)) return true; return false; }
   async count() { await this.enter(); return this.items.size; }
-  async clear() { await this.enter(true); this.items.clear(); this.next = 1; await this.persist(); }
+  async clear() { await this.enter(true); this.items.clear(); this.next = 1; await this.persist(); this.changed?.(); }
   load(list) { for (const x of list || []) { const m = new this.M(x); this.items.set(m.id, m); this.next = Math.max(this.next, (Number(m.id) || 0) + 1); } }
   async persist() {}
 }
@@ -679,6 +690,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const s = prog.stores[name];
       const store = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || [], s) : new MemoryStore(name, prog.models[s.model]);
       store.unique = s.unique || [];
+      store.changed = () => R.notify(name);
       return (deps[name] = store);
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
@@ -881,6 +893,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
       try {
         const out = await fn();
         for (const p of tx.parts.values()) await p.commit?.();
+        for (const name of tx.after) R.live.publish(name); // pages hear about changes once they are saved
         return out;
       } catch (e) {
         for (const p of [...tx.parts.values()].reverse()) await p.rollback?.().catch(() => {});
@@ -900,6 +913,9 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   R.appUrl = () => { const ctx = requestContext(); return String(env.CLUUB_URL || (ctx?.host ? `${ctx.proto || 'http'}://${ctx.host}` : 'http://localhost:3000')).replace(/\/+$/, ''); };
   // `send email`: checked here, delivered by R.mailer (node.js sets a real one; tests keep R.outbox).
   R.files = memoryFiles();
+  // Live updates: store changes and `notify "x"` reach pages with `when "x" changes`. Only the name travels.
+  R.live = createBus();
+  R.notify = (name) => { const tx = requestContext()?.tx; if (tx) tx.after.add(String(name)); else R.live.publish(String(name)); };
   R.outbox = [];
   R.mailer = async (m) => { R.outbox.push(m); };
   R.email = async ({ to, subject, text }) => {

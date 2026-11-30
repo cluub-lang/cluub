@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, clbLocation, runInContext, collect, saveUpload, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, runInContext, collect, saveUpload, createBus, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -44,6 +44,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     const backend = createBackend(prog, R, { dev: true });
     R.limits.clear(); // every test starts with fresh rate and AI limits
     R.outbox.length = 0; // and an empty outbox
+    R.live = createBus(); // and no listeners left over from earlier tests
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
     const session = { user: null };
     const call = async (m, u, b, hd = {}) => {
@@ -55,7 +56,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     let fe = null;
     const ui = () => {
       if (!clientProg) throw new TestFailure('This project has no pages to render.');
-      if (!fe) fe = createFrontend(clientProg, { request: (m, u, b, hd) => call(m, u, b, hd), headless: true, strict: true, onNavigate: () => {} });
+      if (!fe) fe = createFrontend(clientProg, { request: (m, u, b, hd) => call(m, u, b, hd), headless: true, strict: true, onNavigate: () => {}, live: (cb) => R.live.subscribe(cb) });
       return fe;
     };
     const settle = async (at) => {
@@ -101,7 +102,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
         await settle(`${t.file}:${t.line}`);
       },
       async go(path) { ui().go(path); await settle(); },
-      screen: () => textOf(ui().tree),
+      screen: async () => { const f = ui(); await f.settle(); return textOf(f.tree); },
       async click(label, at) {
         const f = ui();
         const want = String(label).toLowerCase();

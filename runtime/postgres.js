@@ -327,7 +327,7 @@ export class PgStore extends MemoryStore {
       let r;
       try { r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]); }
       catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
-      if (r.count) return new this.M(m.toJSON());
+      if (r.count) { this.changed?.(); return new this.M(m.toJSON()); }
       if (!auto || attempt >= 20) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
     }
   }
@@ -338,9 +338,10 @@ export class PgStore extends MemoryStore {
     await this.checkUnique(m, m.id);
     try { await this.q(`UPDATE ${this.t} SET data = $1 WHERE id = $2`, [JSON.stringify(m), m.id]); }
     catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
+    this.changed?.();
     return new this.M(m.toJSON());
   }
-  async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); return true; }
+  async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); this.changed?.(); return true; }
   async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }
-  async clear() { await this.q(`DELETE FROM ${this.t}`); }
+  async clear() { await this.q(`DELETE FROM ${this.t}`); this.changed?.(); }
 }
