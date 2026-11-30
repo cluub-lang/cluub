@@ -939,6 +939,7 @@ page Home at "/"
   'E127: seed line that is not the stored model': ['E127', 'model A\n  x: text\n\nmodel B\n  y: text\n\nstore As holds A\n  seed\n    B(y: "1")\n'],
   'E013: slot in a page': ['E013', 'page P at "/"\n  view\n    slot\n'],
   'E128: inner page path outside its parent': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/b" inside A\n  view\n    text "x"\n'],
+  'E128: pages nested two levels deep': ['E128', 'page A at "/a"\n  view\n    slot\n\npage B at "/a/b" inside A\n  view\n    slot\n\npage C at "/a/b/c" inside B\n  view\n    text "x"\n'],
   'E128: parent page without a slot': ['E128', 'page A at "/a"\n  view\n    text "x"\n\npage B at "/a/b" inside A\n  view\n    text "x"\n'],
   'E201: query outside a page': ['E201', 'service S\n  action a() -> text\n    return query.x\n'],
   'E129: unknown design token': ['E129', 'theme Brand\n  primry "#000"\n'],

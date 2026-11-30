@@ -24,7 +24,7 @@ Cluub files end in **`.clb`**, the command is **`cluub`**, the code lives at **[
 
 | You'd normally need | Cluub |
 |---|---|
-| React / Vue + router + state lib | `page`, `component`, `layout`, `state` |
+| React / Vue + router + state lib + CSS framework | `page` (nested, with query strings), `component` (with state and slots), `layout`, `state`, `theme` and utility classes |
 | Express / Fastify + validation | `api` with typed, validated parameters |
 | ORM / repository layer + migrations | `store` in memory, a JSON file, SQLite or PostgreSQL, with indexes, transactions and `upgrade` steps |
 | Axios / fetch wrappers | `client` (network layer) |

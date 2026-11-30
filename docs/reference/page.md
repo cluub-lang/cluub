@@ -311,7 +311,7 @@ page OrderDetail at "/orders/{id}"
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
 * **Query strings are not matched.** `?tab=x` doesn't choose between pages; read it with [`query`](#query-strings) in the page.
 * **Page order matters** when two paths could match the same URL (for example `/orders/new` and `/orders/{id}`): the first declared page wins. Across files, the order depends on the order the compiler reads them, so avoid overlapping paths or keep such pages in one file.
-* **No nested routes or lazy loading.** Guards and their redirects are covered in [Guards](#guards).
+* **One level of nesting.** A page can be `inside` another page, but an inner page can't have pages inside it. Pages load lazily only in `cluub build` ([Code splitting](#code-splitting)).
 * **`title` sets the tab title in the browser only**; it is not rendered on the page.
 * **Concurrent actions are not cancelled.** Clicking twice runs the action twice; use a `saving` state and `disabled` as in Example 2.
 * **State types are not enforced** at runtime.

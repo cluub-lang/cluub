@@ -357,6 +357,7 @@ class Checker {
       const p = this.decls.get(d.parent.name);
       if (!p || p.kind !== 'Page') this.err('E105', `"${d.parent.name}" is not a page.`, 'Write `inside` and the name of the page this one is drawn in.', d.parent, d.parent.name.length);
       else if (p === d || p.parent?.name === d.name) this.err('E128', `Page ${d.name} can't be inside itself.`, undefined, d.parent, d.parent.name.length);
+      else if (p.parent) this.err('E128', `${p.name} is already inside ${p.parent.name}, and pages nest only one level deep.`, `Put ${d.name} inside ${p.parent.name}, or give ${p.name} a layout instead.`, d.parent, d.parent.name.length);
       else if (!(d.pathText === p.pathText || d.pathText.startsWith(p.pathText.replace(/\/$/, '') + '/'))) this.err('E128', `Page ${d.name} is inside ${p.name}, so its path must start with "${p.pathText}".`, `For example \`at "${p.pathText.replace(/\/$/, '')}/${d.name.toLowerCase()}"\`.`, d);
     }
     // Pages with pages inside them draw those in a `slot`.
