@@ -86,7 +86,7 @@ class Gen {
         if (cx.mode === 'page') return `api.${e.name}`;
         if (cx.mode === 'test') return `T.dep(${S(e.name)})`;
         return e.name;
-      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'screen' ? 'T.screen()' : `B.${e.name}`;
+      case 'builtin': return e.name === 'env' ? 'R.env' : e.name === 'user' ? 'R.user()' : e.name === 'screen' ? 'T.screen()' : `B.${e.name}`;
       default: return id(e.name);
     }
   }
@@ -111,7 +111,7 @@ class Gen {
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;
     if (c.kind === 'Member' && ['take', 'skip', 'reversed'].includes(c.prop) && !(c.obj.ref?.kind === 'dep')) return `__${c.prop}(${this.expr(c.obj, cx)}${args ? ', ' + args : ''})`;
     const callee = this.expr(c, cx);
-    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && c.name === 'sleep'));
+    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword'].includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
   }
 
@@ -136,6 +136,8 @@ class Gen {
       case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
       case 'Return': return `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
       case 'Require': return `${pad}if (!(${E(s.cond)})) throw new R.ValidationError(${E(s.message)});\n`;
+      case 'SignIn': return `${pad}R.signIn(${E(s.value)});\n`;
+      case 'SignOut': return `${pad}R.signOut();\n`;
       case 'Fail': return `${pad}throw new R.Fail(${E(s.message)}, ${s.status ? E(s.status) : 400});\n`;
       case 'If': {
         let out = `${pad}if (${E(s.cond)}) {\n${this.block(s.then, cx, ind + 1)}${pad}}`;
@@ -224,13 +226,15 @@ class Gen {
     return out;
   }
 
+  guard(g, cx) { return g ? `{role: ${g.role ? `() => (${this.expr(g.role, cx)})` : 'null'}}` : 'null'; }
+
   api(d) {
     const cx = { mode: 'api' };
     const routes = d.routes.map((r) => {
       const ps = r.allParams || routeParams(r, d.baseText);
-      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)},\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
+      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
     });
-    return `apis.push({name:${S(d.name)}, base:${S(d.baseText)}, uses:${S(d.uses.map((u) => u.name))}, routes:[\n${routes.join(',\n')}\n]});\n`;
+    return `apis.push({name:${S(d.name)}, base:${S(d.baseText)}, guard:${this.guard(d.guard, cx)}, uses:${S(d.uses.map((u) => u.name))}, routes:[\n${routes.join(',\n')}\n]});\n`;
   }
 
   test(d) {

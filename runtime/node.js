@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -139,6 +139,14 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const prog = instantiate(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'), R);
   Object.assign(settings, prog.app.settings);
   const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
+  // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
+  // production refuses to start without it when the app signs users in.
+  const usesAuth = prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.signIn\(/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
+  if (usesAuth && !R.authSecret) {
+    if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
+    R.authSecret = crypto.randomUUID() + crypto.randomUUID();
+    if (!quiet) console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when the server restarts.${c('0')}`);
+  } else if (usesAuth && R.authSecret.length < 32) throw new Error('CLUUB_SECRET is too short. Use at least 32 random characters.');
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
@@ -182,6 +190,12 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         }
       }
       const r = await backend.dispatch(req.method, url.pathname + url.search, body, ctxFromHeaders(req.headers));
+      if (r.session !== undefined) {
+        const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+        res.setHeader('set-cookie', r.session
+          ? `cluub_session=${r.session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`
+          : `cluub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+      }
       send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;

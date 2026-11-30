@@ -240,7 +240,17 @@ class Parser {
     r.pathText = this.rawPath(r.path, t);
     if (this.eat('with')) r.params = this.params(false);
     if (this.eat('->')) r.returns = this.type();
+    r.guard = this.guard();
     return r;
+  }
+
+  // `for signed in` or `for role "admin"` (a text or a list of texts) on an api or an api route.
+  guard() {
+    if (!this.isName('for')) return null;
+    const t = this.next();
+    if (this.isName('signed') && this.isName('in', 1)) { this.p += 2; return { line: t.line, col: t.col, role: null }; }
+    if (this.eat('role')) return { line: t.line, col: t.col, role: this.expr() };
+    this.fail('Expected `for signed in` or `for role "admin"`.', 'Guards look like `get all at "/" for signed in` or `for role "admin"`.');
   }
 
   decl_client(t) {
@@ -259,7 +269,11 @@ class Parser {
         d.routes.push(r);
       },
       header: () => { const n = this.expr(); const v = this.expr(); d.headers.push({ name: n, value: v }); this.endLine(); } };
-    for (const m of METHODS) handlers[m] = (mt) => { d.routes.push(this.routeHead(mt, m)); this.endLine(); };
+    for (const m of METHODS) handlers[m] = (mt) => {
+      const r = this.routeHead(mt, m);
+      if (r.guard) this.fail('`for signed in` and `for role` protect your own api routes, not calls to other servers.', 'Remove the guard here and put it on the api route that uses this client.', r.guard);
+      d.routes.push(r); this.endLine();
+    };
     this.members('client', handlers);
     return d;
   }
@@ -302,6 +316,7 @@ class Parser {
     this.word('at', 'APIs look like `api TodoApi at "/api/todos"`.');
     d.base = this.expr();
     d.baseText = this.rawPath(d.base, t);
+    d.guard = this.guard();
     const handlers = { about: () => { d.about = this.aboutLine(); }, uses: (u) => { d.uses.push(...this.usesLine(u)); } };
     for (const m of METHODS) handlers[m] = (mt) => { const r = this.routeHead(mt, m); r.body = this.statements(); d.routes.push(r); };
     this.members('api', handlers);
@@ -384,6 +399,13 @@ class Parser {
         const s = this.node('Require', t, { cond: this.expr() });
         this.op(',', 'Write `require condition, "message shown when it is false"`.');
         s.message = this.expr(); this.endLine(); return s;
+      }
+      case 'sign': {
+        if (!this.isName('in', 1) && !this.isName('out', 1)) break;
+        this.next();
+        if (this.next().value === 'out') { const s = this.node('SignOut', t, {}); this.endLine(); return s; }
+        const s = this.node('SignIn', t, { value: this.expr() });
+        this.endLine(); return s;
       }
       case 'fail': {
         this.next();

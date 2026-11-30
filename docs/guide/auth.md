@@ -1,0 +1,93 @@
+# Sign-in and roles
+
+Cluub has sessions, password hashing and role guards built in. Your app owns its users: they are ordinary models in a store, so you decide what a user is and how people register.
+
+## The pieces
+
+| Piece | What it does |
+|---|---|
+| `hashPassword(p)`, `checkPassword(p, hash)` | Store a salted PBKDF2 hash, never the password. |
+| `sign in account`, `sign out` | Start or end the session of the current request. |
+| `user` | The signed-in user (`{id, role}`) or `nothing`, in services and apis. |
+| `for signed in`, `for role "admin"` | Guard an api or a route: 401 without a session, 403 with the wrong role. |
+
+## A complete example
+
+```cluub
+model Account
+  email: email, required
+  passwordHash: text
+  role: text = "user"
+
+store Accounts holds Account saved in sqlite "storage/app.db"
+
+service AuthService
+  uses Accounts
+  action register(email: email, password: text) -> text
+    require password.count >= 10, "Use at least 10 characters"
+    require Accounts.where(a => a.email is email).count is 0, "That email is already registered"
+    let account = Accounts.add(Account(email: email, passwordHash: hashPassword(password)))
+    sign in account
+    return account.email
+  action login(email: email, password: text) -> text
+    let found = Accounts.where(a => a.email is email).first
+    require found is not nothing, "Wrong email or password"
+    require checkPassword(password, found.passwordHash), "Wrong email or password"
+    sign in found
+    return found.email
+  action me() -> text
+    return Accounts.get(user.id).email
+
+api AuthApi at "/api/auth"
+  uses AuthService
+  post register at "/register" with email: email, password: text
+    return AuthService.register(email, password)
+  post login at "/login" with email: email, password: text
+    return AuthService.login(email, password)
+  post logout at "/logout"
+    sign out
+  get me at "/me" for signed in
+    return AuthService.me()
+
+api AdminApi at "/api/admin" for role "admin"
+  uses AuthService
+  get ping at "/"
+    return "pong"
+```
+
+Return only what pages need: here the email, never the stored hash.
+
+## Sessions
+
+* After `sign in`, the response sets a `cluub_session` cookie: `HttpOnly` (scripts can't read it), `SameSite=Lax` (not sent on cross-site posts), `Secure` behind HTTPS, valid for 7 days. Pages need no code: the browser sends it with every api call.
+* The cookie holds the user's `id` and `role` and an HMAC-SHA256 signature made with **`CLUUB_SECRET`**. A changed cookie is rejected as not signed in.
+* Set `CLUUB_SECRET` to at least 32 random characters in `.env` or the environment. `cluub start` refuses to start an app that signs users in without it; `cluub dev` makes up a temporary one (sign-ins end on restart).
+
+```bash
+node -e "console.log(crypto.randomBytes(32).toString('hex'))"
+```
+
+* A role is read when the user signs in. After changing someone's role, they get the new one at their next sign-in.
+
+## Testing
+
+```cluub
+test "admins only"
+  let boss = Accounts.add(Account(email: "boss@example.com", role: "admin"))
+  expect AdminApi.ping() fails with "sign in"
+  sign in boss
+  expect AdminApi.ping() is "pong"
+```
+
+`sign in` in a test makes the rest of the test act as that user. `request` calls keep the session too, so you can test a real register, login and logout flow.
+
+## Not there yet
+
+* Page guards (`page Admin ... for role "admin"`): protect the api the page calls; the page shows the 401 or 403 message as a toast.
+* OAuth / single sign-on, password reset emails, and sign-in rate limiting (put rate limiting on `/api/auth/login` in your proxy).
+
+## See also
+
+* [Security](/guide/security)
+* [api guards](/reference/api#guards-for-signed-in-for-role)
+* [Built-ins: hashPassword, checkPassword, user](/reference/builtins#hashpassword-p-and-checkpassword-p-hash)

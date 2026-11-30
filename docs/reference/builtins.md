@@ -16,6 +16,8 @@ Cluub has a small set of built-in functions, two built-in values (`env` and, in 
 | `random(min = 0, max = 1)` | a whole number from `min` to `max`, inclusive | `random(1, 6)` | `4` |
 | `hasAiKey()` | yes/no: has the end user saved their own AI key in this browser | `if hasAiKey()` | `yes` |
 | `sleep(ms)` | nothing, after waiting `ms` milliseconds | `sleep(500)` | (waits) |
+| `hashPassword(p)` | a salted hash of the password to store (server only) | `hashPassword("s3cret")` | `"pbkdf2-sha256$210000$..."` |
+| `checkPassword(p, hash)` | yes/no: does the password match a stored hash (server only) | `checkPassword(password, account.passwordHash)` | `yes` |
 
 ### `now()` and `today()`
 
@@ -87,6 +89,28 @@ page Home at "/"
 ```
 
 On the server it is always `no`: the server sees a user's key only inside the request that carries it. See [Your own AI keys](/guide/ai-keys).
+
+### `hashPassword(p)` and `checkPassword(p, hash)`
+
+`hashPassword` returns PBKDF2-SHA256 text (210,000 rounds, a random 16-byte salt) that is safe to save in a store. `checkPassword` compares in constant time and returns `no` for a wrong password or a value that is not such a hash. Both run on the server only (**E205** in the UI). Never store or log the password itself. See [Sign-in and roles](/guide/auth).
+
+## `user`
+
+The signed-in user of the current request, or `nothing`: `{id, role}`, set by [`sign in`](/reference/statements#sign-in-sign-out). Read it in services and apis (`user.id`, `user.role`); it is **E205** in the UI.
+
+```cluub
+model Note
+  owner: text
+  text: text, required
+
+store Notes holds Note
+
+service NoteService
+  uses Notes
+  action mine() -> list of Note
+    require user is not nothing, "Please sign in"
+    return Notes.where(n => n.owner is user.id)
+```
 
 ## `env`
 

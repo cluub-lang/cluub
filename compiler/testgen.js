@@ -108,7 +108,8 @@ function breakRequire(cond, params, models) {
 
 function usesStoreLookup(body) {
   const s = JSON.stringify(body, (k, v) => (k === 'ref' ? (v?.kind === 'dep' ? { dep: v.decl.kind } : undefined) : k === 'decl' || k === 'action' ? undefined : v));
-  return /"prop":"(get|update|remove)"/.test(s) || /"kind":"Fail"/.test(s) || /"dep":"Client"/.test(s);
+  // Also skips actions that depend on who is signed in (`user`, `sign in`, `checkPassword`).
+  return /"prop":"(get|update|remove)"/.test(s) || /"kind":"(Fail|SignIn|SignOut)"/.test(s) || /"dep":"Client"/.test(s) || /"name":"(user|checkPassword)"/.test(s);
 }
 
 function serviceTests(d, models) {
@@ -142,6 +143,8 @@ function apiTests(d, models) {
       }
       return `request ${r.method.toLowerCase()} ${lit(path)} with ${lit(obj)}`;
     };
+    // A guarded route answers 401 before it looks at its inputs.
+    if (d.guard || r.guard) { out += `test "${d.name}.${r.name}: needs a signed-in user"\n  let response = ${send(valid)}\n  expect response.status is 401\n\n`; continue; }
     for (const p of inputs.filter((x) => !x.default && !x.type?.optional)) {
       const without = { ...valid }; delete without[p.name];
       out += `test "${d.name}.${r.name}: says when ${p.name} is missing"\n  let response = ${send(without)}\n  expect response.status is 400\n  expect response.body.error.message has ${lit(p.name)}\n\n`;

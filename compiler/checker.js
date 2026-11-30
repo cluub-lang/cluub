@@ -12,6 +12,7 @@ export const STORE_METHODS = {
 export const BUILTINS = {
   now: { fn: true }, today: { fn: true }, round: { fn: true }, text: { fn: true }, number: { fn: true },
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
+  hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
   env: { backend: true }, screen: { test: true }, app: {},
 };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
@@ -191,6 +192,8 @@ class Checker {
     }
   }
 
+  guardExpr(g, d) { if (g?.role) this.expr(g.role, this.ctx(d, d.kind)); }
+
   routes(d, routes, base) {
     const names = new Set();
     for (const r of routes) {
@@ -203,6 +206,7 @@ class Checker {
       else if (this.sigs.has(sig)) this.err('E115', `${d.name}.${r.name} has the same method and path as ${this.sigs.get(sig)} (${sig}).`, 'Only one route can answer a request; change the path or the method.', r);
       else this.sigs.set(sig, `${d.name}.${r.name}`);
       r.allParams = routeParams(r, base);
+      if (r.guard) this.guardExpr(r.guard, d);
       for (const p of r.params) this.checkType(p.type);
     }
   }
@@ -235,6 +239,7 @@ class Checker {
   dApi(d) {
     this.usesCheck(d);
     const ctx = this.ctx(d, 'Api');
+    if (d.guard) this.guardExpr(d.guard, d);
     this.routes(d, d.routes, d.baseText);
     for (const r of d.routes) {
       const scope = new Map(r.allParams.map((p) => [p.name, { kind: 'local' }]));
@@ -362,6 +367,10 @@ class Checker {
       case 'Return': if (s.value) this.expr(s.value, ctx, scopes); break;
       case 'Require': this.expr(s.cond, ctx, scopes); this.expr(s.message, ctx, scopes); break;
       case 'Fail': this.expr(s.message, ctx, scopes); if (s.status) this.expr(s.status, ctx, scopes); break;
+      case 'SignIn': case 'SignOut':
+        if (UI.includes(ctx.kind)) this.err('E205', `\`sign ${s.kind === 'SignIn' ? 'in' : 'out'}\` only works on the server, not in the UI.`, 'Call an api route that signs the user in or out.', s);
+        if (s.value) this.expr(s.value, ctx, scopes);
+        break;
       case 'If': this.expr(s.cond, ctx, scopes); sub(s.then); if (s.else) sub(s.else); break;
       case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
@@ -456,7 +465,7 @@ class Checker {
     }
     const b = BUILTINS[n];
     if (b) {
-      if (b.backend && UI.includes(ctx.kind)) this.err('E205', '`env` holds server secrets and cannot be read in the UI.', 'Read it in a service and send only what the page needs through an api.', e);
+      if (b.backend && UI.includes(ctx.kind)) this.err('E205', n === 'env' ? '`env` holds server secrets and cannot be read in the UI.' : `\`${n}\` only works on the server, not in the UI.`, 'Read it in a service and send only what the page needs through an api.', e);
       if (b.test && ctx.kind !== 'Test') this.err('E120', '`screen` is only available in tests.', undefined, e);
       e.ref = { kind: 'builtin' };
       return;

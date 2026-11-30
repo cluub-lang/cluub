@@ -42,14 +42,72 @@ let ctxProvider = {
   get: () => currentCtx,
 };
 export function setRequestContext(provider) { ctxProvider = provider; }
+export const runInContext = (ctx, fn) => ctxProvider.run(ctx, fn);
 export const requestContext = () => ctxProvider.get();
 
 // Reads the end user's own AI key from request headers. Keys are never logged or stored.
+// Also reads the signed session cookie (verified later, in dispatch).
 export function ctxFromHeaders(headers = {}) {
+  const session = /(?:^|;\s*)cluub_session=([^;]+)/.exec(headers.cookie || '')?.[1] || null;
   const key = headers['x-cluub-ai-key'];
   const provider = String(headers['x-cluub-ai-provider'] || '').toLowerCase();
-  if (!key || typeof key !== 'string' || key.length > 400 || !USER_KEY_PROVIDERS.includes(provider)) return { aiKey: null };
-  return { aiKey: { provider, key: key.trim() } };
+  if (!key || typeof key !== 'string' || key.length > 400 || !USER_KEY_PROVIDERS.includes(provider)) return { aiKey: null, session };
+  return { aiKey: { provider, key: key.trim() }, session };
+}
+
+// ---------- auth: passwords and signed sessions (WebCrypto, so this stays browser-safe) ----------
+const enc = new TextEncoder();
+const b64u = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0));
+const PBKDF2_ROUNDS = 210000;
+async function pbkdf2(password, salt, rounds) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds }, key, 256);
+}
+export async function hashPassword(password) {
+  if (typeof password !== 'string' || password.length < 1) throw new ValidationError('A password is required', 'password');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2-sha256$${PBKDF2_ROUNDS}$${b64u(salt)}$${b64u(await pbkdf2(password, salt, PBKDF2_ROUNDS))}`;
+}
+export async function checkPassword(password, stored) {
+  const [kind, rounds, salt, hash] = String(stored || '').split('$');
+  if (kind !== 'pbkdf2-sha256' || !hash || typeof password !== 'string') return false;
+  const got = new Uint8Array(await pbkdf2(password, unb64u(salt), Number(rounds)));
+  const want = unb64u(hash);
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < Math.min(got.length, want.length); i++) diff |= got[i] ^ want[i];
+  return diff === 0;
+}
+async function hmac(secret, data) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
+}
+// Constant-time comparison, so response timing reveals nothing about a signature.
+function sameText(a, b) {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+export const SESSION_DAYS = 7;
+export async function signSession(user, secret) {
+  const body = b64u(enc.encode(JSON.stringify({ id: user.id, role: user.role, exp: Date.now() + SESSION_DAYS * 86400000 })));
+  return `${body}.${await hmac(secret, body)}`;
+}
+export async function verifySession(token, secret) {
+  if (!token || !secret) return null;
+  const [body, sig] = String(token).split('.');
+  if (!body || !sig || !sameText(await hmac(secret, body), sig)) return null;
+  try {
+    const s = JSON.parse(new TextDecoder().decode(unb64u(body)));
+    return s.exp > Date.now() && s.id ? { id: String(s.id), role: String(s.role || 'user') } : null;
+  } catch { return null; }
+}
+// `for signed in` / `for role "admin"` on an api or a route. guard: { role: () => text | list | null }
+function checkGuard(guard, user) {
+  if (!guard) return;
+  if (!user) throw new CluubRuntimeError('Please sign in first.', 401, { code: 'unauthorized' });
+  const role = guard.role?.();
+  if (role !== null && role !== undefined && ![role].flat().map(String).includes(user.role)) throw new Fail("You don't have permission to do this.", 403);
 }
 
 // Where the browser keeps the end user's own AI key. client.js installs the real one.
@@ -67,6 +125,7 @@ export const B = {
   random: (min = 0, max = 1) => Math.floor(Math.random() * (max - min + 1)) + min,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   hasAiKey: () => !!aiKeyStore.get(),
+  hashPassword, checkPassword,
 };
 
 // ---------- models ----------
@@ -325,6 +384,8 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
             args[p.name] = p.default ? p.default() : null;
           } else args[p.name] = validateValue(p.name, { type: p.type }, raw, prog.models);
         });
+        checkGuard(api.guard, requestContext()?.user || null);
+        checkGuard(r.guard, requestContext()?.user || null);
         const d = {};
         for (const u of api.uses) d[u] = get(u);
         const result = await r.handler(d, args);
@@ -348,6 +409,9 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       if (!m) continue;
       if (r.method !== method) { allowed.add(r.method); continue; }
       try {
+        if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
+        checkGuard(r.api.guard, ctx?.user || null);
+        checkGuard(r.guard, ctx?.user || null);
         const args = {};
         for (const p of r.params) {
           let raw = p.from === 'path' ? decodeURIComponent(m.groups[p.name]) : p.from === 'query' ? url.searchParams.get(p.name) : body?.[p.name];
@@ -360,7 +424,10 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const d = {};
         for (const u of r.api.uses) d[u] = get(u);
         const result = await ctxProvider.run(ctx, () => r.handler(d, args));
-        return { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
+        const out = { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
+        // `sign in` / `sign out` ran: hand the new cookie value (or null to clear it) to the server.
+        if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
+        return out;
       } catch (e) {
         return errorResponse(e, `${r.api.name}.${r.name}`, dev, onError);
       }
@@ -395,5 +462,16 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   const R = makeR({ env });
   const ai = createAI({ env, settings, fake: fakeAI, fetchImpl, replies: aiReplies, onReply: onAIReply, userKey: () => requestContext()?.aiKey || null });
   R.ai = { ask: (p, o) => ai.ask(p, o, R.models) };
+  R.authSecret = env.CLUUB_SECRET || null;
+  R.user = () => requestContext()?.user || null;
+  R.signIn = (who) => {
+    const ctx = requestContext();
+    if (!ctx) throw new CluubRuntimeError('`sign in` only works while handling a request or in a test.');
+    const id = who?.id ?? (typeof who === 'string' || typeof who === 'number' ? who : null);
+    if (id === null || id === undefined || id === '') throw new ValidationError('`sign in` needs a value with an id, such as a saved user');
+    ctx.user = { id: String(id), role: String(who?.role || 'user') };
+    ctx.sessionChanged = true;
+  };
+  R.signOut = () => { const ctx = requestContext(); if (ctx) { ctx.user = null; ctx.sessionChanged = true; } };
   return R;
 }

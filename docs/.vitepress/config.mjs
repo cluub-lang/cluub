@@ -130,6 +130,7 @@ export default defineConfig({
           { text: 'Pages & components', link: '/guide/frontend' },
           { text: 'AI', link: '/guide/ai' },
           { text: 'Your own AI keys', link: '/guide/ai-keys' },
+          { text: 'Sign-in and roles', link: '/guide/auth' },
         ] },
         { text: 'Quality', items: [
           { text: 'Automatic tests', link: '/guide/testing' },

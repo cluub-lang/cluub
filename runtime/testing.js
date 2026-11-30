@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, clbLocation, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, runInContext, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -38,10 +38,18 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
   for (const t of prog.tests) {
     if (filter && !t.name.toLowerCase().includes(filter.toLowerCase())) continue;
     const backend = createBackend(prog, R, { dev: true });
+    // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
+    const session = { user: null };
+    const call = async (m, u, b, hd = {}) => {
+      const ctx = { ...ctxFromHeaders(hd), user: session.user };
+      const r = await backend.dispatch(m, u, b, ctx);
+      if (r.session !== undefined) session.user = ctx.user;
+      return r;
+    };
     let fe = null;
     const ui = () => {
       if (!clientProg) throw new TestFailure('This project has no pages to render.');
-      if (!fe) fe = createFrontend(clientProg, { request: (m, u, b, hd) => backend.dispatch(m, u, b, ctxFromHeaders(hd)), headless: true, strict: true, onNavigate: () => {} });
+      if (!fe) fe = createFrontend(clientProg, { request: (m, u, b, hd) => call(m, u, b, hd), headless: true, strict: true, onNavigate: () => {} });
       return fe;
     };
     const settle = async (at) => {
@@ -65,7 +73,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
         }
         throw new TestFailure(`Expected this to fail${message ? ` with "${message}"` : ''}, but it succeeded.`, at);
       },
-      request: (method, path, body) => backend.dispatch(method, path, body),
+      request: (method, path, body) => call(method, path, body),
       async render(name) {
         const f = ui();
         const p = clientProg.pages.find((x) => x.name === name);
@@ -103,7 +111,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     };
     const t0 = Date.now();
     let error = null;
-    try { await t.run(T); } catch (e) { error = e; }
+    try { await runInContext(session, () => t.run(T)); } catch (e) { error = e; }
     const r = { name: t.name, file: t.file, line: t.line, generated: t.generated, ok: !error, ms: Date.now() - t0,
       error: error ? { message: error instanceof TestFailure ? error.message : `Unexpected error: ${error.message}`, at: error.at || clbLocation(error) || `${t.file}:${t.line}` } : null };
     results.push(r);

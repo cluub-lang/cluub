@@ -187,6 +187,17 @@ action clean()
 
 `about "text"` describes the declaration for `cluub explain` and generated documentation. As the first line of an action it becomes that action's description. Elsewhere it is accepted and has no runtime effect.
 
+## `sign in` / `sign out`
+
+```text
+sign in <value with an id>
+sign out
+```
+
+`sign in account` starts a session for `account`: the signed-in user becomes `{id: account.id, role: account.role}` (role `"user"` when the value has none). The server sends it back as a signed, `HttpOnly`, `SameSite=Lax` cookie valid for 7 days. `sign out` ends the session and clears the cookie. Both work in services, apis and tests; in a page they are **E205**. Check passwords first with [`checkPassword`](/reference/builtins#hashpassword-p-and-checkpassword-p-hash). See [Sign-in and roles](/guide/auth).
+
+In a test, `sign in` makes the rest of the test act as that user, for direct api calls and for `request`.
+
 ## `go to`
 
 ```cluub

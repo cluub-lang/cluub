@@ -76,11 +76,11 @@ A store saved to JSON writes a temporary file and renames it over the real one, 
 
 Here is what Cluub 0.1 does **not** do, and what to do instead.
 
-### No authentication, sessions or roles
+### No single sign-on or page guards yet
 
-Every api route is public. There is no login, session cookie, token check or `for role "admin"` (auth is on the [roadmap](/reference/roadmap)).
+Cluub has password sign-in, signed session cookies and role guards on apis ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no OAuth / SSO, no password reset flow and no guard on pages yet.
 
-**Mitigation:** only deploy apps that are fine being public, or put authentication in front of the whole app: HTTP basic auth or an SSO proxy (oauth2-proxy, Cloudflare Access, a VPN) in your reverse proxy. Apis can't read cookies or headers today, so don't try to build password checks in Cluub code.
+**Mitigation:** guard every api route that returns private data. For SSO, put a proxy such as oauth2-proxy or Cloudflare Access in front of the app. Rate-limit the login route in your proxy.
 
 ### No rate limiting
 

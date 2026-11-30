@@ -47,6 +47,26 @@ api Name at "/base/path"
 | `-> type` | Documents the response type. | No | none |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |
 
+## Guards: `for signed in`, `for role`
+
+Put a guard on a whole api or on one route:
+
+```text
+api AdminApi at "/api/admin" for role "admin"
+  get stats at "/" ...
+
+api NoteApi at "/api/notes"
+  get mine at "/" for signed in
+  delete remove at "/{id}" for role ["admin", "editor"]
+```
+
+| Guard | Lets through | Otherwise |
+|---|---|---|
+| `for signed in` | any signed-in user | **401** `unauthorized`: `Please sign in first.` |
+| `for role EXPR` | a signed-in user whose role is the text, or one of the list | **401** when nobody is signed in, **403** `forbidden`: `You don't have permission to do this.` |
+
+Guards run before the inputs are checked. An api guard and a route guard both apply. Generated tests check that guarded routes answer 401 without a session. Guards are only for your own api routes, not `client` routes. See [Sign-in and roles](/guide/auth).
+
 ## Behaviour
 
 ### Parameters

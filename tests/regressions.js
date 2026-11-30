@@ -8,6 +8,45 @@ import { createAI } from '../runtime/ai.js';
 
 const MODEL = 'model Item\n  title: text, required\n  qty: number = 1\n\nstore Items holds Item\n';
 
+const AUTH_APP = `model Account
+  email: email, required
+  passwordHash: text
+  role: text = "user"
+
+store Accounts holds Account
+
+service AuthService
+  uses Accounts
+  action register(email: email, password: text) -> Account
+    let account = Accounts.add(Account(email: email, passwordHash: hashPassword(password)))
+    sign in account
+    return account
+  action login(email: email, password: text) -> Account
+    let found = Accounts.where(a => a.email is email).first
+    require found is not nothing, "Wrong email or password"
+    require checkPassword(password, found.passwordHash), "Wrong email or password"
+    sign in found
+    return found
+  action me() -> text
+    return user.id
+
+api AuthApi at "/api/auth"
+  uses AuthService
+  post register at "/register" with email: email, password: text
+    return AuthService.register(email, password)
+  post login at "/login" with email: email, password: text
+    return AuthService.login(email, password)
+  post logout at "/logout"
+    sign out
+  get me at "/me" for signed in
+    return AuthService.me()
+
+api AdminApi at "/api/admin" for role "admin"
+  uses AuthService
+  get stats at "/"
+    return 1
+`;
+
 const programs = {
   'store count() and list .count()': `${MODEL}
 service ItemService
@@ -249,6 +288,35 @@ test "typed results"
   expect ContactService.one("x").email has "@"
   expect ContactService.many("x").count is 1
 `,
+  'auth: passwords, sign in, sign out and guards': AUTH_APP + `
+test "guards follow the session"
+  let before = request get "/api/auth/me"
+  expect before.status is 401
+  request post "/api/auth/register" with {email: "ada@example.com", password: "correct horse"}
+  let me = request get "/api/auth/me"
+  expect me.status is 200
+  expect me.body is "1"
+  let admin = request get "/api/admin"
+  expect admin.status is 403
+  request post "/api/auth/logout"
+  let after = request get "/api/auth/me"
+  expect after.status is 401
+  let wrong = request post "/api/auth/login" with {email: "ada@example.com", password: "nope"}
+  expect wrong.status is 400
+  let right = request post "/api/auth/login" with {email: "ada@example.com", password: "correct horse"}
+  expect right.status is 200
+
+test "sign in inside a test"
+  let boss = Accounts.add(Account(email: "boss@example.com", role: "admin"))
+  expect AdminApi.stats() fails with "sign in"
+  sign in boss
+  expect AdminApi.stats() is 1
+
+test "passwords"
+  let hash = hashPassword("s3cret")
+  expect checkPassword("s3cret", hash)
+  expect not checkPassword("other", hash)
+`,
   'generated button test survives navigation': `page Home at "/"
   action next()
     go to "/other"
@@ -290,6 +358,8 @@ page Home at "/"
   'E121: client with no address and no import': ['E121', 'client Text\n  extern slugify(value: text) -> text\n'],
   'E105: extern from an unknown import': ['E105', 'client Text\n  import slugify from npm "slugify"\n  extern kebab(value: text) -> text from lodash\n'],
   'E108: extern called with the wrong arguments': ['E108', 'client Text\n  import slugify from npm "slugify"\n  extern slugify(value: text) -> text\n\nservice S\n  uses Text\n  action a() -> text\n    return Text.slugify("a", "b")\n'],
+  'E205: sign in on a page': ['E205', 'page Home at "/"\n  action go()\n    sign out\n  view\n    text "x"\n'],
+  'E205: user in a page': ['E205', 'page Home at "/"\n  view\n    text "{user.id}"\n'],
   'E203: uses inside a component': ['E203', 'component Card\n  uses Something\n  view\n    text "x"\n'],
   'W107: layout without slot': ['W107', 'layout Main\n  view\n    header\n      text "x"\n'],
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
@@ -439,6 +509,34 @@ test "npm functions"
     const at = res.results[0]?.error?.at;
     at === 'services/order-service.clb:4' ? ok('runtime errors name the .clb line') : bad('runtime errors name the .clb line', `at=${at}`);
   }
+  // Auth over HTTP: HttpOnly signed cookie, tampering rejected, production needs CLUUB_SECRET.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-auth-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': AUTH_APP }).server);
+    let refused = '';
+    try { await startServer({ root: dir, dist, port: 0, quiet: true }); } catch (e) { refused = e.message; }
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'k'.repeat(40)}\n`);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    try {
+      const reg = await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse' }) });
+      const setCookie = reg.headers.get('set-cookie') || '';
+      const cookie = setCookie.split(';')[0];
+      const me = await fetch(`${base}/api/auth/me`, { headers: { cookie } });
+      const [body, sig] = cookie.slice('cluub_session='.length).split('.');
+      const forged = Buffer.from(JSON.stringify({ id: '1', role: 'admin', exp: Date.now() + 1e9 })).toString('base64url');
+      const tampered = await fetch(`${base}/api/admin`, { headers: { cookie: `cluub_session=${forged}.${sig}` } });
+      const out = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+      const good = refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
+        && tampered.status === 401 && /Max-Age=0/.test(out.headers.get('set-cookie') || '');
+      good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required', JSON.stringify({ refused, setCookie, me: me.status, tampered: tampered.status }));
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
@@ -484,7 +582,9 @@ test "npm functions"
     const check = async (src) => {
       fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
       const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
-      try { return await (await fetch(`http://127.0.0.1:${srv.server.address().port}/health`)).json(); } finally { await srv.close(); }
+      // fetch may hold a pooled socket from an earlier test's server on the same port: retry once on a reset.
+      const get = () => fetch(`http://127.0.0.1:${srv.server.address().port}/health`);
+      try { return await (await get().catch(get)).json(); } finally { await srv.close(); }
     };
     const a = await check('service S\n  action a() -> text\n    return "x"\n');
     const b = await check('service S\n  action a() -> text\n    return "mine"\n\napi H at "/health"\n  uses S\n  get one at "/"\n    return S.a()\n');

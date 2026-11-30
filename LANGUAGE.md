@@ -118,6 +118,15 @@ api OrderApi at "/api/orders"
 Parameters come from the path, the query string (get/delete) or the JSON body (post/put/patch),
 are type-checked automatically, and missing or invalid values return 400 with a clear message.
 
+### Sign-in and roles
+```
+let ok = checkPassword(password, account.passwordHash)   # hashPassword(p) to store one
+sign in account                  # session cookie (signed with CLUUB_SECRET); `sign out` ends it
+user.id, user.role               # the signed-in user or nothing (services and apis only, E205 in the UI)
+api AdminApi at "/api/admin" for role "admin"      # 401 without a session, 403 with another role
+  get mine at "/mine" for signed in
+```
+
 ### page (UI)
 ```
 page Orders at "/orders"
