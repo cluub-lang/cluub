@@ -97,7 +97,7 @@ Knowing what happens on each request and each click explains these numbers.
 1. **Page state is a proxy.** Assigning `todos = TodoApi.list()` schedules a re-render on the next microtask. Several assignments in one action produce one render.
 2. **After every action**, the runtime renders again, whether the action succeeded or failed (a failure shows a toast).
 3. **Rendering rebuilds the page's whole virtual tree** by calling `view()`, then patches the real DOM **by position**: same tag, same position means the element is reused and only changed attributes and text are updated. There are no keys, so inserting an item at the top of a 500-item list updates all 500 rows instead of inserting one.
-4. **Every api call is a real HTTP request**, awaited automatically. The common pattern of "change, then reload the list" costs two round trips per click.
+4. **Api calls are HTTP requests**, awaited automatically. GET calls started at the same moment (a page whose `when loaded` loads three lists) travel together as one `POST /_cluub/batch` (up to 20 per batch), so they cost one round trip; each still counts toward `rateLimit` and gets the app's `timeout`. A route that streams, redirects or signs someone in is fetched on its own instead (a streaming GET route then runs twice, so prefer `post` for `stream ai` routes). Changes (`post`, `put`, `patch`, `delete`) are never batched, so the common pattern of "change, then reload the list" costs two round trips per click.
 
 ## Tips
 

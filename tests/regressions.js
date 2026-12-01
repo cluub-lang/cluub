@@ -2823,6 +2823,43 @@ page Keys at "/account/admin/keys" inside Admin
     void out; void http;
     Object.values(res).every((v) => v === true) ? ok('observability: JSON logs, /ready, /metrics with a token, OTLP traces, graceful shutdown') : bad('observability: JSON logs, /ready, /metrics with a token, OTLP traces, graceful shutdown', JSON.stringify(res));
   }
+  // Batching: the browser's request() sends GET api calls made together as one POST /_cluub/batch; the
+  // server answers each, says `again` for streams, and refuses bad batches.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-batch-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const src = 'service S\n  action one() -> number\n    return 1\n  action talk() -> text\n    return stream ai "hi"\n\napi A at "/api/a"\n  uses S\n  get one at "/one"\n    return S.one()\n  get two at "/two"\n    return 2\n  get talk at "/talk"\n    return S.talk()\n';
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), 'OLLAMA_HOST=http://127.0.0.1:9\n'); // never a real local Ollama
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    const res = {};
+    const err = console.error; console.error = () => {}; // the failing stream is logged on purpose
+    try {
+      const post = (body) => httpFetch(`${base}/_cluub/batch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const b = await (await post({ requests: [{ url: '/api/a/one' }, { url: '/api/a/two?x=1' }, { url: '/api/a/talk' }, { url: '/api/a/nope' }] })).json();
+      res.server = b.responses[0].body === 1 && b.responses[1].body === 2 && b.responses[2].again === true && b.responses[3].again === true;
+      res.refuses = (await post({ requests: [] })).status === 400 && (await post({ requests: Array.from({ length: 21 }, () => ({ url: '/api/a/one' })) })).status === 400 && (await post({ requests: [{ url: '//evil.example/x' }] })).status === 400;
+      // The browser side, from the boot.js that cluub build writes, with a fake fetch.
+      const main = fsm.readFileSync(new URL('../cli/main.js', import.meta.url), 'utf8');
+      const boot = main.slice(main.indexOf('const csrf = '), main.indexOf('// Live updates (pages with'));
+      const calls = [];
+      const fakeFetch = async (url, init) => { calls.push({ url, init }); return httpFetch(base + url, init); };
+      const mk = new Function('fetch', 'document', boot.replace(/\\`/g, '`').replace(/\\\$/g, '$') + '\nreturn request;');
+      const request = mk(fakeFetch, { cookie: '' });
+      // talk streams (no AI provider here, so it fails), so it is asked for on its own.
+      const [one, two, talk] = await Promise.all([request('GET', '/api/a/one'), request('GET', '/api/a/two'), request('GET', '/api/a/talk')]);
+      const alone = await request('GET', '/api/a/one');
+      res.client = one.body === 1 && two.body === 2 && talk.status >= 200 && alone.body === 1
+        && calls[0].url === '/_cluub/batch' && calls.filter((c) => c.url === '/_cluub/batch').length === 1 && calls.some((c) => c.url === '/api/a/talk') && calls.at(-1).url === '/api/a/one';
+    } catch (e) { res.error = e.message; }
+    finally { console.error = err; await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    Object.values(res).every((v) => v === true) ? ok('batching: GET calls made together go in one request') : bad('batching: GET calls made together go in one request', JSON.stringify(res));
+  }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
   // node:sqlite needs Node 22.13+; older Nodes (still supported for everything else) skip this case.
   if (!(await import('node:sqlite').then(() => true, () => false))) ok('sqlite store: skipped (needs Node 22.13+)');

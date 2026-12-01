@@ -218,6 +218,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const CSP = "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const MAX_BODY = 1_000_000; // bytes
 const CSRF_PATH = '/_cluub/csrf';
+const BATCH_PATH = '/_cluub/batch';
 
 // Load generated npm imports (codegen's npmModule) for tests: written under node_modules so
 // bare package names resolve from the project, like dist/npm.mjs does for the server.
@@ -294,7 +295,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 503, timedOut: true, body: { error: { code: 'timeout', message: 'The server took too long to answer. Please try again.' } } }), timeout); timer.unref?.(); });
     return Promise.race([work, late]).finally(() => clearTimeout(timer));
   };
-  const isApiPath = (p) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || backend.routes.some((r) => r.re.test(p));
+  const isApiPath = (p) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || p === BATCH_PATH || backend.routes.some((r) => r.re.test(p));
   // The route a request matched, as a pattern, so metrics and traces never hold ids or other values.
   const routeOf = (p, method) => backend.routes.find((r) => r.method === method && r.re.test(p))?.path
     || backend.routes.find((r) => r.re.test(p))?.path
@@ -371,6 +372,35 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       }
     }
 
+    // Batches: {"requests": [{"url": "/api/a"}, ...]} -> {"responses": [{status, body} | {again: true}]}. Only GET
+    // api routes, at most 20; each counts toward rateLimit and has the app's timeout. A route that streams or
+    // redirects answers {again: true}, and the page asks for it on its own.
+    if (cleanPath === BATCH_PATH && req.method === 'POST') {
+      const buf = await readBody(req, MAX_BODY);
+      if (!buf) { tooLarge(req, res, 'Request body is larger than 1 MB.'); return; }
+      let list;
+      try { list = JSON.parse(buf.toString('utf8')).requests; } catch { list = null; }
+      if (!Array.isArray(list) || !list.length || list.length > 20 || !list.every((x) => typeof x?.url === 'string' && x.url.startsWith('/') && !x.url.startsWith('//'))) {
+        send(res, 400, { error: { code: 'bad_batch', message: 'Send {"requests": [{"url": "/api/..."}]} with 1 to 20 GET requests.' } }); return;
+      }
+      const ip = clientIp(req, trustProxy);
+      const proto = secure ? 'https' : 'http';
+      const ctx0 = ctxFromHeaders(req.headers);
+      const responses = await Promise.all(list.map(async ({ url: u }) => {
+        let p;
+        try { p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return { status: 400, body: { error: { code: 'bad_url', message: 'The request address is not valid.' } } }; }
+        if (!backend.routes.some((r) => r.method === 'GET' && !r.oauth && r.re.test(p)) && p !== ME_PATH) return { again: true };
+        const wait = rateLimit ? requestLimits.take(ip, rateLimit) : 0;
+        if (wait) return { status: 429, body: { error: tooMany('Too many requests', wait).toJSON() } };
+        const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto });
+        if (r.stream || r.redirect || r.session !== undefined || r.cookies?.length) return { again: true };
+        if (pretty) console.log(`${color(r.status)}GET ${p} ${r.status}${c('0')} ${c('2')}(batch)${c('0')}`);
+        return { status: r.status, body: r.body };
+      }));
+      res.setHeader('cache-control', 'no-store');
+      send(res, 200, { responses });
+      return;
+    }
     // Uploads: the raw file is the body; its name travels in x-file-name.
     if (cleanPath === UPLOAD_PATH && req.method === 'POST') {
       const wait = rateLimit ? requestLimits.take(clientIp(req, trustProxy), rateLimit) : 0;

@@ -156,7 +156,34 @@ import program from '/_cluub/app.client.js';
 // Requests that change something carry the CSRF token from the cluub_csrf cookie (the server checks it
 // for signed-in visitors). A first request without the cookie gets one with its 403, and is sent again.
 const csrf = () => /(?:^|;\\s*)cluub_csrf=([^;]+)/.exec(document.cookie)?.[1] || '';
-const request = async (method, url, body, extra = {}, retry = true) => {
+// GET api calls started at the same moment (a page loading its data) travel together in one
+// POST /_cluub/batch, 20 at most per batch; a single call, or anything the server can't batch (a stream),
+// goes on its own. Calls with different extra headers (an end user's AI key) are batched apart.
+let queue = null;
+const single = (it) => request('GET', it.url, null, it.extra, true, false).then(it.resolve, it.reject);
+async function sendBatch(items) {
+  if (items.length === 1) return single(items[0]);
+  try {
+    const res = await fetch('/_cluub/batch', { method: 'POST', headers: { ...items[0].extra, 'x-cluub-csrf': csrf(), 'content-type': 'application/json' }, body: JSON.stringify({ requests: items.map((i) => ({ url: i.url })) }) });
+    if (!res.ok) throw new Error(String(res.status));
+    const { responses } = await res.json();
+    items.forEach((it, n) => { const r = responses[n]; if (!r || r.again) single(it); else it.resolve({ status: r.status, body: r.body }); });
+  } catch { items.forEach(single); }
+}
+const batched = (url, extra) => new Promise((resolve, reject) => {
+  if (!queue) {
+    queue = [];
+    setTimeout(() => {
+      const items = queue; queue = null;
+      const groups = new Map();
+      for (const it of items) { const k = JSON.stringify(it.extra); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+      for (const g of groups.values()) for (let i = 0; i < g.length; i += 20) sendBatch(g.slice(i, i + 20));
+    }, 0);
+  }
+  queue.push({ url, extra, resolve, reject });
+});
+const request = async (method, url, body, extra = {}, retry = true, batch = true) => {
+  if (method === 'GET' && batch && url.startsWith('/') && !url.startsWith('/_cluub/')) return batched(url, extra);
   const token = method === 'GET' ? {} : { 'x-cluub-csrf': csrf() };
   const res = method === 'UPLOAD'
     ? await fetch(url, { method: 'POST', headers: { ...extra, ...token, 'content-type': body.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(body.name) }, body: body.bytes })
