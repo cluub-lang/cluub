@@ -1590,7 +1590,7 @@ test "npm functions"
       && res.sql === '(COALESCE(status = ?, 0) AND (NOT COALESCE(rush = ?, 0)))' && res.sqlLoose === '1'
       && res.listSql.sql === 'WHERE COALESCE(status = ?, 0) ORDER BY (total IS NULL), total DESC, seq LIMIT 2 OFFSET 1' && !res.listSql.sort && !res.listSql.slice && !res.listSql.filter
       && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
-      && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
+      && res.sqlite === expected && res.sqliteIdx === 'Orders__item,Orders__note,Orders__rush,Orders__status,Orders__status_total,Orders__total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)))
       && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup) && /__status,.*__status_total,.*__u_email/.test(res.mysqlIdx) && /__status/.test(res.mysqlPlan) && /email already exists/.test(res.mysqlRace)))
       && (!process.env.CLUUB_TEST_MONGO_URL || (res.mongo === expected && /__status,.*__status_total,.*__u_email/.test(res.mongoIdx) && /email already exists/.test(res.mongoDup)));
@@ -1806,6 +1806,29 @@ service Writer
     res.userKeyNotCached = seen.length === 2;
     res.warning = compile({ 'main.clb': 'app A\n  aiCache "forever"\n' }).diagnostics.some((d) => d.code === 'W108');
     Object.values(res).every(Boolean) ? ok('AI: parallel independent ask ai, aiCache, aiFast routing') : bad('AI: parallel independent ask ai, aiCache, aiFast routing', JSON.stringify({ res, most, seen }));
+  }
+  // Automatic indexes: equality and sort fields of where/list, not fields already indexed, not lists;
+  // `autoIndexes "off"` turns them off.
+  {
+    const app = (setting) => `${setting}model Order
+  status: text
+  total: number
+  tags: list of text
+  email: email
+
+store Orders holds Order saved in sqlite "a.db"
+  unique on email
+
+service OrderService
+  uses Orders
+  action open(e: email) -> list of Order
+    return Orders.where(o => o.status is "open" and o.email is e and o.tags has "x")
+  action page() -> list of Order
+    return Orders.list(where: o => o.total > 5, sortBy: o => o.total, take: 10)
+`;
+    const on = compile({ 'main.clb': app('') }).server, off = compile({ 'main.clb': app('app A\n  autoIndexes "off"\n\n') }).server;
+    const good = /indexes: \[\["status"\],\["total"\]\], autoIndexes: \["status","total"\]/.test(on) && !/autoIndexes: \[/.test(off) && /stores\.Orders = \{[^\n]*unique/.test(off) && !/\["email"\]\]/.test(on);
+    good ? ok('automatic indexes from where and list') : bad('automatic indexes from where and list', on.match(/stores\.Orders = .*/)?.[0]);
   }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.

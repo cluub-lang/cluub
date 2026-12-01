@@ -30,8 +30,49 @@ function usesAny(e, names) {
   return walk(e);
 }
 
+// Automatic indexes: for each store, the fields the code looks rows up by (`where` / `list` conditions of the
+// form `x.field is value` or `x.field one of [...]`, joined with `and`) and sorts by (`sortBy: o => o.field`).
+// A field already first in an `index on` or `unique on` needs none. `autoIndexes "off"` in the app turns this off.
+const INDEXABLE_TYPES = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
+export function autoIndexes(decls) {
+  const app = decls.find((d) => d.kind === 'App');
+  const off = app?.settings?.autoIndexes;
+  if (off?.kind === 'Str' && off.parts.map((p) => p.text ?? '').join('').trim().toLowerCase() === 'off') return new Map();
+  const found = new Map();
+  const add = (store, f) => { if (!found.has(store)) found.set(store, new Set()); found.get(store).add(f); };
+  const fieldOf = (e, p) => (e?.kind === 'Member' && e.obj.kind === 'Name' && e.obj.name === p ? e.prop : null);
+  const eqFields = (e, p, out) => {
+    if (!e) return out;
+    if (e.kind === 'Binary' && e.op === 'and') { eqFields(e.left, p, out); eqFields(e.right, p, out); }
+    else if (e.kind === 'Binary' && (e.op === 'is' || e.op === 'oneOf')) { const f = fieldOf(e.left, p); if (f) out.push(f); }
+    return out;
+  };
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.kind === 'Call' && n.callee?.kind === 'Member' && ['where', 'list'].includes(n.callee.prop) && n.callee.obj?.ref?.decl?.kind === 'Store') {
+      const store = n.callee.obj.ref.decl.name;
+      const args = n.resolved?.filled || [];
+      const w = args[0]?.value, sb = n.callee.prop === 'list' ? args[1]?.value : null;
+      if (w?.kind === 'Lambda' && w.params.length === 1) for (const f of eqFields(w.body, w.params[0], [])) add(store, f);
+      if (sb?.kind === 'Lambda' && sb.params.length === 1) { const f = fieldOf(sb.body, sb.params[0]); if (f) add(store, f); }
+    }
+    for (const [k, v] of Object.entries(n)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v);
+    if (n.resolved?.filled) walk(n.resolved.filled.map((a) => a?.value));
+  };
+  walk(decls.filter((d) => d.kind !== 'Store'));
+  const out = new Map();
+  for (const d of decls.filter((x) => x.kind === 'Store')) {
+    const model = decls.find((x) => x.kind === 'Model' && x.name === d.holds);
+    const covered = new Set([...(d.indexes || []).map((ix) => ix[0]?.name), ...(d.unique || []).map((f) => f.name), 'id']);
+    const fields = [...(found.get(d.name) || [])].filter((f) => !covered.has(f) && INDEXABLE_TYPES.includes(model?.fields.find((x) => x.name === f)?.type?.name));
+    if (fields.length) out.set(d.name, fields);
+  }
+  return out;
+}
+
 class Gen {
-  constructor(decls) { this.decls = decls; }
+  constructor(decls) { this.decls = decls; this.autoIdx = autoIndexes(decls); }
 
   // ---------- expressions ----------
   expr(e, cx) {
@@ -289,7 +330,7 @@ class Gen {
     out += 'const models = {};\nconst stores = {};\nconst clients = {};\nconst services = {};\nconst apis = [];\nconst tests = [];\n\n';
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
-      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}${d.indexes?.length ? `, indexes: ${S(d.indexes.map((ix) => ix.map((f) => f.name)))}` : ''}${d.unique?.length ? `, unique: ${S(d.unique.map((f) => f.name))}` : ''}${d.seed?.length ? `, seed: () => [${d.seed.map((x) => this.expr(x, { mode: 'store' })).join(', ')}]` : ''}};\n`;
+      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}${d.indexes?.length || this.autoIdx.has(d.name) ? `, indexes: ${S([...(d.indexes || []).map((ix) => ix.map((f) => f.name)), ...(this.autoIdx.get(d.name) || []).map((f) => [f])])}` : ''}${this.autoIdx.has(d.name) ? `, autoIndexes: ${S(this.autoIdx.get(d.name))}` : ''}${d.unique?.length ? `, unique: ${S(d.unique.map((f) => f.name))}` : ''}${d.seed?.length ? `, seed: () => [${d.seed.map((x) => this.expr(x, { mode: 'store' })).join(', ')}]` : ''}};\n`;
       if (d.kind === 'Client') out += this.client(d);
       if (d.kind === 'Service') out += this.service(d);
       if (d.kind === 'Api') out += this.api(d);

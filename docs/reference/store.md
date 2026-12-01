@@ -182,6 +182,10 @@ service OrderService
 * **`unique on email`** refuses `add` or `update` when another item already has that value (empty and missing values don't count): `Order with this email already exists` (409). SQLite and PostgreSQL also back it with a unique index, so two requests at the same moment can't both win. In SQLite, PostgreSQL and MongoDB, adding `unique on` to a store whose saved data already has duplicates stops startup with a message naming the field; JSON stores load such data as it is and only check new changes.
 * Fields must be in the model (**E109**) and hold one value: text, number, bool, email, url, date or id (**E126**).
 
+### Automatic indexes
+
+The compiler sees every query in the app, so it also adds the indexes they need. For each store, a field the code looks rows up by (`o.status is ...` or `o.status is one of [...]` in a `where` or a `list(where: ...)`, joined with `and`) or sorts by (`list(sortBy: o => o.total)`) gets its own index, named like a hand-written one (`Orders__status`), unless an `index on` or `unique on` already starts with that field. Fields of other types (lists, models, files) are skipped. They are created when the server starts, like `index on`; in PostgreSQL with `CREATE INDEX CONCURRENTLY`, so a big table keeps taking writes while it is built. Write `index on` yourself for combined indexes (`index on status, total`) and range conditions. `autoIndexes "off"` in `app.clb` turns automatic indexes off. JSON and memory stores have no indexes.
+
 ## Sorting and paging
 
 `list` filters, sorts and pages in one call; in SQLite, PostgreSQL, MySQL and MongoDB it runs in the database when it can:

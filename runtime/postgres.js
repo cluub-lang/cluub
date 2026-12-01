@@ -282,7 +282,9 @@ export class PgStore extends MemoryStore {
       if (name.length > 63) name = `${name.slice(0, 50)}_${crypto.createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
       const cols = fields.map((f) => `(${this.col(f, fieldKind(this.M, f))})`).join(', ');
       const first = this.col(fields[0], fieldKind(this.M, fields[0]));
-      try { await this.db.query(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS "${name}" ON ${this.t} (${cols})${unique ? ` WHERE ${first} IS NOT NULL AND ${first}::text <> ''` : ''}`); }
+      // An automatic index (from the queries in the code) is built CONCURRENTLY, so a big table keeps taking writes.
+      const auto = !unique && fields.length === 1 && (this.spec.autoIndexes || []).includes(fields[0]);
+      try { await this.db.query(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX ${auto ? 'CONCURRENTLY ' : ''}IF NOT EXISTS "${name}" ON ${this.t} (${cols})${unique ? ` WHERE ${first} IS NOT NULL AND ${first}::text <> ''` : ''}`); }
       catch (e) { throw new Error(`Could not add \`${unique ? 'unique' : 'index'} on ${fields.join(', ')}\` to table ${this.name}: ${e.code === '23505' ? `some saved ${this.label()} items share the same ${fields[0]}. Fix those rows first` : e.message}.`); }
     };
     for (const fields of this.spec.indexes || []) await ix(fields, false);

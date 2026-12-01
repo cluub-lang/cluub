@@ -41,6 +41,7 @@ Each setting is a name followed by a value on one line. `app Name` with no setti
 | `files "private"` | Who can open uploaded files. `"public"`: anyone with the address. `"private"`: only through an address the server handed out, within one hour, by the same user ([Uploaded files](/guide/deployment#uploaded-files)). | No | `"public"` |
 | `aiFast "claude:claude-haiku-5-5"` | A cheaper, faster model for simple questions (`as one of`, `as bool`, `as number`) and `using "fast"` ([ask ai](/reference/ask-ai#a-fast-model-for-simple-questions-aifast)). | No | none |
 | `aiCache "1 hour"` | Answer the same AI question from memory for this long ([ask ai](/reference/ask-ai#caching-repeated-questions-aicache)). | No | no cache |
+| `autoIndexes "off"` | Turn off the [automatic indexes](/reference/store#automatic-indexes) made from the queries in the code. | No | `"on"` |
 | `aiBudget "2000 per day"` | `ask ai` and `stream ai` calls allowed for the whole app. Calls paid with an end user's own key (`aiKeys "user"` or `"either"`) don't count. | No | no limit |
 
 No other settings exist. Any other name, or a badly written value for `aiKeys`, a limit, `maxUpload`, `timeout`, `cors`, `files` or `aiCache`, gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
@@ -103,7 +104,7 @@ The model comes from the `:model` part if given, else `aiModel` (when the provid
 | [E105](/reference/errors#e105) | `I don't know what "claude" is.` | Quote text values: `ai "claude"`. |
 | [E301](/reference/errors#e301) | `An app belongs in the "project root (app.clb)" folder, but "ShopApp" is in config/app.clb.` | Move it to `app.clb` at the root. |
 | [E401](/reference/errors#e401) | `This looks like a secret key written directly in the code.` | Put the key in `.env`. |
-| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `loginLimit`, `maxUpload`, `timeout`, `cors`, `files`, `aiFast`, `aiCache`, `theme`. |
+| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `loginLimit`, `maxUpload`, `timeout`, `cors`, `files`, `aiFast`, `aiCache`, `autoIndexes`, `theme`. |
 
 ## Examples
 

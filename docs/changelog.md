@@ -20,6 +20,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - A [language specification](/reference/specification) page: what is normative, conformance, stability levels and the deprecation policy. Deprecated forms get warning W109, and `cluub migrate` rewrites them (Cluub 0.1 has none yet).
 - Supply chain: a `Release` workflow publishes both packages with npm provenance, `scripts/sbom.mjs` writes a CycloneDX SBOM per package (attached to each GitHub release), and a [threat model](/guide/threat-model) page.
 - AI: consecutive `let x = ask ai ...` lines that don't use each other's results run at the same time; `aiCache "1 hour"` answers repeated questions from memory; `aiFast` sends simple questions (`as one of`, `as bool`, `as number`, `using "fast"`) to a cheaper model.
+- Automatic indexes: every field the code looks rows up by or sorts by gets a database index (PostgreSQL builds them concurrently). `autoIndexes "off"` turns them off.
 
 ### Fixed
 
