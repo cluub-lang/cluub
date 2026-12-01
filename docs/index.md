@@ -33,7 +33,7 @@ features:
     details: Every error has a code, an exact location and a fix. "Did you mean heading?" "Pages talk to the backend only through an api."
   - icon: 🔋
     title: Batteries included
-    details: "Sign-in (passwords, Google, GitHub, Microsoft, Okta), SQLite, PostgreSQL, MySQL and MongoDB with transactions and backups, a UI kit (tables, modals, tabs, charts), file uploads, email, live updates, themes and scoped component styles, and Docker, all without a single dependency."
+    details: "Sign-in (passwords, Google, GitHub, Microsoft, Okta, SAML), SQLite, PostgreSQL, MySQL and MongoDB with transactions and backups, a UI kit (tables, modals, tabs, charts), file uploads, email, live updates, themes and scoped component styles, and Docker, all without a single dependency."
   - icon: ⚡
     title: Tiny and fast
     details: Zero dependencies in Cluub and in what it generates. A project compiles in a few milliseconds to plain JavaScript that runs in any browser and in Node.

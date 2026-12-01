@@ -661,6 +661,14 @@ test "a google profile signs in and is remembered"
   sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
   expect Accounts.count() is 1
 `,
+  'oauth: sign in with saml in tests': OAUTH_APP.replace('oauth google at "/google"', 'oauth saml at "/saml"').replace('AuthService.withGoogle(profile.id, profile.email, profile.name)', 'AuthService.withGoogle(profile.id, profile.email, profile.attributes.department)') + `
+test "a SAML profile signs in, with its attributes"
+  sign in with saml as {id: "ada@contoso.com", email: "ada@contoso.com", name: "Ada", attributes: {department: "Ops"}}
+  let me = request get "/api/auth/me"
+  expect me.status is 200
+  expect Accounts.all().first.name is "Ops"
+  expect Accounts.all().first.googleId is "ada@contoso.com"
+`,
   'unique on email: a second item with the same value is refused': QUERY_APP('') + `
 test "unique email"
   Orders.add(Order(item: "a", email: "ada@example.com"))
@@ -1265,6 +1273,9 @@ page Home at "/"
   'W108: unknown app setting': ['W108', 'app Shop\n  prot 3000\n'],
   'E301 hint uses kebab-case file names': ['E301', 'service OrderHistory\n  action a() -> text\n    return "x"\n', 'services/order-history.clb'],
   'E102: app name must be PascalCase': ['E102', 'app my_shop\n'],
+  'E115: a route on the SAML callback path': ['E115', 'api A at "/a"\n  post other at "/saml/callback"\n    return\n  oauth saml at "/saml"\n    return\n'],
+  'E115: a route on the SAML metadata path': ['E115', 'api A at "/a"\n  get other at "/saml/metadata"\n    return\n  oauth saml at "/saml"\n    return\n'],
+  'E125: a misspelled saml provider': ['E125', 'api A at "/a"\n  oauth sml at "/s"\n    return\n'],
   'E115: two routes with the same method and path': ['E115', `service S
   action a() -> text
     return "a"
@@ -1483,6 +1494,139 @@ test "npm functions"
       const good = refused.includes('CLUUB_URL') && r.status === 302 && loc.hostname === 'accounts.google.com'
         && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && r.headers.getSetCookie().some((x) => /^cluub_oauth=.+HttpOnly/.test(x));
       good ? ok('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production') : bad('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production', JSON.stringify({ refused, status: r.status, loc: String(loc) }));
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // SAML: a real signed response recorded from a throwaway local Keycloak realm (tests/fixtures/saml-keycloak.json),
+  // read with a fixed clock, and every classic attack on it refused with a clear message.
+  {
+    const fsm = await import('node:fs'), cryptom = await import('node:crypto');
+    const { readResponse, idpKeys, parseXml, excC14n } = await import('../runtime/saml.js');
+    const fx = JSON.parse(fsm.readFileSync(new URL('./fixtures/saml-keycloak.json', import.meta.url), 'utf8'));
+    const keys = idpKeys(fx.cert);
+    const xmlOf = (rec) => Buffer.from(rec.SAMLResponse, 'base64').toString('utf8');
+    const A = fx.assertionSigned, B = fx.responseSigned;
+    const sp = (rec, over = {}) => ({ acsUrl: fx.acsUrl, spEntityId: fx.spEntityId, idpEntityId: fx.idpEntityId, keys, requestId: rec.requestId, now: Date.parse(rec.issued) + 5000, ...over });
+    const why = (xml, opts, seen) => { try { readResponse(xml, opts, seen); return 'accepted'; } catch (e) { return e.message; } };
+    const res = {};
+    const xa = xmlOf(A), xb = xmlOf(B);
+    const pa = readResponse(xa, sp(A)), pb = readResponse(xb, sp(B));
+    res.reads = pa.provider === 'saml' && pa.id === 'ada@example.test' && pa.email === 'ada@example.test' && pa.name === 'Ada Lovelace'
+      && pa.attributes.firstName === 'Ada' && pa.attributes.Role === 'manage-account-links' && pb.id === 'ada@example.test';
+    res.pem = readResponse(xa, sp(A, { keys: idpKeys(`-----BEGIN CERTIFICATE-----\n${fx.cert.match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----`) })).id === 'ada@example.test';
+    const assertionOf = (xml) => xml.slice(xml.indexOf('<saml:Assertion'), xml.indexOf('</saml:Assertion>') + '</saml:Assertion>'.length);
+    const signedA = assertionOf(xa);
+    const evil = signedA.replace(/<dsig:Signature[\s\S]*?<\/dsig:Signature>/, '').replace(/ID="[^"]+"/, 'ID="_evil"').replace(/>ada@example.test</g, '>admin@example.test<');
+    const cases = {
+      nameId: [xa.replace('>ada@example.test</saml:NameID>', '>admin@example.test</saml:NameID>'), sp(A), /changed after it was signed/],
+      attribute: [xa.replace('>Lovelace<', '>Byron<'), sp(A), /changed after it was signed/],
+      responseSignedNameId: [xb.replace('>ada@example.test</saml:NameID>', '>admin@example.test</saml:NameID>'), sp(B), /Response was changed after it was signed/],
+      secondAssertion: [xa.replace(signedA, evil + signedA), sp(A), /exactly one Assertion/],
+      signedMoved: [xa.replace(signedA, evil).replace('<samlp:Status>', `<samlp:Extensions>${signedA}</samlp:Extensions><samlp:Status>`), sp(A), /exactly one Assertion/],
+      sameId: [xa.replace(signedA, evil.replace('ID="_evil"', `ID="${/ID="([^"]+)"/.exec(signedA)[1]}"`)).replace('<samlp:Status>', `<samlp:Extensions><x:Wrap xmlns:x="urn:x">${signedA}</x:Wrap></samlp:Extensions><samlp:Status>`), sp(A), /same ID|exactly one Assertion/],
+      signatureOnEvil: [xa.replace(signedA, signedA.replace(/>ada@example.test</g, '>admin@example.test<')), sp(A), /changed after it was signed/],
+      audience: [xa, sp(A, { spEntityId: 'https://other.example.com/saml/metadata' }), /meant for another app/],
+      expired: [xa, sp(A, { now: Date.parse(A.issued) + 10 * 60000 }), /expired/],
+      notYet: [xa, sp(A, { now: Date.parse(A.issued) - 10 * 60000 }), /not valid yet/],
+      inResponseTo: [xa, sp(A, { requestId: '_another-request' }), /different sign-in request/],
+      destination: [xa, sp(A, { acsUrl: 'https://evil.example.com/acs' }), /Destination/],
+      issuer: [xa, sp(A, { idpEntityId: 'https://idp.example.com' }), /not by SAML_IDP_ENTITY_ID/],
+      doctype: [xa.replace('<samlp:Response', '<!DOCTYPE r [<!ENTITY x "y">]><samlp:Response'), sp(A), /DOCTYPE/],
+      entity: [xa.replace('>Lovelace<', '>&xxe;<'), sp(A), /entity &xxe;/],
+      unsigned: [xa.replace(/<dsig:Signature[\s\S]*?<\/dsig:Signature>/, ''), sp(A), /not signed/],
+      otherKey: [xa, sp(A, { keys: [cryptom.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey] }), /does not match the identity provider's certificate/],
+      encrypted: [xa.replace(signedA, '<saml:EncryptedAssertion><x/></saml:EncryptedAssertion>'), sp(A), /encrypted assertion/],
+      status: [xa.replace('status:Success"/>', 'status:Responder"><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:AuthnFailed"/></samlp:StatusCode>'), sp(A), /did not sign the visitor in \(Responder\/AuthnFailed\)/],
+      processingInstruction: [xa.replace('<samlp:Status>', '<?evil x?><samlp:Status>'), sp(A), /processing instructions/],
+      undeclaredPrefix: [xa.replace('<samlp:Status>', '<q:Status>'), sp(A), /not valid XML/],
+    };
+    // Signed again with an attacker's own key (structurally perfect): still refused, because only SAML_IDP_CERT counts.
+    {
+      const pair = cryptom.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      let x = xa.replace('>ada@example.test</saml:NameID>', '>admin@example.test</saml:NameID>');
+      const find = (el, local) => { if (el.local === local) return el; for (const c of el.children) if (c.name) { const f = find(c, local); if (f) return f; } return null; };
+      let doc = parseXml(x), as = find(doc, 'Assertion'), sig = find(as, 'Signature');
+      const digest = cryptom.createHash('sha256').update(excC14n(as, { exclude: sig })).digest('base64');
+      x = x.replace(/(<saml:Assertion[\s\S]*?<dsig:DigestValue>)[^<]+/, `$1${digest}`);
+      doc = parseXml(x); as = find(doc, 'Assertion');
+      const value = cryptom.sign('sha256', Buffer.from(excC14n(find(as, 'SignedInfo'))), pair.privateKey).toString('base64');
+      x = x.replace(/(<saml:Assertion[\s\S]*?<dsig:SignatureValue>)[^<]+/, `$1${value}`);
+      res.resignedWithOwnKeyIsValid = readResponse(x, sp(A, { keys: [pair.publicKey] })).id === 'admin@example.test';
+      cases.resigned = [x, sp(A), /does not match the identity provider's certificate/];
+    }
+    const failures = {};
+    for (const [k, [xml, opts, want]] of Object.entries(cases)) { const m = why(xml, opts); if (!want.test(m)) failures[k] = m; }
+    res.attacks = Object.keys(failures).length === 0;
+    // A comment inside the signed NameID (not covered by c14n) never truncates the identity that was read.
+    res.comment = readResponse(xa.replace('>ada@example.test</saml:NameID>', '>ada@example<!---->.test</saml:NameID>'), sp(A)).id === 'ada@example.test';
+    const seen = new Map();
+    res.replay = why(xa, sp(A), seen) === 'accepted' && /already used \(replay\)/.test(why(xa, sp(A), seen));
+    const good = Object.values(res).every(Boolean) && Object.keys(res).length === 6;
+    good ? ok(`saml: a recorded Keycloak response is read, ${Object.keys(cases).length} attacks and a replay are refused`) : bad('saml: recorded response and attacks', JSON.stringify({ res, failures }));
+  }
+  // SAML through the dispatcher: the AuthnRequest redirect, the request cookie, metadata, the posted reply, sign-in.
+  {
+    const zlibm = await import('node:zlib'), fsm = await import('node:fs');
+    const { createBackendR, instantiate, createBackend } = await import('../runtime/core.js');
+    const { createSaml, samlCookie } = await import('../runtime/saml.js');
+    const fx = JSON.parse(fsm.readFileSync(new URL('./fixtures/saml-keycloak.json', import.meta.url), 'utf8'));
+    const A = fx.assertionSigned;
+    const app = OAUTH_APP.replace('oauth google at "/google"', 'oauth saml at "/saml"');
+    const secret = 's'.repeat(40);
+    const env = { CLUUB_SECRET: secret, CLUUB_URL: 'http://localhost:58123', SAML_IDP_SSO_URL: 'http://127.0.0.1:58080/realms/cluub-test/protocol/saml', SAML_IDP_CERT: fx.cert, SAML_IDP_ENTITY_ID: fx.idpEntityId };
+    const R = createBackendR({ env }); const prog = instantiate(compile({ 'main.clb': app }).server, R);
+    const be = createBackend(prog, R, { dev: true, saml: createSaml({ now: () => Date.parse(A.issued) + 5000 }) });
+    const res = {};
+    const start = await be.dispatch('GET', '/api/auth/saml', null, { session: null });
+    const loc = new URL(start.redirect);
+    const req = zlibm.inflateRawSync(Buffer.from(loc.searchParams.get('SAMLRequest'), 'base64')).toString('utf8');
+    res.start = start.status === 302 && loc.origin + loc.pathname === env.SAML_IDP_SSO_URL && !!loc.searchParams.get('RelayState')
+      && req.includes(`AssertionConsumerServiceURL="${fx.acsUrl}"`) && req.includes(`<saml:Issuer>${fx.spEntityId}</saml:Issuer>`) && /ID="_[0-9a-f]{40}"/.test(req)
+      && /^cluub_oauth=[^;]+; Max-Age=600; Path=\/api\/auth\/saml\/callback; HttpOnly$/.test(start.cookies[0]);
+    const meta = await be.dispatch('GET', '/api/auth/saml/metadata', null, { session: null });
+    res.metadata = meta.status === 200 && /^application\/samlmetadata\+xml/.test(meta.contentType) && meta.text.includes(`entityID="${fx.spEntityId}"`) && meta.text.includes(`Location="${fx.acsUrl}"`);
+    const cookie = samlCookie(secret, { id: A.requestId, r: A.relayState, exp: Date.parse(A.issued) + 60000 });
+    const form = { SAMLResponse: A.SAMLResponse, RelayState: A.relayState };
+    const wrongRelay = await be.dispatch('POST', '/api/auth/saml/callback', { ...form, RelayState: 'other' }, { session: null, oauth: cookie });
+    const noCookie = await be.dispatch('POST', '/api/auth/saml/callback', form, { session: null });
+    res.refused = wrongRelay.redirect === '/account?signin=failed' && /RelayState/.test(wrongRelay.error.message) && noCookie.redirect === '/account?signin=failed' && noCookie.session === undefined;
+    const done = await be.dispatch('POST', '/api/auth/saml/callback', form, { session: null, oauth: cookie });
+    const acc = (await be.get('Accounts').all())[0];
+    res.signedIn = done.status === 302 && done.redirect === '/account' && typeof done.session === 'string' && acc?.googleId === 'ada@example.test' && acc?.email === 'ada@example.test' && acc?.name === 'Ada Lovelace';
+    const again = await be.dispatch('POST', '/api/auth/saml/callback', form, { session: null, oauth: cookie });
+    res.replay = again.redirect === '/account?signin=failed' && /replay/.test(again.error.message);
+    const https = createBackend(prog, createBackendR({ env: { ...env, CLUUB_URL: 'https://app.example.com' } }), { dev: true, saml: createSaml() });
+    res.crossSiteCookie = /SameSite=None; Secure$/.test((await https.dispatch('GET', '/api/auth/saml', null, { session: null })).cookies[0]);
+    const R2 = createBackendR({ env: { CLUUB_SECRET: secret } }); const p2 = instantiate(compile({ 'main.clb': app }).server, R2);
+    const unset = await createBackend(p2, R2, { dev: true, saml: createSaml() }).dispatch('GET', '/api/auth/saml', null, { session: null, host: 'localhost:3000' });
+    res.unset = unset.status === 503 && /SAML_IDP_SSO_URL/.test(unset.body.error.message);
+    const good = Object.values(res).every(Boolean) && Object.keys(res).length === 7;
+    good ? ok('saml: AuthnRequest redirect, request cookie, metadata, posted reply, sign-in, replay') : bad('saml: AuthnRequest redirect, request cookie, metadata, posted reply, sign-in, replay', JSON.stringify(res));
+  }
+  // SAML over HTTP: the callback takes a form-encoded body (only there, and size-limited); metadata is XML.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-saml-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const app = OAUTH_APP.replace('oauth google at "/google"', 'oauth saml at "/saml"') + '  post note at "/note" with text: text\n    return text\n';
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': app }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'k'.repeat(40)}\nSAML_IDP_SSO_URL=https://idp.example.com/sso\nSAML_IDP_CERT=${JSON.parse(fsm.readFileSync(new URL('./fixtures/saml-keycloak.json', import.meta.url), 'utf8')).cert}\n`);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+    try {
+      const base = `http://127.0.0.1:${srv.server.address().port}`;
+      const formPost = (p, body) => httpFetch(base + p, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+      const cb = await formPost('/api/auth/saml/callback', 'SAMLResponse=PHg%2B&RelayState=x');
+      // A signed-in visitor (session cookie, no CSRF header) still reaches the SAML callback.
+      const signedIn = await httpFetch(`${base}/api/auth/saml/callback`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'cluub_session=x.y; cluub_csrf=abcdefghijklmnopqrstuv' }, body: 'SAMLResponse=PHg%2B&RelayState=x' });
+      const other = await formPost('/api/auth/note', 'text=hi');
+      const big = await formPost('/api/auth/saml/callback', `SAMLResponse=${'A'.repeat(300 * 1024)}`);
+      const meta = await httpFetch(`${base}/api/auth/saml/metadata`);
+      const metaText = await meta.text();
+      const good = cb.status === 302 && signedIn.status === 302 && cb.headers.get('location') === '/account?signin=failed' && other.status === 415 && big.status === 413
+        && /samlmetadata\+xml/.test(meta.headers.get('content-type')) && metaText.includes(`Location="${base}/api/auth/saml/callback"`);
+      good ? ok('saml over HTTP: form-encoded callback only, size limit, metadata') : bad('saml over HTTP: form-encoded callback only, size limit, metadata', JSON.stringify({ cb: cb.status, other: other.status, big: big.status, meta: meta.status }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // Database where: SQLite and PostgreSQL give exactly the same answers as the in-memory store,

@@ -32,7 +32,7 @@ const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.tes
 export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
   primary: '--primary', primaryText: '--primary-text', danger: '--danger', success: '--success', radius: '--radius', gap: '--gap', font: '--font', mode: 'color-scheme' };
 export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
-export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
+export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta', 'saml'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors', 'files', 'aiCache', 'aiFast', 'autoIndexes'];
 export const FOLDERS = {
@@ -310,11 +310,14 @@ class Checker {
     if (r.redirect && !(plain(r.redirect) && r.redirect.parts.map((p) => p.text).join('').startsWith('/'))) this.err('E125', '`then go to` needs a fixed path in this app, like `then go to "/account"`.', 'Sending visitors to a computed address after sign-in would let others redirect them anywhere.', r.redirectAt);
     if (d.guard) this.err('E125', `${d.name} is guarded, so visitors could never reach its sign-in route.`, 'Put `oauth` routes in an api without `for signed in` / `for role`.', r);
     (this.oauthProviders ||= new Set()).add(r.provider);
-    // The callback path is taken too.
-    const cb = `GET ${(base + r.pathText).replace(/\/$/, '')}/callback`;
+    // The callback path is taken too (SAML: a POST, plus GET .../metadata).
+    const at = (base + r.pathText).replace(/\/$/, '');
+    const taken = r.provider === 'saml' ? [`POST ${at}/callback`, `GET ${at}/metadata`] : [`GET ${at}/callback`];
     (this.sigs ||= new Map());
-    if (this.sigs.has(cb)) this.err('E115', `${d.name}.${r.name} needs ${cb.slice(4)} for the provider's reply, but ${this.sigs.get(cb)} already uses it.`, 'Change one of the paths.', r);
-    else this.sigs.set(cb, `${d.name}.${r.name}`);
+    for (const cb of taken) {
+      if (this.sigs.has(cb)) this.err('E115', `${d.name}.${r.name} needs ${cb.slice(cb.indexOf(' ') + 1)} for the provider, but ${this.sigs.get(cb)} already uses it.`, 'Change one of the paths.', r);
+      else this.sigs.set(cb, `${d.name}.${r.name}`);
+    }
   }
 
   dService(d) {

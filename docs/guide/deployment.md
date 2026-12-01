@@ -11,7 +11,7 @@ dist/
 ├── start.mjs                      entry point: node dist/start.mjs
 ├── server.js                      your models, stores, services and apis
 ├── runtime/                       node.js, core.js, ai.js, errors.js, messages.js, email.js,
-│                                  files.js, postgres.js, mysql.js, mongo.js
+│                                  files.js, saml.js, postgres.js, mysql.js, mongo.js
 ├── compiler/diagnostics.js        "did you mean" hints used by the runtime
 └── public/                        everything the browser can download
     ├── index.html                 page shell (no inline script)
@@ -103,10 +103,11 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `OLLAMA_HOST` | Ollama address, default `http://localhost:11434` |
 | `DATABASE_URL` | PostgreSQL address for stores `saved in postgres env.DATABASE_URL` (any name works; this is the convention) |
 | `CLUUB_SECRET` | signs session cookies; required in production when the app signs users in (32+ random characters) |
-| `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google or GitHub |
+| `CLUUB_URL` | the app's public address (`https://shop.example.com`); required in production for sign-in with Google, GitHub, Microsoft, Okta or SAML |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | keys of your OAuth apps, for `oauth google` / `oauth github` routes |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | `oauth microsoft` (tenant id or domain; default `common`) |
 | `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET`, `OKTA_ISSUER` | `oauth okta` (for example `https://dev-123.okta.com/oauth2/default`) |
+| `SAML_IDP_SSO_URL`, `SAML_IDP_CERT`, `SAML_IDP_ENTITY_ID`, `SAML_SP_ENTITY_ID` | `oauth saml`: the identity provider's sign-on address, its signing certificate (PEM or base64), its entity id (recommended) and, optionally, the app's own entity id (default `CLUUB_URL` + route path + `/metadata`). See [SAML single sign-on](/guide/auth#saml-single-sign-on) |
 | `EMAIL_FROM`, `RESEND_API_KEY`, `POSTMARK_TOKEN`, `SMTP_URL`, `CLUUB_EMAIL` | sending email (see [`send email`](/reference/statements#send-email)) |
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`, `S3_PREFIX` | keep uploaded files in S3 or S3-compatible storage (R2, MinIO, ...) instead of `storage/uploads/` |
 | `CLUUB_UPLOADS` | folder for uploaded files when not using S3 (default `storage/uploads`) |
@@ -350,7 +351,7 @@ Counts are per server process, like the limits.
 | HTTPS, compression | not built in. Use a proxy |
 | CORS | `cors` in `app.clb` lists the other sites that may call the api |
 | Rate limiting | `rateLimit`, `aiLimit`, `aiBudget` in `app.clb` (per process); a proxy for several processes |
-| Authentication | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in and role guards; no SAML. See [Sign-in and roles](/guide/auth) |
+| Authentication | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in, SAML single sign-on and role guards. See [Sign-in and roles](/guide/auth) |
 | Outgoing calls | `client` calls time out after 15 s, AI calls after 120 s |
 | Graceful shutdown | on `SIGTERM`: `/ready` turns 503 and requests in flight get 10 seconds |
 | Logs | api requests and server errors go to stdout/stderr (colored only in a terminal without `NO_COLOR`); `CLUUB_LOG=json` for one JSON line per request |
