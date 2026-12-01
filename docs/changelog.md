@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-01
+
+Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.
+
 ### Added
 
 - `chart` draws several series: `chart months, series ["sales", "costs"]` groups bars and gives each line its own colour, with a legend.

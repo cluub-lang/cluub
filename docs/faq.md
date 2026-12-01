@@ -202,7 +202,7 @@ No. One project builds one app with one `app` declaration (a second one is error
 
 ### Is Cluub production ready?
 
-No. It's a **beta (0.1.0-beta.4)**. The compiler, runtime and CLI work end to end, and the templates pass their tests, but:
+No. It's a **beta (0.1.0-beta.5)**. The compiler, runtime and CLI work end to end, and the templates pass their tests, but:
 
 * the language and runtime are young, so expect changes before 1.0,
 * type checking is partial (values are checked at runtime boundaries),
