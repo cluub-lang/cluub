@@ -110,6 +110,9 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT`, `S3_PREFIX` | keep uploaded files in S3 or S3-compatible storage (R2, MinIO, ...) instead of `storage/uploads/` |
 | `CLUUB_UPLOADS` | folder for uploaded files when not using S3 (default `storage/uploads`) |
 | `CLUUB_TRUST_PROXY` | `1` to read the visitor address from `X-Forwarded-For` (rate limits) and the scheme from `X-Forwarded-Proto` |
+| `CLUUB_LOG` | `json`: one JSON line per request and error, for log collectors (see [Logs, metrics and traces](#logs-metrics-and-traces)) |
+| `CLUUB_METRICS_TOKEN` | turns on `GET /metrics` (Prometheus), for requests that send it as `Authorization: Bearer <token>` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` | send a trace span per request to an OpenTelemetry collector (OTLP over HTTP, JSON) |
 | `NO_COLOR` | plain output for the CLI and the server log |
 | `CLUUB_DEBUG` | print a stack trace when a CLI command fails |
 
@@ -174,7 +177,7 @@ When the project has a `Dockerfile` (from `cluub build --docker`), a second job 
 
 ## Health checks
 
-The built-in `GET /health` (see [Health check](#health-check) below) only says the process is running. For a probe that also reads your data, add an api route:
+The built-in `GET /health` (see [Health check](#health-check) below) only says the process is running, and `GET /ready` also checks that every saved store answers. For a probe with your own checks, add an api route:
 
 ```cluub
 service HealthService
@@ -296,7 +299,35 @@ In our test with Docker 29.8 the image was about 240 MB, almost all of it the No
 
 ## Health check
 
-Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status": "ok", "uptime": <seconds>}`, without logging. Point Docker, Kubernetes probes or a load balancer at it. If your app has its own api route at `/health`, that route answers instead.
+Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status": "ok", "uptime": <seconds>}`. It only says the process runs: point a liveness probe or Docker's `HEALTHCHECK` at it. If your app has its own api route at `/health`, that route answers instead.
+
+`GET /ready` also checks the data: each saved store (a JSON or SQLite file, PostgreSQL, MySQL, MongoDB) must answer a lookup within 2 seconds. It answers `200 {"status": "ready"}`, or `503 {"status": "not ready", "reason": "store Orders: Could not reach PostgreSQL ..."}`, and 503 while the server shuts down. Point a Kubernetes `readinessProbe` or a load balancer's health check at it, so traffic only goes to servers that can reach their database.
+
+**Shutdown.** `node dist/start.mjs` and `cluub start` stop cleanly on `SIGTERM` (what Docker, Kubernetes and systemd send) and Ctrl-C: `/ready` turns 503, no new connections are taken, and requests in flight get up to 10 seconds to finish.
+
+## Logs, metrics and traces
+
+**Logs.** By default the server prints one coloured line per api request and error. With `CLUUB_LOG=json` it prints one JSON object per line instead, for Loki, CloudWatch, Datadog or `jq`:
+
+```json
+{"time":"2026-12-01T09:30:00.000Z","level":"info","msg":"request","method":"GET","route":"/api/orders/{id}","status":200,"ms":4,"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"b7ad6b7169203331"}
+{"time":"2026-12-01T09:30:01.000Z","level":"error","msg":"error","where":"OrderApi.add","message":"...","at":"services/orders.clb:12"}
+```
+
+Every request is logged in this mode, pages and files included. `route` is the route's pattern, never the address with its ids. Headers, cookies, bodies and AI keys are never logged.
+
+**Metrics.** Set `CLUUB_METRICS_TOKEN` to a long random value and `GET /metrics` answers in the Prometheus text format to requests with `Authorization: Bearer <token>` (others get 401; without the variable there is no `/metrics`). It has `cluub_http_requests_total{method, route, status}`, the `cluub_http_request_duration_seconds` histogram per route, `cluub_ai_calls_total`, `cluub_server_errors_total`, requests in flight, live-update connections, memory and uptime. Prometheus scrapes it with:
+
+```yaml
+scrape_configs:
+  - job_name: shop
+    authorization: { credentials: "<CLUUB_METRICS_TOKEN>" }
+    static_configs: [{ targets: ["shop.internal:3000"] }]
+```
+
+Counts are per server process, like the limits.
+
+**Traces.** With `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` each request becomes a server span (`GET /api/orders/{id}`, with method, route and status) sent in batches to `<endpoint>/v1/traces` as OTLP/HTTP JSON, which the OpenTelemetry Collector, Jaeger, Tempo, Honeycomb and others accept. A request that arrives with a W3C `traceparent` header continues that trace. `OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=KEY` adds headers, and `OTEL_SERVICE_NAME` names the service (default: the app's name). Calls the app makes (databases, `client`, AI) are not separate spans yet.
 
 ## Limits
 
@@ -306,12 +337,13 @@ Every Cluub server answers `GET /health` (and `HEAD`) with `200` and `{"status":
 | Body format | JSON only: a body without `Content-Type: application/json` gets `415` |
 | Instances | one process per data folder (in-memory file stores) |
 | Store size | the whole store is held in memory and rewritten on every write. Reads slow down as it grows: about 650 req/s for 2,100 records, see [Performance](/guide/performance) |
-| HTTPS, compression, CORS | not built in. Use a proxy |
+| HTTPS, compression | not built in. Use a proxy |
+| CORS | `cors` in `app.clb` lists the other sites that may call the api |
 | Rate limiting | `rateLimit`, `aiLimit`, `aiBudget` in `app.clb` (per process); a proxy for several processes |
 | Authentication | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in and role guards; no SAML. See [Sign-in and roles](/guide/auth) |
 | Outgoing calls | `client` calls time out after 15 s, AI calls after 120 s |
-| Graceful shutdown | none. In-flight requests are dropped on stop, but store files stay whole |
-| Logs | api requests and server errors go to stdout/stderr (colored only in a terminal without `NO_COLOR`). Static files aren't logged |
+| Graceful shutdown | on `SIGTERM`: `/ready` turns 503 and requests in flight get 10 seconds |
+| Logs | api requests and server errors go to stdout/stderr (colored only in a terminal without `NO_COLOR`); `CLUUB_LOG=json` for one JSON line per request |
 
 ## See also
 

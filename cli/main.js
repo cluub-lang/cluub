@@ -138,7 +138,7 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
   fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
-  for (const f of ['node.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
+  for (const f of ['node.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
@@ -147,6 +147,8 @@ import { startServer } from './runtime/node.js';
 const dist = path.dirname(fileURLToPath(import.meta.url));
 const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: Number(process.env.PORT || 0) });
 console.log(\`Running at http://localhost:\${srv.port}\`);
+// Docker, Kubernetes and systemd stop with SIGTERM: finish the requests in flight, then exit.
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 `);
   fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from '/_cluub/runtime/client.js';
 import program from '/_cluub/app.client.js';
@@ -252,6 +254,7 @@ async function start() {
   const { startServer } = await import('../runtime/node.js');
   const srv = await startServer({ root, dist, port: Number(flags.port || process.env.PORT || 0) });
   console.log(`${green('✓')} Running at ${cyan(`http://localhost:${srv.port}`)}`);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
 
 async function dev() {

@@ -14,6 +14,7 @@ import { MongoStore, closeMongo } from './mongo.js';
 const closePostgres = () => Promise.all([closePg(), closeMysql(), closeMongo()]);
 import { createMailer } from './email.js';
 import { createFileStorage } from './files.js';
+import { createObserver } from './observe.js';
 import nodeCrypto from 'node:crypto';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
@@ -261,11 +262,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const loginLimit = parseLimit(settings.loginLimit) || { max: 10, ms: 60000 };
   const timeout = parseDuration(settings.timeout), cors = parseCors(settings.cors);
   const trustProxy = ['1', 'true'].includes(String(env.CLUUB_TRUST_PROXY || ''));
+  // Logs, metrics and traces (runtime/observe.js). In JSON log mode the coloured lines below are not printed.
+  const obs = createObserver({ env, app: prog.app.name });
+  const pretty = !quiet && !obs.json;
+  for (const k of ['ask', 'stream']) { const f = R.ai[k]; R.ai[k] = (...a) => { obs.ai(); return f(...a); }; }
   const backend = createBackend(prog, R, {
     dev,
     fetchImpl: globalThis.fetch,
     storeFactory: storeFactoryFor(root, sqlite),
-    onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
+    onError: (e, where) => obs.log('error', { msg: 'error', where, message: e.message, ...(clbLocation(e) ? { at: clbLocation(e) } : {}) }) || console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message
   // instead of failing every request later.
@@ -289,9 +294,36 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     return Promise.race([work, late]).finally(() => clearTimeout(timer));
   };
   const isApiPath = (p) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || backend.routes.some((r) => r.re.test(p));
+  // The route a request matched, as a pattern, so metrics and traces never hold ids or other values.
+  const routeOf = (p, method) => backend.routes.find((r) => r.method === method && r.re.test(p))?.path
+    || backend.routes.find((r) => r.re.test(p))?.path
+    || ([ME_PATH, UPLOAD_PATH, CSRF_PATH, '/health', '/ready', '/metrics'].includes(p) ? p : p.startsWith(FILES_PATH) ? `${FILES_PATH}{id}` : p.startsWith('/_cluub/') ? '/_cluub/*' : 'page');
+  // Readiness (/ready): every saved store answers a lookup within 2 seconds, and the server is not shutting down.
+  let draining = false;
+  const saved = Object.keys(prog.stores).filter((n) => prog.stores[n].file || ['postgres', 'mysql', 'mongo'].includes(prog.stores[n].engine));
+  const readiness = async () => {
+    if (draining) return { ready: false, reason: 'shutting down' };
+    for (const name of saved) {
+      let t;
+      const probe = Promise.resolve().then(() => backend.get(name).find('_cluub_ready')).then(() => null, (e) => e.message);
+      const late = new Promise((r) => { t = setTimeout(() => r('no answer within 2 seconds'), 2000); t.unref?.(); });
+      const problem = await Promise.race([probe, late]).finally(() => clearTimeout(t));
+      if (problem) return { ready: false, reason: `store ${name}: ${problem}` };
+    }
+    return { ready: true };
+  };
+  const metricsToken = env.CLUUB_METRICS_TOKEN ? String(env.CLUUB_METRICS_TOKEN) : null;
+  let inFlight = 0;
 
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
+    const trace = obs.start(req.headers);
+    inFlight++;
+    res.on('close', () => {
+      inFlight--;
+      const p = (() => { try { return new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return '/'; } })();
+      obs.finish(trace, { method: req.method, route: routeOf(p, req.method), status: res.statusCode });
+    });
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -333,7 +365,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       if (!sent || sent !== csrfToken) {
         if (fresh) res.setHeader('x-cluub-csrf', 'retry'); // the browser now has the cookie: try once more
         send(res, 403, { error: { code: 'csrf', message: 'This request is missing its security token. Reload the page and try again.' } });
-        if (!quiet) console.log(`${color(403)}${req.method} ${url.pathname} 403 (CSRF token)${c('0')}`);
+        if (pretty) console.log(`${color(403)}${req.method} ${url.pathname} 403 (CSRF token)${c('0')}`);
         return;
       }
     }
@@ -349,7 +381,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(bytes) };
       const r = await dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
       send(res, r.status, r.body);
-      if (!quiet) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
+      if (pretty) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
     // Uploaded files. Only common image types are shown in the page; everything else downloads, so an
@@ -375,7 +407,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       if (wait) {
         res.setHeader('retry-after', String(wait));
         send(res, 429, { error: tooMany(login ? 'Too many sign-in attempts' : 'Too many requests', wait).toJSON() });
-        if (!quiet) console.log(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
+        if (pretty) console.log(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
         return;
       }
       let body = null;
@@ -395,7 +427,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const proto = req.socket.encrypted ? 'https' : trustProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
       const r = await dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip, host: req.headers.host, proto });
       if (r.status === 429 && r.body?.error?.retryAfter) res.setHeader('retry-after', String(r.body.error.retryAfter));
-      if (r.timedOut && !quiet) console.error(`${c('31')}✗ ${req.method} ${url.pathname}: no answer within the app's timeout (${timeout} ms)${c('0')}`);
+      if (r.timedOut && pretty) console.error(`${c('31')}✗ ${req.method} ${url.pathname}: no answer within the app's timeout (${timeout} ms)${c('0')}`);
       const cookies = [...(res.getHeader('set-cookie') || []), ...(r.cookies || [])];
       if (r.session !== undefined) {
         const flag = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
@@ -405,16 +437,37 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       }
       if (cookies.length) res.setHeader('set-cookie', cookies);
       if (r.redirect) {
-        if (r.error && !quiet) console.log(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
+        if (r.error && pretty) console.log(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
         res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
       } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
       else send(res, r.status, r.body);
-      if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
+      if (pretty) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
     // Health check for Docker, Kubernetes and load balancers. An api route at /health wins.
     if (cleanPath === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
       send(res, 200, { status: 'ok', uptime: Math.round(process.uptime()) });
+      return;
+    }
+    // Readiness: 503 while a database is unreachable or the server is shutting down (Kubernetes readinessProbe).
+    if (cleanPath === '/ready' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const r = await readiness();
+      send(res, r.ready ? 200 : 503, r.ready ? { status: 'ready' } : { status: 'not ready', reason: r.reason });
+      return;
+    }
+    // Prometheus metrics, only with CLUUB_METRICS_TOKEN set and sent as a bearer token.
+    if (cleanPath === '/metrics' && req.method === 'GET' && metricsToken) {
+      const sent = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const a = Buffer.from(sent), b = Buffer.from(metricsToken);
+      if (a.length !== b.length || !nodeCrypto.timingSafeEqual(a, b)) { res.setHeader('www-authenticate', 'Bearer'); send(res, 401, { error: { code: 'unauthorized', message: 'Send the metrics token as Authorization: Bearer <CLUUB_METRICS_TOKEN>.' } }); return; }
+      const mem = process.memoryUsage();
+      res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(obs.metrics({
+        cluub_process_resident_memory_bytes: ['Resident memory of the server process.', 'gauge', mem.rss],
+        cluub_process_heap_used_bytes: ['JavaScript heap in use.', 'gauge', mem.heapUsed],
+        cluub_http_in_flight_requests: ['Requests being answered now.', 'gauge', inFlight - 1],
+        cluub_live_connections: ['Open live-update WebSockets.', 'gauge', live.size],
+      }));
       return;
     }
     if (dev && url.pathname === '/_cluub/reload') {
@@ -452,7 +505,16 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   });
   return {
     server, port,
+    // SIGTERM: /ready turns 503, no new connections, in-flight requests get up to `wait` ms to finish.
+    async shutdown(wait = 10000) {
+      draining = true;
+      server.close();
+      const until = Date.now() + wait;
+      while (inFlight > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      await this.close();
+    },
     close() {
+      obs.flush();
       for (const cl of reloadClients) cl.end();
       clearInterval(heartbeat); stopLive();
       for (const s of live) s.destroy();

@@ -2541,6 +2541,58 @@ page Keys at "/account/admin/keys" inside Admin
     Object.entries(res).every(([k, v]) => k === 'loginRoutes' ? v === 2 : v === true)
       ? ok('request protection: cors, timeout, loginLimit on sign-in routes') : bad('request protection: cors, timeout, loginLimit on sign-in routes', JSON.stringify(res));
   }
+  // Observability: JSON logs without headers, /ready with a broken database, /metrics behind a token,
+  // traces sent to a fake OpenTelemetry collector continuing the caller's traceparent, shutdown drains.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), http = await import('node:http');
+    const { startServer } = await import('../runtime/node.js');
+    const { createObserver, parseTraceparent } = await import('../runtime/observe.js');
+    const res = {};
+    // Unit: the observer itself.
+    const lines = [], posted = [];
+    const o = createObserver({ env: { CLUUB_LOG: 'json', OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4318/', OTEL_EXPORTER_OTLP_HEADERS: 'x-api=k%3D1' }, app: 'Shop', write: (l) => lines.push(JSON.parse(l)), fetchImpl: async (url, init) => { posted.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return { ok: true }; } });
+    const t = o.start({ traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' });
+    o.finish(t, { method: 'GET', route: '/api/todos/{id}', status: 200 });
+    o.finish(o.start({}), { method: 'POST', route: '/api/todos', status: 500 });
+    await o.flush();
+    const span = posted[0]?.body.resourceSpans[0].scopeSpans[0].spans[0];
+    res.trace = posted[0]?.url === 'http://collector:4318/v1/traces' && posted[0].headers['x-api'] === 'k=1' && span.traceId === '0af7651916cd43dd8448eb211c80319c'
+      && span.parentSpanId === 'b7ad6b7169203331' && span.name === 'GET /api/todos/{id}' && posted[0].body.resourceSpans[0].resource.attributes[0].value.stringValue === 'Shop';
+    res.logs = lines.length === 2 && lines[0].route === '/api/todos/{id}' && lines[0].trace_id === t.traceId && lines[1].level === 'error' && !JSON.stringify(lines).includes('cookie');
+    const text = o.metrics();
+    res.metricsText = /cluub_http_requests_total\{method="GET",route="\/api\/todos\/\{id\}",status="200"\} 1/.test(text) && /cluub_http_request_duration_seconds_bucket\{route="\/api\/todos",le="\+Inf"\} 1/.test(text) && /cluub_server_errors_total 1/.test(text);
+    res.badParent = parseTraceparent('00-00000000000000000000000000000000-b7ad6b7169203331-01') === null && parseTraceparent('garbage') === null;
+    // Over HTTP.
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-observe-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const r = compile({ 'main.clb': `app Obs\n\n${MODEL.replace('store Items holds Item', 'store Items holds Item saved in "storage/items.json"')}\nservice ItemService\n  uses Items\n  action one(id: text) -> Item\n    return Items.get(id)\n\napi ItemApi at "/api/items"\n  uses ItemService\n  get one at "/{id}"\n    return ItemService.one(id)\n  get slow at "/slow/wait"\n    sleep(300)\n    return 1\n` });
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), r.server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), 'CLUUB_METRICS_TOKEN=metrics-secret-123\n');
+    const out = [];
+    const log = console.log;
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    try {
+      await httpFetch(`${base}/api/items/7`); await httpFetch(`${base}/api/items/8`);
+      res.ready = (await httpFetch(`${base}/ready`)).status === 200;
+      res.noToken = (await httpFetch(`${base}/metrics`)).status === 401;
+      const m = await (await httpFetch(`${base}/metrics`, { headers: { authorization: 'Bearer metrics-secret-123' } })).text();
+      res.metricsHttp = /cluub_http_requests_total\{method="GET",route="\/api\/items\/\{id\}",status="404"\} 2/.test(m) && !/items\/7/.test(m) && /cluub_process_resident_memory_bytes \d+/.test(m);
+      // Shutting down: /ready answers 503 (or the connection is refused) while the slow request still finishes.
+      const slow = httpFetch(`${base}/api/items/slow/wait`);
+      await new Promise((r2) => setTimeout(r2, 50));
+      const down = srv.shutdown(5000);
+      await new Promise((r2) => setTimeout(r2, 20));
+      const during = await httpFetch(`${base}/ready`).then((x) => x.status, () => 'closed');
+      res.drain = (await slow).status === 200 && (during === 503 || during === 'closed');
+      await down;
+    } catch (e) { res.error = e.message; }
+    finally { console.log = log; await srv.close().catch(() => {}); fsm.rmSync(dir, { recursive: true, force: true }); }
+    void out; void http;
+    Object.values(res).every((v) => v === true) ? ok('observability: JSON logs, /ready, /metrics with a token, OTLP traces, graceful shutdown') : bad('observability: JSON logs, /ready, /metrics with a token, OTLP traces, graceful shutdown', JSON.stringify(res));
+  }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
   // node:sqlite needs Node 22.13+; older Nodes (still supported for everything else) skip this case.
   if (!(await import('node:sqlite').then(() => true, () => false))) ok('sqlite store: skipped (needs Node 22.13+)');

@@ -11,6 +11,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - MySQL stores create their `index on` indexes, and `unique on` is a database index, so two requests at the same moment can no longer both save the same value.
 - MongoDB stores work in `transaction` blocks (on a replica set or Atlas), accept `mongodb+srv://` addresses and lists of replica set hosts, and connect to the primary.
 - App settings `cors` (other sites that may call the api), `timeout` (an api request that takes longer answers 503) and `loginLimit` (sign-in attempts per address, 10 a minute by default).
+- Observability: `GET /ready` (503 when a database can't be reached or the server is stopping), `CLUUB_LOG=json` structured logs, Prometheus metrics at `/metrics` (with `CLUUB_METRICS_TOKEN`), and OpenTelemetry traces (`OTEL_EXPORTER_OTLP_ENDPOINT`, W3C `traceparent`).
+- `node dist/start.mjs` and `cluub start` shut down cleanly on `SIGTERM`, letting requests in flight finish.
 
 ### Security
 
