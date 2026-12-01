@@ -6,7 +6,7 @@
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
 | `cluub check` | Errors, warnings and suggestions without running anything |
 | `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |
-| `cluub new <name> --db json\|sqlite\|postgres` | Choose where the template's stores keep their data. `postgres` also writes `DATABASE_URL` in `.env.example` and `db.compose.yml` to run PostgreSQL locally (`docker compose -f db.compose.yml up -d`). `npm create cluub` asks. |
+| `cluub new <name> --db json\|sqlite\|postgres\|mysql\|mongo` | Choose where the template's stores keep their data. `postgres`, `mysql` and `mongo` also write `DATABASE_URL` in `.env.example` and `db.compose.yml` to run that database locally (`docker compose -f db.compose.yml up -d`). `npm create cluub` asks. |
 | `cluub backup [--out folder]` | Save every saved store as JSON (one file per store) plus uploaded files on disk, in `backups/<date>/` by default. See [Backups](/reference/store#backups). |
 | `cluub restore <folder> [--replace]` | Load a backup into the stores. Refuses to add to stores that have items, unless `--replace` empties them first. |
 | `cluub ci [--gitlab]` | Write a CI pipeline that runs `cluub check`, `cluub test` and `cluub build` on every push to `main` and every pull request: `.github/workflows/cluub.yml`, or `.gitlab-ci.yml` with `--gitlab`. With a `Dockerfile` it also builds the image. Files you edited (without the generated comment) are kept |

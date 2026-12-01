@@ -58,7 +58,7 @@ Production mode simply means `cluub start` or `node dist/start.mjs` instead of `
 
 ## Docker with PostgreSQL
 
-When the app's stores are `saved in postgres`, `cluub build --docker` adds a `db` service (PostgreSQL 18 with a health check and its own volume) to `docker-compose.yml` and points the app's `DATABASE_URL` at it. Set `POSTGRES_PASSWORD` in `.env` before the first `docker compose up`, or set `DATABASE_URL` there to use a managed database instead.
+When the app's stores are `saved in postgres`, `saved in mysql` or `saved in mongo`, `cluub build --docker` adds a `db` service (PostgreSQL 18, MySQL 8.4 or MongoDB 7, with a health check and its own volume) to `docker-compose.yml` and points the app's `DATABASE_URL` at it. Set `POSTGRES_PASSWORD`, `MYSQL_PASSWORD` or `MONGO_PASSWORD` in `.env` before the first `docker compose up`, or set `DATABASE_URL` there to use a managed database instead.
 
 ## Backups
 

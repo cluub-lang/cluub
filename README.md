@@ -68,7 +68,7 @@ npm install
 npm run dev
 ```
 
-Pick a starter with `--template app | ai-chat | blank | showcase` (`showcase` is a team task board that uses most of Cluub) and a database with `--db json | sqlite | postgres`, or answer the questions. See [create-cluub](https://www.npmjs.com/package/create-cluub) for details.
+Pick a starter with `--template app | ai-chat | blank | showcase` (`showcase` is a team task board that uses most of Cluub) and a database with `--db json | sqlite | postgres | mysql | mongo`, or answer the questions. See [create-cluub](https://www.npmjs.com/package/create-cluub) for details.
 
 Or install the command globally: `npm install -g @cluub-lang/cluub`, then `cluub new my-app`. Requires Node.js 18+ (22.13+ for SQLite stores).
 

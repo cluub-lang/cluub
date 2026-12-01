@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm create cluub@latest [name] [--template app|ai-chat|blank|showcase] [--db json|sqlite|postgres]
+// npm create cluub@latest [name] [--template app|ai-chat|blank|showcase] [--db json|sqlite|postgres|mysql|mongo]
 // Also works with: pnpm create cluub, yarn create cluub, bun create cluub.
 import { stdin, stdout, argv, env, exit, versions } from 'node:process';
 
@@ -60,7 +60,7 @@ async function main() {
 
   const { dest } = createProject(name, { template, ...(database ? { database } : {}) });
   console.log(`\n${green('✓')} Created ${bold(name)} with the ${cyan(template)} template${database && database !== 'json' ? ` and ${cyan(database)}` : ''} in ${dim(dest)}\n`);
-  console.log(`Next steps:\n\n  cd ${name}\n  ${pm} install\n${database === 'postgres' ? `  cp .env.example .env\n  docker compose -f db.compose.yml up -d\n` : ''}  ${run('dev')}\n`);
+  console.log(`Next steps:\n\n  cd ${name}\n  ${pm} install\n${['postgres', 'mysql', 'mongo'].includes(database) ? `  cp .env.example .env\n  docker compose -f db.compose.yml up -d\n` : ''}  ${run('dev')}\n`);
   console.log(`Then open ${cyan('http://localhost:3000')}. Edit any .clb file and the page reloads.`);
   if (template !== 'blank') console.log(`AI features use ${bold('your own key')}: ${cyan('npx cluub ai set claude')} (or openai / gemini).`);
   console.log(`\nDocs: ${cyan('https://cluub-lang.github.io/')}\n`);

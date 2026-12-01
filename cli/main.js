@@ -32,7 +32,7 @@ ${bold('Cluub')} ${dim(VERSION)}: one language for frontend, backend and AI.
 
 ${bold('Start')}
   cluub new <name> [--template app|ai-chat|blank|showcase]   Create a project
-              [--db json|sqlite|postgres]          Where the stores keep their data (default json)
+              [--db json|sqlite|postgres|mysql|mongo] Where the stores keep their data (default json)
   cluub dev [--port 3000]                           Run with live reload
   cluub make "<what you want>"                      Let AI write or change code for you
 
@@ -232,9 +232,11 @@ async function dockerCmd(root, r) {
     console.log(yellow('! package.json does not list @cluub-lang/cluub. The image builds with it: run `npm install -D @cluub-lang/cluub`.'));
   const port = r.app?.settings?.port?.kind === 'Num' ? Number(r.app.settings.port.value) : 3000;
   const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn && !['postgres', 'mysql', 'mongo'].includes(d.engine));
-  const postgres = r.decls.some((d) => d.kind === 'Store' && d.engine === 'postgres');
-  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, postgres });
-  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''}${postgres ? ', PostgreSQL service' : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
+  // The first database the stores use gets a service in the Compose file.
+  const database = ['postgres', 'mysql', 'mongo'].find((e) => r.decls.some((d) => d.kind === 'Store' && d.engine === e)) || null;
+  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, database });
+  const label = { postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' }[database];
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''}${label ? `, ${label} service` : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
   if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete ${kept.length === 1 ? 'it' : 'them'} to regenerate.`));
 }
 

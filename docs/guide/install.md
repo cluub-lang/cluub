@@ -36,7 +36,7 @@ npm run dev
 
 Open <http://localhost:3000>. You have a working full-stack todo app with a layout, an about page, validation, a JSON-file database, an AI summary button and tests. Edit `ui/pages/home.clb`, change the heading, save, and the browser reloads.
 
-**Choosing a database.** `npm create cluub` asks where the data should live: JSON files (the default), SQLite or PostgreSQL. With PostgreSQL, start a local database with `docker compose -f db.compose.yml up -d` and copy `.env.example` to `.env` before `npm run dev`. The same choice is `--db sqlite` or `--db postgres` on `cluub new`. You can change it later by editing the `saved in` line of each store.
+**Choosing a database.** `npm create cluub` asks where the data should live: JSON files (the default), SQLite, PostgreSQL, MySQL or MongoDB. With PostgreSQL, MySQL or MongoDB, start a local database with `docker compose -f db.compose.yml up -d` and copy `.env.example` to `.env` before `npm run dev`. The same choice is `--db sqlite`, `--db postgres`, `--db mysql` or `--db mongo` on `cluub new`. You can change it later by editing the `saved in` line of each store.
 
 Every project has these scripts:
 

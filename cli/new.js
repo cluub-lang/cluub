@@ -18,7 +18,50 @@ export const DATABASES = {
   json: 'JSON files in storage/ (simplest; good for prototypes)',
   sqlite: 'SQLite in storage/app.db (built into Node 22.13+)',
   postgres: 'PostgreSQL (DATABASE_URL; includes a Docker Compose file to run one locally)',
+  mysql: 'MySQL 8 (DATABASE_URL; includes a Docker Compose file to run one locally)',
+  mongo: 'MongoDB (DATABASE_URL; includes a Docker Compose file to run one locally)',
 };
+const DB_LABEL = { sqlite: 'SQLite', postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' };
+
+// A local database for development, as a Docker Compose file: the service and the address the app uses.
+export function localDatabase(database, name) {
+  const db = name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const pw = `${db}-dev-password`;
+  if (database === 'postgres') return { url: `postgres://${db}:${pw}@127.0.0.1:5432/${db}`, service: `    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${db}
+      POSTGRES_PASSWORD: ${pw}
+      POSTGRES_DB: ${db}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db:/var/lib/postgresql
+` };
+  if (database === 'mysql') return { url: `mysql://${db}:${pw}@127.0.0.1:3306/${db}`, service: `    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_USER: ${db}
+      MYSQL_PASSWORD: ${pw}
+      MYSQL_DATABASE: ${db}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - db:/var/lib/mysql
+` };
+  if (database === 'mongo') return { url: `mongodb://${db}:${pw}@127.0.0.1:27017/${db}?authSource=admin`, service: `    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${db}
+      MONGO_INITDB_ROOT_PASSWORD: ${pw}
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - db:/data/db
+` };
+  return null;
+}
 
 export function validateName(name) {
   if (!name) return 'Give your project a name, e.g. my-app.';
@@ -80,37 +123,27 @@ cluub-code-review, cluub-review-pr, cluub-fix-issue, cluub-security, cluub-acces
 
 // Points every store in data/ at the chosen database and adds what that database needs.
 function useDatabase(dest, database, name) {
-  const target = database === 'sqlite' ? 'saved in sqlite "storage/app.db"' : 'saved in postgres env.DATABASE_URL';
+  const target = database === 'sqlite' ? 'saved in sqlite "storage/app.db"' : `saved in ${database} env.DATABASE_URL`;
   const dataDir = path.join(dest, 'data');
   for (const f of fs.existsSync(dataDir) ? fs.readdirSync(dataDir).filter((x) => x.endsWith('.clb')) : []) {
     const file = path.join(dataDir, f);
     const src = fs.readFileSync(file, 'utf8')
-      .replace(/^(store \w+ holds \w+) saved in (?:sqlite |postgres )?("[^"]*"|env\.\w+)/gm, `$1 ${target}`)
+      .replace(/^(store \w+ holds \w+) saved in (?:sqlite |postgres |mysql |mongo )?("[^"]*"|env\.\w+)/gm, `$1 ${target}`)
       .replace(/^(store \w+ holds \w+)\s*$/gm, `$1 ${target}`)
-      .replace(/about "(.*?)(?:, kept in memory| \(in memory\)|, saved to a JSON file[^"]*)"/g, `about "$1, saved in ${database === 'sqlite' ? 'SQLite' : 'PostgreSQL'}"`);
+      .replace(/about "(.*?)(?:, kept in memory| \(in memory\)|, saved to a JSON file[^"]*)"/g, `about "$1, saved in ${DB_LABEL[database]}"`);
     fs.writeFileSync(file, src);
   }
-  if (database === 'postgres') {
-    const db = name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-    const envLine = `\n# PostgreSQL for the stores (docker compose -f db.compose.yml up -d starts one locally)\nDATABASE_URL=postgres://${db}:${db}-dev-password@127.0.0.1:5432/${db}\n`;
+  const local = localDatabase(database, name);
+  if (local) {
+    const envLine = `\n# ${DB_LABEL[database]} for the stores (docker compose -f db.compose.yml up -d starts one locally)\nDATABASE_URL=${local.url}\n`;
     for (const f of ['.env.example', '.env']) {
       const p = path.join(dest, f);
       if (f === '.env.example' || fs.existsSync(path.join(dest, '.env.example'))) fs.writeFileSync(p, (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '') + envLine);
     }
-    fs.writeFileSync(path.join(dest, 'db.compose.yml'), `# A local PostgreSQL for development: docker compose -f db.compose.yml up -d
+    fs.writeFileSync(path.join(dest, 'db.compose.yml'), `# A local ${DB_LABEL[database]} for development: docker compose -f db.compose.yml up -d
 services:
   db:
-    image: postgres:18-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${db}
-      POSTGRES_PASSWORD: ${db}-dev-password
-      POSTGRES_DB: ${db}
-    ports:
-      - "127.0.0.1:5432:5432"
-    volumes:
-      - db:/var/lib/postgresql
-
+${local.service}
 volumes:
   db:
 `);

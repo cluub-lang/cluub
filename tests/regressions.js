@@ -1850,7 +1850,7 @@ test "npm functions"
     const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-new-db-'));
     const res = {};
     try {
-      for (const [template, database] of [['app', 'sqlite'], ['ai-chat', 'postgres'], ['app', 'postgres']]) {
+      for (const [template, database] of [['app', 'sqlite'], ['ai-chat', 'postgres'], ['app', 'postgres'], ['app', 'mysql'], ['showcase', 'mongo']]) {
         const name = `${template}-${database}`;
         const { dest } = createProject(name, { template, database, cwd: dir });
         const files = {};
@@ -1858,20 +1858,24 @@ test "npm functions"
         walk(dest);
         const r = compile(files, { enforceFolders: true });
         const stores = Object.entries(files).filter(([f]) => f.startsWith('data/')).map(([, t]) => t);
-        const engine = database === 'sqlite' ? 'saved in sqlite "storage/app.db"' : 'saved in postgres env.DATABASE_URL';
+        const engine = database === 'sqlite' ? 'saved in sqlite "storage/app.db"' : `saved in ${database} env.DATABASE_URL`;
         const tests = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
         res[name] = r.ok && stores.length > 0 && stores.every((t) => t.includes(engine)) && tests.results.every((x) => x.ok)
-          && (database !== 'postgres' || (fsm.existsSync(pathm.join(dest, 'db.compose.yml')) && /DATABASE_URL=postgres:\/\//.test(fsm.readFileSync(pathm.join(dest, '.env.example'), 'utf8'))));
+          && (database === 'sqlite' || (fsm.existsSync(pathm.join(dest, 'db.compose.yml')) && new RegExp(`DATABASE_URL=${{ postgres: 'postgres', mysql: 'mysql', mongo: 'mongodb' }[database]}://`).test(fsm.readFileSync(pathm.join(dest, '.env.example'), 'utf8'))));
         if (!res[name]) res[`${name}-why`] = r.ok ? (tests?.results || []).filter((x) => !x.ok).map((x) => x.name).join(', ') || stores.join('|') : formatAll(r.diagnostics, r.sources);
       }
-      let bad = ''; try { createProject('x', { database: 'mongo', cwd: dir }); } catch (e) { bad = e.message; }
-      res.unknown = /Unknown database "mongo"/.test(bad);
+      let bad = ''; try { createProject('x', { database: 'oracle', cwd: dir }); } catch (e) { bad = e.message; }
+      res.unknown = /Unknown database "oracle"/.test(bad);
+      const my = dockerFiles({ name: 'Shop', storage: false, database: 'mysql' })['docker-compose.yml'];
+      const mo = dockerFiles({ name: 'Shop', storage: true, database: 'mongo' })['docker-compose.yml'];
+      res.composeMysql = /image: mysql:8\.4/.test(my) && /DATABASE_URL: \$\{DATABASE_URL:-mysql:\/\/app:/.test(my) && /mysqladmin/.test(my);
+      res.composeMongo = /image: mongo:7/.test(mo) && /mongodb:\/\/app:/.test(mo) && /\nvolumes:\n  storage:\n  db:\n/.test(mo);
       const c = dockerFiles({ name: 'Shop', port: 3000, storage: false, postgres: true })['docker-compose.yml'];
       res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
     } catch (e) { res.error = e.message; }
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
-      ? ok('new projects with sqlite or postgres; compose database service') : bad('new projects with sqlite or postgres; compose database service', JSON.stringify(res));
+      ? ok('new projects with sqlite, postgres, mysql or mongo; compose database service') : bad('new projects with sqlite, postgres, mysql or mongo; compose database service', JSON.stringify(res));
   }
   // Chart series: the text summary names every series value, and each series has its own colour class.
   {
