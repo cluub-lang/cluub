@@ -282,6 +282,40 @@ The model is the first of:
 
 Keys are read from the environment and the project's `.env` file. A key written in code is a compile error (**E401**). Claude requests use `max_tokens` 16000.
 
+### A fast model for simple questions: `aiFast`
+
+```cluub
+app SupportDesk
+  ai "claude"
+  aiFast "claude:claude-haiku-5-5"
+```
+
+With `aiFast` set, simple questions go to that cheaper, faster model: `as one of [...]`, `as bool` and `as number`, unless the line has its own `using`. Any `ask ai` or `stream ai` can ask for it with `using "fast"`. Everything else uses the default model. Without `aiFast`, `using "fast"` means the default.
+
+### Caching repeated questions: `aiCache`
+
+```cluub
+app FaqBot
+  aiCache "1 hour"
+```
+
+With `aiCache`, an `ask ai` with the same prompt and system text to the same model, within that time, gets the earlier answer from memory instead of a new request (`seconds`, `minutes`, `hours` or `days`). Typed answers are cached after they passed validation. Not cached: `stream ai`, calls `with tools` (they can change data), and calls paid with an end user's own key (one user's paid answer is never given to another). The cache holds the last 1000 answers per server process and starts empty after a restart and in every test. Cached answers still count toward `aiLimit` and `aiBudget`.
+
+### Independent calls run at the same time
+
+Consecutive `let` lines that each `ask ai` (without tools), where no line uses an earlier line's result, are sent at the same time:
+
+```cluub
+service Brief
+  action make(topic: text) -> text
+    let facts = ask ai "Three facts about {topic}"
+    let risks = ask ai "Three risks of {topic}"
+    let summary = ask ai "Summarize: {facts} {risks}"
+    return summary
+```
+
+`facts` and `risks` are asked together; `summary` waits for both because it uses them. If one of the parallel calls fails, the error of the first failing line (in line order) is the one reported, as it would be one after another.
+
 ### Request timeout
 
 Each request times out after **120 seconds**. A timeout is reported like a network failure: `Could not reach claude: <reason>`.

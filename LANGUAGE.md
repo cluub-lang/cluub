@@ -53,6 +53,8 @@ app ShopApp
   timeout "30 seconds"         # an api request that takes longer answers 503
   cors "https://admin.example.com"  # other sites that may call the api
   files "private"              # uploaded files open only through fresh addresses the server hands out
+  aiFast "claude:claude-haiku-5-5"  # simple questions (as one of / bool / number, using "fast") go here
+  aiCache "1 hour"             # answer the same AI question from memory
   aiLimit "20 per hour"        # AI calls per signed-in user (else per visitor)
   aiBudget "2000 per day"      # AI calls for the whole app (end users' own keys don't count)
 ```

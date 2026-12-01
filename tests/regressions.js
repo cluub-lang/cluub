@@ -1749,6 +1749,64 @@ test "npm functions"
     };
     Object.values(res).every(Boolean) ? ok('SBOM: CycloneDX per package, files hashed, no runtime dependencies') : bad('SBOM: CycloneDX per package, files hashed, no runtime dependencies', JSON.stringify(res));
   }
+  // AI: independent `let x = ask ai` lines run at the same time (errors in line order), dependent ones in
+  // order; aiCache answers repeats from memory (never with an end user's key); aiFast routes simple questions.
+  {
+    const { createBackendR, instantiate } = await import('../runtime/core.js');
+    const src = `app AiApp
+  ai "ollama:big"
+  aiFast "ollama:small"
+  aiCache "1 hour"
+
+service Writer
+  action three(topic: text) -> text
+    let a = ask ai "one {topic}"
+    let b = ask ai "two {topic}"
+    let c = ask ai "three {a}"
+    return "{a}|{b}|{c}"
+  action kind(t: text) -> text
+    return ask ai "Classify {t}" as one of ["bug", "idea"]
+  action quick(t: text) -> text
+    return ask ai t using "fast"
+  action plain(t: text) -> text
+    return ask ai t
+`;
+    const r = compile({ 'main.clb': src });
+    const res = { compiled: r.ok, oneParallel: (r.server.match(/R\.parallel/g) || []).length === 1 };
+    let inFlight = 0, most = 0;
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      const body = JSON.parse(init.body);
+      const prompt = body.messages.at(-1).content;
+      seen.push({ model: body.model, prompt });
+      inFlight++; most = Math.max(most, inFlight);
+      await new Promise((r2) => setTimeout(r2, 30));
+      inFlight--;
+      if (prompt.startsWith('two boom')) return new Response('{"error":"down"}', { status: 500 });
+      if (prompt.startsWith('one boom')) { await new Promise((r2) => setTimeout(r2, 30)); return new Response('{"error":"first down"}', { status: 500 }); }
+      return new Response(JSON.stringify({ message: { content: /Classify/.test(prompt) ? 'idea' : `re:${prompt}` } }), { status: 200 });
+    };
+    const settings = {};
+    const R = createBackendR({ env: {}, settings, fetchImpl });
+    const prog = instantiate(r.server, R); Object.assign(settings, prog.app.settings);
+    const w = new prog.services.Writer({});
+    res.result = (await w.three('x')) === 're:one x|re:two x|re:three re:one x' && most === 2;
+    let err = ''; try { await w.three('boom'); } catch (e) { err = e.message; }
+    res.errorOrder = /first down/.test(err);
+    seen.length = 0;
+    await w.plain('same'); await w.plain('same'); await w.plain('other');
+    res.cache = seen.length === 2;
+    await w.kind('a'); await w.quick('q');
+    res.fast = seen[2]?.model === 'small' && seen[3]?.model === 'small' && seen[0].model === 'big';
+    // An end user's own key: never served from the cache.
+    const R2 = createBackendR({ env: {}, settings: { aiCache: '1 hour', aiKeys: 'user' }, fetchImpl: async () => { seen.push('user'); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'hi' }] }), { status: 200 }); } });
+    const { runInContext } = await import('../runtime/core.js');
+    seen.length = 0;
+    for (let i = 0; i < 2; i++) await runInContext({ aiKey: { provider: 'claude', key: 'user-key' } }, () => R2.ai.ask('same', {}));
+    res.userKeyNotCached = seen.length === 2;
+    res.warning = compile({ 'main.clb': 'app A\n  aiCache "forever"\n' }).diagnostics.some((d) => d.code === 'W108');
+    Object.values(res).every(Boolean) ? ok('AI: parallel independent ask ai, aiCache, aiFast routing') : bad('AI: parallel independent ask ai, aiCache, aiFast routing', JSON.stringify({ res, most, seen }));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

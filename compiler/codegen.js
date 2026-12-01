@@ -17,6 +17,19 @@ export function genType(t) {
   return `{name:${S(t.name)}${t.of ? `,of:${genType(t.of)}` : ''}${t.optional ? ',optional:true' : ''}}`;
 }
 
+// Whether an expression reads any of these names (a local created by an earlier line).
+function usesAny(e, names) {
+  if (!names.size) return false;
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some(walk);
+    if (n.kind === 'Name' && names.has(n.name)) return true;
+    if (n.kind === 'Str') return n.parts.some((p) => p.expr !== undefined && walk(p.expr));
+    return Object.entries(n).some(([k, v]) => k !== 'ref' && k !== 'decl' && k !== 'resolved' && walk(v));
+  };
+  return walk(e);
+}
+
 class Gen {
   constructor(decls) { this.decls = decls; }
 
@@ -59,6 +72,8 @@ class Gen {
       case 'IsEmpty': return `__empty(${this.expr(e.expr, cx)})`;
       case 'Lambda': return `((${e.params.map(id).join(', ')}) => ${this.expr(e.body, cx)})`;
       case 'AskAi': {
+        const top = cx.noAwait; // only this call skips its await (R.parallel awaits it); calls inside it don't
+        cx = { ...cx, noAwait: false };
         const o = [];
         if (e.as) o.push(`as: ${genType(e.as)}`);
         if (e.oneOf) o.push(`oneOf: ${this.expr(e.oneOf, cx)}`);
@@ -71,7 +86,8 @@ class Gen {
           });
           o.push(`tools: [${tools.join(', ')}]`);
         }
-        return `(await R.ai.ask(${this.expr(e.prompt, cx)}, {${o.join(', ')}}))`;
+        const call = `R.ai.ask(${this.expr(e.prompt, cx)}, {${o.join(', ')}})`;
+        return top ? call : `(await ${call})`;
       }
       case 'StreamAi': return `R.ai.stream(${this.expr(e.prompt, cx)}, {${[e.using ? `using: ${this.expr(e.using, cx)}` : '', e.system ? `system: ${this.expr(e.system, cx)}` : '',
         e.then ? `done: (__reply) => this.${e.then.name}(${[...e.then.args.map((a) => this.expr(a, cx)), '__reply'].join(', ')})` : ''].filter(Boolean).join(', ')}})`;
@@ -165,7 +181,26 @@ class Gen {
   }
 
   // ---------- statements ----------
-  block(stmts, cx, ind) { return stmts.map((s) => this.stmt(s, cx, ind)).join(''); }
+  // Consecutive `let x = ask ai ...` lines that don't use each other's results run at the same time
+  // (AI calls without tools have no side effects). Errors still surface in line order.
+  block(stmts, cx, ind) {
+    let out = '';
+    for (let i = 0; i < stmts.length; i++) {
+      const run = [];
+      const names = new Set();
+      for (let j = i; j < stmts.length; j++) {
+        const s = stmts[j];
+        if (!(s.kind === 'Let' && s.value?.kind === 'AskAi' && !s.value.tools && !usesAny(s.value, names) && !names.has(s.name))) break;
+        run.push(s); names.add(s.name);
+      }
+      if (run.length < 2) { out += this.stmt(stmts[i], cx, ind); continue; }
+      const pad = '  '.repeat(ind);
+      const mark = run[0].file && run[0].line ? `/*@${String(run[0].file).replace(/\*\//g, '')}:${run[0].line}*/ ` : '';
+      out += `${pad}${mark}let [${run.map((s) => id(s.name)).join(', ')}] = await R.parallel([${run.map((s) => `() => ${this.expr(s.value, { ...cx, noAwait: true })}`).join(', ')}]);\n`;
+      i += run.length - 1;
+    }
+    return out;
+  }
 
   // Each statement starts with a /*@file:line*/ marker, so runtime errors can name the .clb line
   // (see clbLocation in runtime/core.js).

@@ -154,21 +154,58 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     onReply?.({ prompt, ...(opts.system ? { system: opts.system } : {}), reply: full });
   }
 
+  // aiCache "1 hour": the same prompt (and system text) to the same model is answered from memory for that
+  // long. Only replies paid with the server's key are kept (an end user's own key is never reused for
+  // someone else), never tool conversations, at most 1000 replies (the oldest go first).
+  const cache = new Map();
+  async function cachedAnswer(prompt, system, using) {
+    const cacheMs = parseCacheTime(settings.aiCache); // settings are filled in after the program loads
+    if (!cacheMs || fake) return answer(prompt, system, using);
+    let key = null;
+    try { const p = pick(using); if (!(settings.aiKeys !== 'server' && userKey() && p.key === userKey()?.key)) key = JSON.stringify([p.provider, p.model, system || null, prompt]); } catch { /* answer() reports it */ }
+    const now = Date.now();
+    const hit = key && cache.get(key);
+    if (hit && hit.until > now) { cache.delete(key); cache.set(key, hit); return hit.reply; } // most recently used last
+    const reply = await answer(prompt, system, using);
+    if (key && reply !== null) {
+      cache.set(key, { reply, until: now + cacheMs });
+      if (cache.size > 1000) cache.delete(cache.keys().next().value);
+    }
+    return reply;
+  }
+  // aiFast "claude:claude-haiku-5-5": simple questions (`as one of`, `as bool`, `as number`) and `using "fast"`
+  // go to this cheaper, faster model; everything else to the default.
+  const route = (opts) => {
+    if (opts.using === 'fast') return { ...opts, using: settings.aiFast || undefined };
+    if (!opts.using && settings.aiFast && !opts.tools?.length && (opts.oneOf || ['bool', 'number'].includes(opts.as?.name))) return { ...opts, using: settings.aiFast };
+    return opts;
+  };
+
   return {
     fake,
+    route,
+    clearCache: () => cache.clear(),
     // `stream ai`: an async iterable of text pieces. Nothing is sent until someone reads it.
     stream(prompt, opts = {}) {
       prompt = String(prompt ?? '');
+      opts = route(opts);
       return { cluubStream: true, [Symbol.asyncIterator]: () => streamReply(prompt, opts)[Symbol.asyncIterator]() };
     },
     async ask(prompt, opts = {}, models = {}) {
       prompt = String(prompt ?? '');
+      opts = route(opts);
       if (opts.tools?.length) return askWithTools(prompt, opts, models, answer);
-      if (opts.oneOf) return askOneOf(prompt, opts, answer);
-      if (opts.as) return askStructured(prompt, opts, models, answer);
-      return (await answer(prompt, opts.system, opts.using)) ?? `AI reply to: ${prompt.slice(0, 60)}`;
+      if (opts.oneOf) return askOneOf(prompt, opts, cachedAnswer);
+      if (opts.as) return askStructured(prompt, opts, models, cachedAnswer);
+      return (await cachedAnswer(prompt, opts.system, opts.using)) ?? `AI reply to: ${prompt.slice(0, 60)}`;
     },
   };
+}
+
+// "1 hour", "30 minutes", "1 day" (app setting aiCache) -> milliseconds, or null.
+export function parseCacheTime(v) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(seconds?|minutes?|hours?|days?)\s*$/i.exec(String(v ?? ''));
+  return m && Number(m[1]) > 0 ? Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2][0].toLowerCase()] : null;
 }
 
 async function askOneOf(prompt, opts, answer) {
