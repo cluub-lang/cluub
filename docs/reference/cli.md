@@ -4,7 +4,11 @@
 |---|---|
 | `cluub new <name> [--template app\|ai-chat\|blank\|showcase]` | Create a project (`showcase` is a tour of most features) |
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
+| `cluub dev --fix` | Like `cluub dev`, and on every save (and at start) first makes the safe fixes of `cluub fix` and formats the files it changed. It prints each fix; its own writes don't trigger another rebuild. Editors that run `cluub dev --fix` get fix-on-save |
 | `cluub check` | Errors, warnings and suggestions without running anything |
+| `cluub fix [--dry-run]` | Make the fixes that are certain, print each as `file:line CODE what changed`, then format the changed files. `--dry-run` only lists them. See [Automatic fixes](/guide/errors#automatic-fixes) |
+| `cluub fmt [file\|folder ...] [--check]` | Format `.clb` files in the one Cluub style (all files in the project when no path is given; never `tests/generated/`). Prints the files it changed. `--check` writes nothing, lists the files that would change and exits with 1 (for CI). A file with a syntax error is never formatted |
+| `cluub new <name> --fix` | The new project's `npm run dev` runs `cluub dev --fix`. `npm create cluub` asks |
 | `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |
 | `cluub new <name> --db json\|sqlite\|postgres` | Choose where the template's stores keep their data. `postgres` also writes `DATABASE_URL` in `.env.example` and `db.compose.yml` to run PostgreSQL locally (`docker compose -f db.compose.yml up -d`). `npm create cluub` asks. |
 | `cluub backup [--out folder]` | Save every saved store as JSON (one file per store) plus uploaded files on disk, in `backups/<date>/` by default. See [Backups](/reference/store#backups). |

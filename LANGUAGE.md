@@ -37,7 +37,7 @@ Declarations are `PascalCase` (E102). Fields, actions, state, params and values 
 * Text uses double quotes: `"Hello {name}"`. `{expr}` interpolates. `"""triple quotes"""` span lines (great for prompts). Escape braces as `\{`.
 * Numbers: `42`, `3.5`, `1_000`. Booleans: `true`/`false` (or `yes`/`no`). Missing value: `nothing`.
 * Lists `[1, 2]`, objects `{name: "Ada", age: 36}`. A trailing comma is allowed: `[1, 2, 3,]`.
-* Symbols `==`, `!=`, `&&`, `||`, `!` are errors (E006); use words.
+* Symbols `==`, `!=`, `&&`, `||`, `!` are errors (E006); use words. `cluub fix` rewrites them, and `cluub fmt` formats a file in the one canonical style.
 
 ## 5. Declarations
 

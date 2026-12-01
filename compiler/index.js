@@ -8,6 +8,8 @@ export { formatDiagnostic, CODES };
 export { generateTests } from './testgen.js';
 export { explain } from './explain.js';
 export { sourceMap } from './sourcemap.js';
+export { format } from './format.js';
+export { fix } from './fix.js';
 
 // files: { "models/todo.clb": "model Todo ...", ... }
 export function compile(files, opts = {}) {

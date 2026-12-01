@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- `cluub fmt` formats `.clb` files in one canonical style (`--check` for CI; never changes meaning, refuses files that don't parse), and `format(src, file)` in the compiler API.
+- `cluub fix` (`--dry-run`) makes safe automatic fixes: symbol operators and tabs, single "Did you mean" spellings, missing `uses`, PascalCase/camelCase renames across the project (skipped on a collision), and moves a one-declaration file to its folder. `cluub dev --fix` fixes on every save; `cluub new --fix` and `npm create cluub` (a new question, or `--fix`) make it the project's `npm run dev`. `fix(files)` in the compiler API.
+
 ## [0.1.0-beta.4] - 2026-12-01
 
 A documentation release, so the npm pages match the docs site and GitHub.

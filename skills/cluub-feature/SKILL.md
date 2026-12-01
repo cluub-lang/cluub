@@ -17,7 +17,7 @@ Cluub enforces one structure; follow it exactly so every feature looks the same.
 6. **Api** (`api/<thing>-api.clb`): thin routes that call the service; typed `with` parameters.
 7. **UI** (`ui/pages`, `ui/components`, `ui/layouts`): pages own state and call apis; components only `takes` data and action callbacks.
 8. **Tests** (`tests/<thing>.test.clb`): at least one service rule test, one api test and one UI test (see the `cluub-tests` skill).
-9. **Verify**: run `cluub check` (zero errors, review suggestions) and `cluub test` (all pass). Run `cluub explain --for po` and confirm it describes the feature correctly.
+9. **Verify**: run `cluub fix` (safe automatic fixes) and `cluub fmt` (formatting), then `cluub check` (zero errors, review suggestions) and `cluub test` (all pass). Run `cluub explain --for po` and confirm it describes the feature correctly.
 
 ## Rules that must hold
 

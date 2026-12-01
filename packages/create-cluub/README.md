@@ -22,6 +22,7 @@ npm create cluub@latest my-board -- --template showcase --db sqlite
 | Option | Choices |
 |---|---|
 | `--template`, `-t` | `app`: full-stack todos with a layout, components, file storage, an AI summary and tests<br>`ai-chat`: an AI chat assistant with memory and structured AI output<br>`blank`: the folder structure and one page<br>`showcase`: a team task board that shows most of Cluub: sign-in, a database, the UI kit, themes, live updates and AI |
+| `--fix` | `npm run dev` runs `cluub dev --fix`, which makes the safe fixes of `cluub fix` on every save (default: no; asked when there is a terminal) |
 | `--db` | `json`: JSON files in `storage/` (simplest; good for prototypes)<br>`sqlite`: SQLite in `storage/app.db` (built into Node 22.13+)<br>`postgres`: PostgreSQL through `DATABASE_URL`, with a Docker Compose file to run one locally |
 
 With npm, put `--` before the options so npm passes them on.

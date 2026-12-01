@@ -33,6 +33,18 @@ error E105 ui/pages/shop.clb:14:12
 * **W101**: *"Mailer" is listed in `uses` but never used.*
 * **E401**: *This looks like a secret key written directly in the code. Put it in the .env file and read it with env.MY_KEY.*
 
+## Automatic fixes
+
+`cluub fix` makes the fixes that are certain, and `cluub dev --fix` makes them on every save:
+
+- `==`, `!=`, `&&`, `||`, `!` become `is`, `is not`, `and`, `or`, `not` (E006), and tabs used for indentation become 2 spaces (E001).
+- A misspelling with exactly one "Did you mean" suggestion is corrected (unknown names, types, dependencies, fields, actions, routes, store methods, parameters, view elements, chart types, design tokens, app settings).
+- A missing `uses X` line is added (E106) when the layer rules allow it.
+- A name that isn't PascalCase (E102) or camelCase (E103) is renamed everywhere in the project, unless the new name is already taken.
+- A file that holds one declaration in the wrong folder moves to the right one (E301).
+
+After each fix the project is checked again; a fix is kept only when there are fewer errors than before. `cluub fix --dry-run` lists the fixes without making them. `cluub fmt` formats every `.clb` file in one style (spacing, blank lines, a final newline); it never changes text, comments or what the code means, and leaves a file with a syntax error alone. Run `cluub fmt --check` in CI.
+
 ## Runtime errors are precise too
 
 | Situation | What the user / caller sees |
