@@ -963,6 +963,20 @@ test "charts and combobox"
   click "Boston"
   expect screen has "Picked Boston"
 `,
+  'chart with several series': `page Money at "/money"
+  state months = [{label: "Jan", sales: 3, costs: 2}, {label: "Feb", sales: 5, costs: 4}]
+  view
+    chart months, series ["sales", "costs"], label "Sales and costs"
+    chart months, series ["sales", "costs"], type "line"
+    chart months, series ["sales", "costs"], type "hbar"
+    chart months, series ["costs"], type "area"
+
+test "series legend and values"
+  render Money
+  expect screen has "sales"
+  expect screen has "costs"
+  expect screen has "Sales and costs"
+`,
   'aiLimit per user and aiBudget for the app': `app LimitApp
   aiLimit "2 per hour"
   aiBudget "3 per day"
@@ -1195,6 +1209,8 @@ page Home at "/"
   'E114: fields without a model': ['E114', 'page P at "/"\n  state d = {}\n  view\n    fields d\n'],
   'E114: filling a slot the component lacks': ['E114', 'component C\n  view\n    slot\n\npage P at "/"\n  view\n    C\n      slot footer\n        text "x"\n'],
   'E013: named slot in a layout': ['E013', 'layout L\n  view\n    slot side\n    slot\n'],
+  'E114: series on a pie chart': ['E114', 'page P at "/"\n  state m = [{label: "a", x: 1}]\n  view\n    chart m, type "pie", series ["x"]\n'],
+  'E114: empty series': ['E114', 'page P at "/"\n  view\n    chart [1], series []\n'],
   'E114: unknown chart type': ['E114', 'page P at "/"\n  view\n    chart [1, 2], type "pi"\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],
@@ -1856,6 +1872,20 @@ test "npm functions"
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
       ? ok('new projects with sqlite or postgres; compose database service') : bad('new projects with sqlite or postgres; compose database service', JSON.stringify(res));
+  }
+  // Chart series: the text summary names every series value, and each series has its own colour class.
+  {
+    const { createFrontend, makeR, instantiate, h, findNode } = await import('../runtime/client.js');
+    const r = compile({ 'main.clb': 'page P at "/"\n  state m = [{label: "Jan", a: 1, b: 2}, {label: "Feb", a: 3, b: 0}]\n  view\n    chart m, series ["a", "b"], label "AB"\n' });
+    const R = makeR({ h });
+    const fe = createFrontend(instantiate(r.client, R), { headless: true, request: async () => ({ status: 200, body: null }) });
+    fe.start('/'); await fe.settle();
+    const svg = findNode(fe.tree, (n) => n.tag === 'svg');
+    const rects = [];
+    const walk = (n) => { if (n?.tag === 'rect') rects.push(n.props.class); (n?.children || []).forEach(walk); };
+    walk(svg);
+    const good = svg?.props['aria-label'] === 'AB: Jan a 1 b 2, Feb a 3 b 0' && rects.length === 4 && rects.filter((c) => c.includes('cluub-chart-s1')).length === 2;
+    good ? ok('chart series: summary and one colour per series') : bad('chart series: summary and one colour per series', JSON.stringify({ label: svg?.props['aria-label'], rects }));
   }
   // UI kit markup: sort state per column, ARIA roles, the chart's text summary, field errors tied to inputs.
   {

@@ -27,6 +27,7 @@ page Search at "/search"
 | `alt` | expression | any (useful on `image`) | Sets the `alt` attribute. |
 | `label` | expression | any (useful on `checkbox`, `input`, `select`, `upload`, icon buttons) | Sets the accessible name (`aria-label`) read by screen readers. |
 | `columns` | list of field names | `table` | Which fields are columns, in order. Default: every field but `id`. |
+| `series` | list of field names | `chart` | Draws several numbers per item: one bar or line per name, in its own colour, with a legend. Not for `pie` or `donut` (**E114**). |
 | `pageSize` | number | `table` | Rows per page; adds Previous / Next. |
 | `search` | (no value) or yes/no | `table` | Adds a filter box above the table. |
 | `min`, `max` | text | `date` | Earliest and latest date, like `"2026-01-01"`. |

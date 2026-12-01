@@ -13,7 +13,6 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 | **Request protection** | `rateLimit`, `aiLimit`, `aiBudget`, request and upload size limits; JSON-only bodies block cross-site requests. | CSRF tokens for cookie sessions, request timeout settings, configurable CORS. |
 | **Uploads** | `file` and `upload` on disk or S3-compatible storage (round trip tested against a fake). | Testing against a real AWS S3, Cloudflare R2 or MinIO bucket; cleaning up files that are uploaded but never saved; private files (today anyone with a file's address can open it). |
 | **AI** | Claude, OpenAI, Gemini and Ollama; typed answers, tools, streaming, limits; recorded replies for tests. All checked with the fake AI. | End-to-end tests against each live provider; caching of repeated questions, running independent `ask ai` calls in parallel, and model routing (simple tasks to a fast, cheap model). |
-| **Charts** | `chart` with bar, horizontal bar, line, area, pie and donut. | Several series in one chart. |
 | **CI/CD** | `cluub ci` writes GitHub Actions and GitLab CI pipelines. | Azure Pipelines and a deploy step. |
 | **Observability** | The `/health` route. | Structured logs, a readiness route, metrics (Prometheus / OpenTelemetry) and tracing. |
 | **Scaling** | Streaming AI and live updates over WebSockets. Rate limits, live updates and JSON / SQLite stores work within one server process. | Clustering (with rate limits and live updates shared across processes), caching, background jobs and scheduled tasks. |

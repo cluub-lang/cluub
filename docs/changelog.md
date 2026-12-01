@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `chart` draws several series: `chart months, series ["sales", "costs"]` groups bars and gives each line its own colour, with a legend.
+
 ## [0.1.0-beta.4] - 2026-12-01
 
 A documentation release, so the npm pages match the docs site and GitHub.

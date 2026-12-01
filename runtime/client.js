@@ -147,14 +147,24 @@ export function uiKit($, { headless, focus }) {
       ].filter(Boolean))];
     },
 
-    // chart sales, type "line", label "Sales per month": numbers, or {label, value} items
+    // chart sales, type "line", label "Sales per month": numbers, or {label, value} items.
+    // series ["sales", "costs"]: several numbers per item, one bar or line per name, with a legend.
     chart(data, o) {
-      const items = (Array.isArray(data) ? data : []).map((d, i) => (typeof d === 'object' && d ? { label: String(d.label ?? d.name ?? i + 1), value: Number(d.value ?? d.count ?? d.total) || 0 } : { label: String(i + 1), value: Number(d) || 0 }));
-      const type = ['hbar', 'line', 'area', 'pie', 'donut'].includes(o.type) ? o.type : 'bar';
-      const summary = `${o.label || 'Chart'}: ${items.map((d) => `${d.label} ${d.value}`).join(', ')}`;
-      const tip = (d) => h('title', {}, [`${d.label}: ${d.value}`]);
+      const names = Array.isArray(o.series) ? o.series.map(String).filter(Boolean).slice(0, 12) : null;
+      const label = (d, i) => String(d.label ?? d.name ?? i + 1);
+      const items = (Array.isArray(data) ? data : []).map((d, i) => (typeof d === 'object' && d
+        ? { label: label(d, i), value: Number(d.value ?? d.count ?? d.total) || 0, values: names ? names.map((k) => Number(d[k]) || 0) : null }
+        : { label: String(i + 1), value: Number(d) || 0, values: names ? names.map(() => Number(d) || 0) : null }));
+      const multi = !!(names && names.length);
+      let type = ['hbar', 'line', 'area', 'pie', 'donut'].includes(o.type) ? o.type : 'bar';
+      if (multi && (type === 'pie' || type === 'donut')) type = 'bar'; // a pie shows one series (the checker reports it)
+      const S = multi ? names.length : 1;
+      const vals = (d) => (multi ? d.values : [d.value]);
+      const summary = `${o.label || 'Chart'}: ${items.map((d) => (multi ? `${d.label} ${names.map((k, j) => `${k} ${d.values[j]}`).join(' ')}` : `${d.label} ${d.value}`)).join(', ')}`;
+      const tip = (d, j = -1) => h('title', {}, [j >= 0 && multi ? `${d.label}, ${names[j]}: ${d.values[j]}` : `${d.label}: ${d.value}`]);
       const n = Math.max(1, items.length);
       const color = (i) => `cluub-chart-c${i % 6}`;
+      const sc = (j) => (multi ? ` cluub-chart-s${j % 6}` : '');
       let W = 320, H = 180, marks = [], legend = null;
       if (type === 'pie' || type === 'donut') {
         // Each slice is a circle outline showing only its share (stroke-dasharray), starting at the top.
@@ -171,29 +181,34 @@ export function uiKit($, { headless, focus }) {
         });
         legend = h('ul', { class: 'cluub-chart-legend' }, items.map((d, i) => h('li', {}, [h('span', { class: `cluub-swatch ${color(i)}` }, []), `${d.label}: ${d.value} (${Math.round((Math.max(0, d.value) / total) * 100)}%)`])));
       } else if (type === 'hbar') {
-        const max = Math.max(1, ...items.map((d) => d.value)), left = 80, rowH = 26;
+        const max = Math.max(1, ...items.flatMap(vals)), left = 80, barH = multi ? Math.max(6, Math.floor(18 / S)) : 18, rowH = barH * S + 8;
         H = n * rowH + 10;
-        marks = items.flatMap((d, i) => {
-          const w = Math.max(0, (d.value / max) * (W - left - 40));
-          return [h('text', { x: String(left - 6), y: String(i * rowH + 22), 'text-anchor': 'end', class: 'cluub-chart-label' }, [d.label.slice(0, 12)]),
-            h('rect', { x: String(left), y: String(i * rowH + 8), width: String(w), height: String(rowH - 8), class: 'cluub-chart-bar' }, [tip(d)]),
-            h('text', { x: String(left + w + 4), y: String(i * rowH + 22), class: 'cluub-chart-label' }, [String(d.value)])];
-        });
+        marks = items.flatMap((d, i) => [h('text', { x: String(left - 6), y: String(i * rowH + 8 + (barH * S) / 2 + 4), 'text-anchor': 'end', class: 'cluub-chart-label' }, [d.label.slice(0, 12)]),
+          ...vals(d).flatMap((v, j) => {
+            const w = Math.max(0, (Math.max(0, v) / max) * (W - left - 40)), top = i * rowH + 8 + j * barH;
+            return [h('rect', { x: String(left), y: String(top), width: String(w), height: String(barH - (multi ? 1 : 0)), class: `cluub-chart-bar${sc(j)}` }, [tip(d, j)]),
+              ...(multi && barH < 12 ? [] : [h('text', { x: String(left + w + 4), y: String(top + barH / 2 + 4), class: 'cluub-chart-label' }, [String(v)])])];
+          })]);
       } else {
-        const pad = 20, bottom = 22, max = Math.max(1, ...items.map((d) => d.value));
+        const pad = 20, bottom = 22, max = Math.max(1, ...items.flatMap(vals));
         const y = (v) => H - bottom - (Math.max(0, v) / max) * (H - bottom - pad);
         const slot = (W - 2 * pad) / n;
         const cxOf = (i) => (type === 'bar' ? pad + i * slot + slot / 2 : pad + (n > 1 ? (i * (W - 2 * pad)) / (n - 1) : (W - 2 * pad) / 2));
-        if (type === 'bar') marks = items.map((d, i) => h('rect', { x: String(pad + i * slot + 3), y: String(y(d.value)), width: String(Math.max(4, slot - 6)), height: String(H - bottom - y(d.value)), class: 'cluub-chart-bar' }, [tip(d)]));
-        else {
-          const pts = items.map((d, i) => `${cxOf(i)},${y(d.value)}`);
-          if (type === 'area') marks.push(h('polygon', { points: [`${cxOf(0)},${H - bottom}`, ...pts, `${cxOf(n - 1)},${H - bottom}`].join(' '), class: 'cluub-chart-area' }, []));
-          marks.push(h('polyline', { points: pts.join(' '), fill: 'none', class: 'cluub-chart-line' }, []));
-          marks.push(...items.map((d, i) => h('circle', { cx: String(cxOf(i)), cy: String(y(d.value)), r: '3', class: 'cluub-chart-dot' }, [tip(d)])));
+        if (type === 'bar') {
+          const bw = Math.max(2, (slot - 6) / S);
+          marks = items.flatMap((d, i) => vals(d).map((v, j) => h('rect', { x: String(pad + i * slot + 3 + j * bw), y: String(y(v)), width: String(multi ? bw : Math.max(4, slot - 6)), height: String(H - bottom - y(v)), class: `cluub-chart-bar${sc(j)}` }, [tip(d, j)])));
+        } else {
+          for (let j = 0; j < S; j++) {
+            const pts = items.map((d, i) => `${cxOf(i)},${y(vals(d)[j])}`);
+            if (type === 'area') marks.push(h('polygon', { points: [`${cxOf(0)},${H - bottom}`, ...pts, `${cxOf(n - 1)},${H - bottom}`].join(' '), class: `cluub-chart-area${sc(j)}` }, []));
+            marks.push(h('polyline', { points: pts.join(' '), fill: 'none', class: `cluub-chart-line${sc(j)}` }, []));
+            marks.push(...items.map((d, i) => h('circle', { cx: String(cxOf(i)), cy: String(y(vals(d)[j])), r: '3', class: `cluub-chart-dot${sc(j)}` }, [tip(d, j)])));
+          }
         }
         // Labels under the points or bars, when they fit.
         if (n <= 12) marks.push(...items.map((d, i) => h('text', { x: String(cxOf(i)), y: String(H - 6), 'text-anchor': 'middle', class: 'cluub-chart-label' }, [d.label.slice(0, 8)])));
       }
+      if (multi && !legend) legend = h('ul', { class: 'cluub-chart-legend' }, names.map((k, j) => h('li', {}, [h('span', { class: `cluub-swatch ${color(j)}` }, []), k])));
       return [h('figure', { class: cls('cluub-chart', o) }, [
         h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': summary, class: `cluub-chart-is-${type}` }, marks),
         legend,

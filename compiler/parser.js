@@ -11,7 +11,7 @@ export const CONTENT_TAGS = ['heading', 'subheading', 'text', 'button', 'input',
 export const CONTAINER_TAGS = ['row', 'column', 'card', 'box', 'header', 'footer', 'nav', 'section', 'grid', 'list', 'form', 'modal', 'drawer', 'tabs', 'tab', 'menu'];
 export const VOID_TAGS = ['divider', 'spinner', 'aikey'];
 export const ALL_TAGS = [...CONTENT_TAGS, ...CONTAINER_TAGS, ...VOID_TAGS];
-export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label', 'accept', 'columns', 'pageSize', 'search', 'min', 'max'];
+export const PROP_KEYS = ['on', 'to', 'placeholder', 'type', 'disabled', 'class', 'alt', 'style', 'multiline', 'options', 'label', 'accept', 'columns', 'pageSize', 'search', 'min', 'max', 'series'];
 export const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 export function parse(src, file = 'main.clb') {

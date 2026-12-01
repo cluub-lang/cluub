@@ -800,6 +800,9 @@ class Checker {
           const t = n.props.find((p) => p.name === 'type')?.value;
           const text = t?.kind === 'Str' && t.parts.every((p) => p.text !== undefined) ? t.parts.map((p) => p.text).join('') : null;
           if (text !== null && !CHART_TYPES.includes(text)) { const s = suggest(text, CHART_TYPES); this.err('E114', `"${text}" is not a chart type.`, s ? `Did you mean "${s}"?` : `Types: ${CHART_TYPES.join(', ')}.`, t); }
+          const series = n.props.find((p) => p.name === 'series');
+          if (series && (text === 'pie' || text === 'donut')) this.err('E114', `A ${text} chart shows one series, so it can't take \`series\`.`, 'Use type "bar", "hbar", "line" or "area" for several series, or remove `series`.', series.value);
+          if (series && series.value.kind === 'List' && !series.value.items.length) this.err('E114', '`series` needs at least one field name, like `series ["sales", "costs"]`.', undefined, series.value);
         }
         if (['modal', 'drawer', 'date', 'autocomplete', 'combobox', 'field', 'fields'].includes(n.tag)) {
           let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;

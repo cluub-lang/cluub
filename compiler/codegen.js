@@ -416,7 +416,7 @@ class Gen {
   kit(n, cx, ind) {
     const prop = (name) => n.props.find((p) => p.name === name);
     const opts = [];
-    for (const k of ['label', 'columns', 'pageSize', 'search', 'min', 'max', 'type', 'placeholder', 'options']) {
+    for (const k of ['label', 'columns', 'series', 'pageSize', 'search', 'min', 'max', 'type', 'placeholder', 'options']) {
       const p = prop(k);
       if (!p) continue;
       // `fields draft, type Order` passes the model itself.

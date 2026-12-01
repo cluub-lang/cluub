@@ -161,6 +161,7 @@ page Account at "/account" for signed in else go to "/login"
 ```
 table orders, columns ["item", "total"], pageSize 10, search, label "Orders"   # sort by clicking a heading
 chart totals, type "line", label "Sales"          # numbers or {label, value}; bar (default), hbar, line, area, pie, donut
+chart months, series ["sales", "costs"]           # several numbers per item, one bar or line each, with a legend
 date due, min "2026-01-01"                         # bound to a state
 autocomplete city, options cities                  # suggestions while typing (any text allowed)
 combobox city, options cities                      # its own list; the state is always one of the options

@@ -70,8 +70,10 @@ img { max-width: 100%; border-radius: var(--radius); }
 .cluub-pager { display: flex; gap: var(--gap); align-items: center; justify-content: flex-end; margin-top: calc(var(--gap) / 2); }
 .cluub-chart { margin: var(--gap) 0; } .cluub-chart svg { width: 100%; max-width: 40rem; height: auto; }
 :root { --chart-1: var(--primary); --chart-2: #E69F00; --chart-3: #009E73; --chart-4: #CC79A7; --chart-5: #56B4E9; --chart-6: #D55E00; }
-.cluub-chart-bar { fill: var(--primary); } .cluub-chart-line { stroke: var(--primary); stroke-width: 3; }
-.cluub-chart-area { fill: var(--primary); opacity: .18; } .cluub-chart-dot { fill: var(--primary); }
+.cluub-chart-bar { fill: var(--c, var(--primary)); } .cluub-chart-line { fill: none; stroke: var(--c, var(--primary)); stroke-width: 3; }
+.cluub-chart-area { fill: var(--c, var(--primary)); opacity: .18; } .cluub-chart-dot { fill: var(--c, var(--primary)); }
+.cluub-chart-s0 { --c: var(--chart-1); } .cluub-chart-s1 { --c: var(--chart-2); } .cluub-chart-s2 { --c: var(--chart-3); }
+.cluub-chart-s3 { --c: var(--chart-4); } .cluub-chart-s4 { --c: var(--chart-5); } .cluub-chart-s5 { --c: var(--chart-6); }
 .cluub-chart-label { fill: var(--muted); font-size: 11px; }
 .cluub-chart-is-pie, .cluub-chart-is-donut { max-width: 14rem !important; }
 .cluub-chart-c0 { stroke: var(--chart-1); background: var(--chart-1); } .cluub-chart-c1 { stroke: var(--chart-2); background: var(--chart-2); }

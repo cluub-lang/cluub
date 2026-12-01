@@ -162,7 +162,7 @@
     },
     "property": {
       "name": "variable.parameter.property.cluub",
-      "match": "(?<=,)\\s*(placeholder|disabled|class|alt|style|multiline|options|type|to)\\b|\\b(placeholder|disabled|multiline|options)\\b"
+      "match": "(?<=,)\\s*(placeholder|disabled|class|alt|style|multiline|options|type|to|label|accept|columns|series|pageSize|search|min|max)\\b|\\b(placeholder|disabled|multiline|options)\\b"
     },
     "builtin": {
       "name": "support.function.builtin.cluub",
