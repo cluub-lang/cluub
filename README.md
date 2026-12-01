@@ -44,7 +44,7 @@ page Home at "/"
     button "Add", on click save, style primary
 ```
 
-A validated model, a JSON-file database, business rules, a typed REST endpoint and a reactive page. `cluub test` writes and runs the tests for all of it.
+A validated model, a JSON-file database, business rules, a typed REST endpoint and a reactive page. `cluub test` writes and runs the tests for all of it. `cluub fmt` formats it in one style, and `cluub fix` (or `cluub dev --fix` on every save) fixes the problems that have one safe fix.
 
 ## What's built in
 

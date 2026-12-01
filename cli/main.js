@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { compile, formatAll, generateTests, explain, CODES, sourceMap, migrate } from '../compiler/index.js';
+import { compile, formatAll, formatDiagnostic, generateTests, explain, CODES, sourceMap, migrate, format, fix } from '../compiler/index.js';
 import { createProject } from './new.js';
 
 const HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,7 +14,7 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run'];
+  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check'];
   if (rest[i].startsWith('--') && rest[i].includes('=')) { const [k, ...v] = rest[i].slice(2).split('='); flags[k] = v.join('='); }
   // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
   else if (rest[i] === '--inspect') flags.inspect = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
@@ -24,7 +24,7 @@ for (let i = 0; i < rest.length; i++) {
 
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
-  backup: backupCmd, restore: restoreCmd, migrate: migrateCmd,
+  backup: backupCmd, restore: restoreCmd, migrate: migrateCmd, fmt: fmtCmd, fix: fixCmd,
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -36,12 +36,15 @@ ${bold('Cluub')} ${dim(VERSION)}: one language for frontend, backend and AI.
 ${bold('Start')}
   cluub new <name> [--template app|ai-chat|blank|showcase]   Create a project
               [--db json|sqlite|postgres|mysql|mongo] Where the stores keep their data (default json)
-  cluub dev [--port 3000]                           Run with live reload
+              [--fix]                              \`npm run dev\` fixes safe problems on every save
+  cluub dev [--port 3000] [--fix]                   Run with live reload (--fix: fix problems on every save)
   cluub dev --inspect[=9229]                        Also open the debugger (breakpoints in .clb files)
   cluub make "<what you want>"                      Let AI write or change code for you
 
 ${bold('Quality')}
   cluub check                                       Find errors and get suggestions
+  cluub fix [--dry-run]                             Fix the problems that have one safe fix
+  cluub fmt [file|folder] [--check]                 Format .clb files (--check: list, don't write)
   cluub test [filter] [--no-generate]               Generate and run tests (frontend + backend)
   cluub test --inspect[=9229] [filter]              Wait for a debugger, then run the tests
   cluub test --record-ai                            Run tests against the real AI and save replies
@@ -250,10 +253,10 @@ function summary(result) {
 
 // ---------- commands ----------
 function newProject() {
-  const { dest } = createProject(args[0], { template: flags.template || 'app', database: flags.db || 'json' });
+  const { dest } = createProject(args[0], { template: flags.template || 'app', database: flags.db || 'json', autofix: !!flags.fix });
   const name = path.basename(dest);
   const template = flags.template || 'app';
-  console.log(`\n${green('✓')} Created ${bold(name)} from the ${cyan(template)} template.\n\n  cd ${name}\n  cluub dev\n\nThen open http://localhost:3000. Edit any .clb file and the page reloads.\n${template !== 'blank' ? `For AI features, run ${cyan('cluub ai set claude')} (or openai / gemini) to add your own key.\n` : ''}`);
+  console.log(`\n${green('✓')} Created ${bold(name)} from the ${cyan(template)} template.\n\n  cd ${name}\n  cluub dev${flags.fix ? ' --fix' : ''}\n\nThen open http://localhost:3000. Edit any .clb file and the page reloads.\n${template !== 'blank' ? `For AI features, run ${cyan('cluub ai set claude')} (or openai / gemini) to add your own key.\n` : ''}`);
 }
 
 async function build() {
@@ -300,9 +303,13 @@ async function dev() {
   const { startServer } = await import('../runtime/node.js');
   let port = Number(flags.port || 0);
   let srv = null;
+  // --fix: files this process wrote, so writing them doesn't trigger another rebuild.
+  const selfWrites = new Map();
   const rebuild = async (first) => {
+    const fixed = flags.fix ? applyFixes(root, { selfWrites }) : [];
     const r = compileProject(root);
     console.clear?.();
+    for (const a of fixed) console.log(`${green('✓ fixed')} ${a.file}:${a.line} ${dim(a.code)} ${a.title}`);
     const ok = report(r);
     if (!ok) { console.log(dim('Waiting for you to fix the errors above…')); return; }
     if (!port) port = Number(process.env.PORT || 0);
@@ -317,6 +324,12 @@ async function dev() {
   fs.watch(root, { recursive: true }, (_, file) => {
     const f = String(file || '');
     if (!f || f.startsWith('dist') || f.startsWith('storage') || !(f.endsWith('.clb') || f.endsWith('.css') || f === '.env')) return;
+    const rel = f.split(path.sep).join('/');
+    if (selfWrites.has(rel)) {
+      let now = null; try { now = fs.readFileSync(path.join(root, f), 'utf8'); } catch { /* deleted */ }
+      if (now === selfWrites.get(rel)) return; // our own --fix write
+      selfWrites.delete(rel);
+    }
     clearTimeout(timer);
     timer = setTimeout(() => rebuild(false).catch((e) => console.error(red(e.message))), 60);
   });
@@ -451,6 +464,74 @@ function check() {
   report(r);
   if (r.ok) console.log(`${green('✓')} No errors ${dim(`(${r.diagnostics.length} suggestions · checked in ${r.ms}ms)`)}`);
   else process.exit(1);
+}
+
+// Applies `fix` to the project's files, writes the result and formats the changed files.
+// Returns the fixes made. With dryRun nothing is written.
+function applyFixes(root, { dryRun = false, selfWrites = null } = {}) {
+  const sources = readSources(root);
+  const res = fix(sources, { enforceFolders: true });
+  if (dryRun) return res.applied;
+  const write = (rel, text) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, text);
+    selfWrites?.set(rel, text);
+  };
+  for (let [rel, text] of Object.entries(res.files)) {
+    try { text = format(text, rel); } catch { /* still has a syntax error: keep the fixed text as it is */ }
+    write(rel, text);
+  }
+  for (const m of res.moves) { fs.rmSync(path.join(root, m.from), { force: true }); selfWrites?.set(m.from, null); }
+  return res.applied;
+}
+
+function fixCmd() {
+  const root = findRoot();
+  const dryRun = !!flags['dry-run'];
+  const applied = applyFixes(root, { dryRun });
+  for (const a of applied) console.log(`${a.file}:${a.line} ${yellow(a.code)} ${a.title}`);
+  if (!applied.length) console.log(dim('Nothing to fix automatically.'));
+  else if (dryRun) console.log(dim(`${applied.length} fix${applied.length === 1 ? '' : 'es'} found (dry run: nothing was changed). Run \`cluub fix\` to apply them.`));
+  else console.log(`${green('✓')} Made ${applied.length} fix${applied.length === 1 ? '' : 'es'}. Run ${cyan('cluub check')} to see what is left.`);
+}
+
+// `cluub fmt [file|folder ...] [--check]`: the one canonical style for .clb files.
+function fmtCmd() {
+  const targets = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.') || ['dist', 'node_modules'].includes(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!(e.name === 'generated' && path.basename(dir) === 'tests')) walk(full); }
+      else if (e.name.endsWith('.clb')) targets.push(full);
+    }
+  };
+  if (args.length) for (const a of args) {
+    const full = path.resolve(a);
+    if (!fs.existsSync(full)) throw new Error(`There is no file or folder "${a}".`);
+    if (fs.statSync(full).isDirectory()) walk(full); else targets.push(full);
+  } else walk(findRoot());
+  const check = !!flags.check;
+  let changed = 0, failed = 0;
+  for (const full of targets) {
+    const rel = path.relative(process.cwd(), full) || full;
+    const src = fs.readFileSync(full, 'utf8');
+    let out;
+    try { out = format(src, rel); } catch (e) {
+      failed++;
+      if (e.diag) console.log(formatDiagnostic(e.diag, { [rel]: src.replace(/\r\n/g, '\n') }, color) + dim(`  ${rel} was not formatted (fix the error first).`));
+      else console.log(red(`✗ ${rel}: ${e.message}`));
+      continue;
+    }
+    if (out === src) continue;
+    changed++;
+    if (check) console.log(`${yellow('would format')} ${rel}`);
+    else { fs.writeFileSync(full, out); console.log(`${green('formatted')} ${rel}`); }
+  }
+  if (check && changed) console.log(red(`✗ ${changed} file${changed === 1 ? '' : 's'} not formatted.`) + ` Run ${cyan('cluub fmt')} to format ${changed === 1 ? 'it' : 'them'}.`);
+  else if (!changed && !failed) console.log(`${green('✓')} ${targets.length} file${targets.length === 1 ? '' : 's'} already formatted.`);
+  if (failed || (check && changed)) process.exit(1);
 }
 
 function explainCmd() {

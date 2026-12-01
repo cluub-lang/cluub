@@ -69,7 +69,8 @@ export function validateName(name) {
   return null;
 }
 
-export function createProject(name, { template = 'app', cwd = process.cwd(), database = 'json' } = {}) {
+// autofix: the `dev` script runs `cluub dev --fix`, which fixes safe problems on every save.
+export function createProject(name, { template = 'app', cwd = process.cwd(), database = 'json', autofix = false } = {}) {
   if (!DATABASES[database]) throw new Error(`Unknown database "${database}". Choose ${Object.keys(DATABASES).join(', ')}.`);
   const problem = validateName(name);
   if (problem) throw new Error(problem);
@@ -94,7 +95,7 @@ export function createProject(name, { template = 'app', cwd = process.cwd(), dat
   // package.json, so `npm install` + `npm run dev` work without a global install.
   fs.writeFileSync(path.join(dest, 'package.json'), JSON.stringify({
     name: name.toLowerCase(), private: true, type: 'module',
-    scripts: { dev: 'cluub dev', test: 'cluub test', build: 'cluub build', start: 'cluub start', check: 'cluub check' },
+    scripts: { dev: autofix ? 'cluub dev --fix' : 'cluub dev', test: 'cluub test', build: 'cluub build', start: 'cluub start', check: 'cluub check' },
     devDependencies: { '@cluub-lang/cluub': `^${VERSION}` },
   }, null, 2) + '\n');
   // Claude skills and project rules, so every developer and AI tool works the same way.
@@ -106,7 +107,7 @@ This is a Cluub app (\`.clb\` files). Language reference: https://cluub-lang.git
 
 ## Rules
 - Follow the folder layout and layers: page -> api -> service -> store / client / ai.
-- Run \`cluub check\` (no errors) and \`cluub test\` (all pass) after every change.
+- Run \`cluub fix\` (safe automatic fixes) and \`cluub fmt\` (formatting), then \`cluub check\` (no errors) and \`cluub test\` (all pass) after every change.
 - Every business rule and bug fix gets a test in \`tests/\`; never edit \`tests/generated/\`.
 - Never put API keys in code; use \`cluub ai set <provider>\`.
 - Commit messages follow Conventional Commits; don't push or open PRs without being asked.
@@ -118,7 +119,7 @@ cluub-code-review, cluub-review-pr, cluub-fix-issue, cluub-security, cluub-acces
   const gi = path.join(dest, '.gitignore');
   const ignore = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';
   if (!/^node_modules\/?$/m.test(ignore)) fs.writeFileSync(gi, ignore + 'node_modules/\n');
-  return { dest, appName, template, database };
+  return { dest, appName, template, database, autofix };
 }
 
 // Points every store in data/ at the chosen database and adds what that database needs.

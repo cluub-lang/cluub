@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm create cluub@latest [name] [--template app|ai-chat|blank|showcase] [--db json|sqlite|postgres|mysql|mongo]
+// npm create cluub@latest [name] [--template app|ai-chat|blank|showcase] [--db json|sqlite|postgres|mysql|mongo] [--fix]
 // Also works with: pnpm create cluub, yarn create cluub, bun create cluub.
 import { stdin, stdout, argv, env, exit, versions } from 'node:process';
 
@@ -15,14 +15,21 @@ const useColor = stdout.isTTY && !env.NO_COLOR;
 const paint = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
 const bold = paint(1), dim = paint(2), green = paint(32), cyan = paint(36), red = paint(31);
 
+// Options may come before or after the project name: `--template app`, `--template=app`, `-t app`,
+// `--db sqlite`, `--fix` (a switch: it never takes the next word, so it can't swallow the name).
 const args = argv.slice(2);
-const tIndex = args.findIndex((a) => a === '--template' || a === '-t');
-let template = tIndex >= 0 ? args[tIndex + 1] : (args.find((a) => a.startsWith('--template=')) || '').split('=')[1];
-const dIndex = args.findIndex((a) => a === '--db');
-let database = dIndex >= 0 ? args[dIndex + 1] : (args.find((a) => a.startsWith('--db=')) || '').split('=')[1];
-// The name is the first word that is neither a flag nor a flag's value, so flags may come first.
-const flagValue = (i) => (tIndex >= 0 && i === tIndex + 1) || (dIndex >= 0 && i === dIndex + 1);
-let name = args.find((a, i) => !a.startsWith('-') && !flagValue(i));
+let name, template, database, autofix;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--') continue;
+  const m = args[i].match(/^--?([A-Za-z][\w-]*)(?:=(.*))?$/);
+  if (!m) { if (name === undefined) name = args[i]; continue; }
+  const key = m[1] === 't' ? 'template' : m[1];
+  const value = () => m[2] ?? (args[i + 1] !== undefined && !args[i + 1].startsWith('-') ? args[++i] : undefined);
+  if (key === 'template') template = value();
+  else if (key === 'db') database = value();
+  else if (key === 'fix') autofix = m[2] === undefined || !/^(no|n|false|0)$/i.test(m[2]);
+  else if (key === 'no-fix') autofix = false;
+}
 
 const pm = (env.npm_config_user_agent || 'npm').split('/')[0];
 const run = (script) => (pm === 'npm' ? `npm run ${script}` : `${pm} ${script}`);
@@ -56,12 +63,15 @@ async function main() {
         database = keys[Number(answer) - 1] || (keys.includes(answer) ? answer : 'json');
       } else database = 'json';
     }
+    if (autofix === undefined) {
+      autofix = rl ? /^y(es)?$/i.test((await rl.question(`${cyan('?')} Fix problems automatically when you save? ${dim('(y/N)')}: `)).trim()) : false;
+    }
   } finally { rl?.close(); }
 
-  const { dest } = createProject(name, { template, ...(database ? { database } : {}) });
+  const { dest } = createProject(name, { template, ...(database ? { database } : {}), autofix });
   console.log(`\n${green('✓')} Created ${bold(name)} with the ${cyan(template)} template${database && database !== 'json' ? ` and ${cyan(database)}` : ''} in ${dim(dest)}\n`);
   console.log(`Next steps:\n\n  cd ${name}\n  ${pm} install\n${['postgres', 'mysql', 'mongo'].includes(database) ? `  cp .env.example .env\n  docker compose -f db.compose.yml up -d\n` : ''}  ${run('dev')}\n`);
-  console.log(`Then open ${cyan('http://localhost:3000')}. Edit any .clb file and the page reloads.`);
+  console.log(`Then open ${cyan('http://localhost:3000')}. Edit any .clb file and the page reloads${autofix ? ' (safe problems are fixed on every save)' : ''}.`);
   if (template !== 'blank') console.log(`AI features use ${bold('your own key')}: ${cyan('npx cluub ai set claude')} (or openai / gemini).`);
   console.log(`\nDocs: ${cyan('https://cluub-lang.github.io/')}\n`);
 }

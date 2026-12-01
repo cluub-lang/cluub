@@ -3112,4 +3112,115 @@ service SupportBot
       good ? ok('ollama model with a tag and custom host message') : bad('ollama model with a tag and custom host message', `model=${seen?.body.model} message=${e.message}`);
     }
   }
+
+  // ---------- cluub fmt ----------
+  // Compiled code carries `/*@file:line*/` markers; formatting may move lines, so compare without them.
+  const sameMeaning = (a, b) => {
+    const strip = (r) => [r.ok, r.server, r.client].map((x) => String(x).replace(/\/\*@[^*]*\*\//g, '')).join('\n');
+    return strip(compile({ 'main.clb': a })) === strip(compile({ 'main.clb': b }));
+  };
+  {
+    const { format } = await import('../compiler/index.js');
+    const messy = 'model Item\r\n  title :text,required   # aligned comment\r\n  qty: number=1  # two spaces\r\n  tags : list of text=[ ]\r\n'
+      + 'service Items\r\n  about "Items, # not a comment == {1+2}"\r\n  action total( a:number,b : number ) -> number\r\n'
+      + '    let xs=[ 1,2,[3,4 ] , ]\r\n    let o={a:1,b:{c:-2}}\r\n    let f = xs.map( x=>x*2 )\r\n    if a>b and not (a<0)\r\n      return a-b\r\n    return -1\r\n\r\n\r\n\r\n'
+      + '  action prompt(name: text) -> text\r\n    return ask ai """\r\n        Hello {name}   \r\n\t  odd   indent\r\n      """  # after\r\n'
+      + 'page Home at "/"\r\n  state n = 0\r\n  view\r\n    text "n is {n+1} # é😀"\r\n    button "Go" ,on click go( )\r\n  action go()\r\n    n = n+1\r\n\r\n';
+    const want = 'model Item\n  title: text, required  # aligned comment\n  qty: number = 1  # two spaces\n  tags: list of text = []\n\n'
+      + 'service Items\n  about "Items, # not a comment == {1+2}"\n  action total(a: number, b: number) -> number\n'
+      + '    let xs = [1, 2, [3, 4],]\n    let o = {a: 1, b: {c: -2}}\n    let f = xs.map(x => x * 2)\n    if a > b and not (a < 0)\n      return a - b\n    return -1\n\n'
+      + '  action prompt(name: text) -> text\n    return ask ai """\n        Hello {name}   \n\t  odd   indent\n      """  # after\n\n'
+      + 'page Home at "/"\n  state n = 0\n  view\n    text "n is {n+1} # é😀"\n    button "Go", on click go()\n  action go()\n    n = n + 1\n';
+    const out = format(messy, 'main.clb');
+    out === want ? ok('fmt: canonical spacing, blank lines, comments and """ blocks kept') : bad('fmt: canonical spacing, blank lines, comments and """ blocks kept', JSON.stringify(out));
+    format(out) === out ? ok('fmt is idempotent') : bad('fmt is idempotent', JSON.stringify(format(out)));
+    sameMeaning(messy.replace(/\r\n/g, '\n'), out) ? ok('fmt keeps the compiled code the same') : bad('fmt keeps the compiled code the same');
+    // Comment-only lines, comments above declarations, one-line declarations next to each other.
+    const grouped = '# Stores\nstore A holds Item\nstore B holds Item\nmodel Item\n  x: text\n# The service\nservice S\n  action a() -> number\n    # inside\n    return 1\n';
+    const g = format(grouped);
+    g === '# Stores\nstore A holds Item\nstore B holds Item\nmodel Item\n  x: text\n\n# The service\nservice S\n  action a() -> number\n    # inside\n    return 1\n'
+      ? ok('fmt: one blank line after a declaration body, comments stay with their declaration') : bad('fmt: one blank line after a declaration body, comments stay with their declaration', JSON.stringify(g));
+    // Unary minus, lambdas, nested lists and objects, multi-line brackets.
+    const exprs = 'service S\n  action a(x: number) -> any\n    let m = [ -1, x-1, x - -1, (-x) ]\n    let ys = [\n      {a: [1,2]},\n      {b: x=>x}\n    ]\n    return m.map(v=>v*-1).where( v => v>0 )\n';
+    const e = format(exprs);
+    (e === 'service S\n  action a(x: number) -> any\n    let m = [-1, x - 1, x - -1, (-x)]\n    let ys = [\n      {a: [1, 2]},\n      {b: x => x}\n    ]\n    return m.map(v => v * -1).where(v => v > 0)\n' && format(e) === e && sameMeaning(exprs, e))
+      ? ok('fmt: unary minus, lambdas, nested lists and objects') : bad('fmt: unary minus, lambdas, nested lists and objects', JSON.stringify(e));
+    const empties = [format(''), format('\n\n  \n'), format('# just a note'), format('app Demo')];
+    JSON.stringify(empties) === JSON.stringify(['', '', '# just a note\n', 'app Demo\n']) ? ok('fmt: empty files and the final newline') : bad('fmt: empty files and the final newline', JSON.stringify(empties));
+    // A file that doesn't lex or parse is never formatted.
+    const refused = ['model A\n  x: text,\n', 'model A\n\tx: text\n', 'service S\n  action a() -> bool\n    return 1 == 1\n', 'page P at "/"\n  view\n    text "{a ==}"\n', 'model A\n   x: text\n'].map((src) => {
+      try { format(src); return 'formatted'; } catch (err) { return `${err.diag?.code}:${err.diagnostics?.length}`; }
+    });
+    JSON.stringify(refused) === JSON.stringify(['E010:1', 'E001:1', 'E006:1', 'E006:1', 'E002:1']) ? ok('fmt refuses files that do not parse') : bad('fmt refuses files that do not parse', JSON.stringify(refused));
+  }
+
+  // ---------- cluub fix ----------
+  {
+    const { fix } = await import('../compiler/index.js');
+    const run = (files, opts) => { const r = fix(files, opts); return { ...r, log: r.applied.map((a) => `${a.file}:${a.line} ${a.code} ${a.title}`) }; };
+    const expect = (label, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(label) : bad(label, `got  ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`));
+    // Tabs (only indentation, never inside """text""") and symbol operators, also inside {expressions} after unicode.
+    let r = run({ 'main.clb': 'service S\n\taction a(x: number) -> text\n\t\tif x==1 && !(x != 2) || x==3\n\t\t\treturn """\n\t\t\t\tkeep\ttabs\n\t\t\t\t"""\n\t\treturn "é😀 {x==1}"\n' });
+    expect('fix: tabs and symbol operators', r.files['main.clb'],
+      'service S\n  action a(x: number) -> text\n    if x is 1 and not (x is not 2) or x is 3\n      return """\n\t\t\t\tkeep\ttabs\n\t\t\t\t"""\n    return "é😀 {x is 1}"\n');
+    expect('fix: tabs and symbol operators are listed', r.log.map((l) => l.split(' ').slice(0, 2).join(' ')),
+      ['main.clb:2 E001', 'main.clb:3 E006', 'main.clb:3 E006', 'main.clb:3 E006', 'main.clb:3 E006', 'main.clb:3 E006', 'main.clb:3 E006', 'main.clb:4 E001', 'main.clb:7 E006']);
+    // Misspellings with exactly one suggestion: types, uses, names, store methods, fields, chart types, app settings.
+    r = run({ 'main.clb': 'app Demo\n  prot 3000\n\nmodel Item\n  title: txt\n  qty: number = 1\n\nstore Items holds Itme\n\nservice S\n  uses Itms\n  action a(x: number) -> number\n    let total = x * 2\n    let item = Item(titel: "a")\n    return totl + Items.cont() + "{totl}".count\n\npage P at "/"\n  state xs = [1]\n  view\n    chart xs, type "lin"\n' });
+    expect('fix: spelling suggestions', r.files['main.clb'], 'app Demo\n  port 3000\n\nmodel Item\n  title: text\n  qty: number = 1\n\nstore Items holds Item\n\nservice S\n  uses Items\n  action a(x: number) -> number\n    let total = x * 2\n    let item = Item(title: "a")\n    return total + Items.count() + "{total}".count\n\npage P at "/"\n  state xs = [1]\n  view\n    chart xs, type "line"\n');
+    expect('fix: spelling fixes are listed', r.log, ['main.clb:2 W108 "prot" → "port"', 'main.clb:5 E105 "txt" → "text"', 'main.clb:8 E105 "Itme" → "Item"', 'main.clb:11 E104 "Itms" → "Items"', 'main.clb:14 E109 "titel" → "title"', 'main.clb:15 E105 "totl" → "total"', 'main.clb:15 E107 "cont" → "count"', 'main.clb:15 E105 "totl" → "total"', 'main.clb:20 E114 "lin" → "line"']);
+    r = run({ 'main.clb': 'service S\n  action a() -> number\n    return 1\n\nservice T\n  uses S\n  action b() -> text\n    return ask ai "hi" with tools S.aa\n\npage P at "/"\n  state n = 0\n  view\n    buton "Go", on click go\n  action go()\n    n = n + 1\n' });
+    expect('fix: view elements and AI tools', r.log, ['main.clb:8 E107 "aa" → "a"', 'main.clb:13 E013 "buton" → "button"']);
+    // A missing `uses`: a new line after `about`, or added to the existing line (keeping its comment). Never across layers.
+    r = run({ 'main.clb': 'model Item\n  title: text\n\nstore Items holds Item\n\nservice S\n  about "x"\n  action a() -> number\n    return Items.count()\n\nservice T\n  uses Items  # data\n  action b() -> number\n    return S.a() + Items.count()\n\npage P at "/"\n  state n = 0\n  when loaded\n    n = S.a()\n  view\n    text "{n}"\n' });
+    expect('fix: adds missing uses lines, never across layers', [r.files['main.clb'].split('\n').slice(5, 13).join('\n'), r.log, r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)],
+      ['service S\n  about "x"\n  uses Items\n  action a() -> number\n    return Items.count()\n\nservice T\n  uses Items, S  # data', ['main.clb:9 E106 added `uses Items` to S', 'main.clb:15 E106 added `uses S` to T'], ['E201']]);
+    // Naming: rename every reference (tokens, {expressions} in text, notify/when channels) across files.
+    r = run({ 'app.clb': 'app Demo\n', 'models/item.clb': 'model item_thing\n  first_name: text\n', 'data/items.clb': 'store items holds item_thing\n',
+      'services/s.clb': 'service S\n  uses items\n  action get_one(first_name: text) -> item_thing\n    notify "items"\n    return items.add(item_thing(first_name: first_name))\n  action b() -> text\n    let x = get_one("a")\n    return """\n      Name: {x.first_name}\n      """\n' }, { enforceFolders: true });
+    expect('fix: renames names everywhere', [r.files['services/s.clb'], r.files['data/items.clb'], r.files['models/item.clb'], r.log],
+      ['service S\n  uses Items\n  action getOne(firstName: text) -> ItemThing\n    notify "Items"\n    return Items.add(ItemThing(firstName: firstName))\n  action b() -> text\n    let x = getOne("a")\n    return """\n      Name: {x.firstName}\n      """\n',
+        'store Items holds ItemThing\n', 'model ItemThing\n  firstName: text\n',
+        ['data/items.clb:1 E102 renamed "items" to "Items" (4 places)', 'models/item.clb:1 E102 renamed "item_thing" to "ItemThing" (4 places)', 'models/item.clb:2 E103 renamed "first_name" to "firstName" (5 places)', 'services/s.clb:3 E103 renamed "get_one" to "getOne" (2 places)']]);
+    // A rename that would merge two names is skipped.
+    r = run({ 'main.clb': 'service S\n  action get_one() -> number\n    return 1\n  action getOne() -> number\n    return get_one()\n' });
+    expect('fix: a rename that would collide is skipped', [Object.keys(r.files), r.applied.length, r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)], [[], 0, ['E103']]);
+    // Wrong folder: a file with one declaration moves; a file with two stays.
+    r = run({ 'app.clb': 'app Demo\n', 'models.clb': 'model Item\n  title: text\n', 'stuff.clb': 'model A\n  a: text\n\nmodel B\n  b: text\n' }, { enforceFolders: true });
+    expect('fix: moves a declaration to its folder', [r.moves, Object.keys(r.files), r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)], [[{ from: 'models.clb', to: 'models/item.clb' }], ['models/item.clb'], ['E301', 'E301']]);
+    // Windows line endings stay; empty files and files with nothing to fix are not returned.
+    r = run({ 'main.clb': 'app Demo\r\n  prot 3000\r\n', 'empty.clb': '', 'ok.clb': 'model Item\n  title: text\n' });
+    expect('fix: keeps Windows line endings, skips empty files', [r.files, r.log], [{ 'main.clb': 'app Demo\r\n  port 3000\r\n' }, ['main.clb:2 W108 "prot" → "port"']]);
+    // A fix is kept only when it lowers the error count: correcting "OrderAp" fixes the page that declares
+    // `uses OrderApi`, but in a page without it the fix would only trade one error (E105) for another (E106).
+    const orders = (uses) => ({ 'main.clb': `service OrderService\n  action all() -> number\n    return 1\n\napi OrderApi at "/api/orders"\n  uses OrderService\n  get list at "/"\n    return OrderService.all()\n\npage P at "/"\n${uses}  state n = 0\n  when loaded\n    n = OrderAp.list()\n  view\n    text "{n}"\n` });
+    const withUses = run(orders('  uses OrderApi\n')), without = run(orders(''));
+    expect('fix: never makes the error count go up', [withUses.files['main.clb']?.includes('n = OrderApi.list()'), withUses.diagnostics.filter((d) => d.severity === 'error').length, Object.keys(without.files), without.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)], [true, 0, [], ['E105']]);
+  }
+
+  // ---------- npm create cluub --fix ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process');
+    const { createProject } = await import('../cli/new.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-fix-'));
+    const res = {};
+    try {
+      const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+      fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
+      fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+      fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
+      const create = (...a) => cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' });
+      const dev = (n) => { try { return JSON.parse(fsm.readFileSync(pathm.join(dir, n, 'package.json'), 'utf8')).scripts.dev; } catch { return null; } };
+      create('--fix', 'fix-first', '--template', 'blank');
+      create('fix-last', '--template', 'blank', '--fix');
+      create('--template', 'blank', '--fix', 'fix-middle');
+      create('--fix=no', '-t', 'blank', 'fix-no');
+      create('plain', '--template=blank', '--db', 'json');
+      res.got = ['fix-first', 'fix-last', 'fix-middle', 'fix-no', 'plain'].map(dev);
+      res.noStray = !fsm.existsSync(pathm.join(dir, 'blank')) && !fsm.existsSync(pathm.join(dir, '--fix'));
+      res.api = dev(pathm.relative(dir, createProject('api-fix', { template: 'blank', cwd: dir, autofix: true }).dest));
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    JSON.stringify(res) === JSON.stringify({ got: ['cluub dev --fix', 'cluub dev --fix', 'cluub dev --fix', 'cluub dev', 'cluub dev'], noStray: true, api: 'cluub dev --fix' })
+      ? ok('npm create cluub --fix: anywhere in the arguments, never taken as the name') : bad('npm create cluub --fix: anywhere in the arguments, never taken as the name', JSON.stringify(res));
+  }
 }

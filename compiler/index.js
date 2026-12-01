@@ -10,6 +10,8 @@ export { explain } from './explain.js';
 export { sourceMap } from './sourcemap.js';
 export { migrate, findDeprecations, DEPRECATIONS } from './migrate.js';
 import { findDeprecations } from './migrate.js';
+export { format } from './format.js';
+export { fix } from './fix.js';
 
 // files: { "models/todo.clb": "model Todo ...", ... }
 export function compile(files, opts = {}) {

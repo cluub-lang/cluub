@@ -6,7 +6,7 @@ description: Review Cluub (.clb) code changes for correctness, architecture, nam
 # Code review for Cluub apps
 
 1. **Get the change**: `git diff` (or the files/branch named). Read every changed `.clb` file fully, plus the declarations it uses.
-2. **Run the tools**: `cluub check` and `cluub test`. Report every error and warning with its code.
+2. **Run the tools**: `cluub fmt --check`, `cluub check` and `cluub test` (`cluub fix --dry-run` lists what can be fixed automatically). Report every error and warning with its code.
 3. **Review against the checklist** (cite `file:line`):
    - **Correctness**: rules match the requirement; edge cases (empty, nothing, zero, duplicates, missing ids) handled.
    - **Architecture**: page → api → service → store/client/ai; apis thin; components hold UI state only (no data, no apis); no logic in views.

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compile, formatAll, generateTests, CODES } from '../compiler/index.js';
+import { compile, formatAll, generateTests, CODES, format } from '../compiler/index.js';
 import { DECL_KEYWORDS, ALL_TAGS, PROP_KEYS } from '../compiler/parser.js';
 import { BUILTINS, STORE_METHODS, BUILTIN_TYPES } from '../compiler/checker.js';
 import { runTests } from '../runtime/testing.js';
@@ -86,6 +86,35 @@ for (const f of mdFiles) {
   });
   if (errs.length) bad(`${rel} (${blocks.length} blocks)`, errs.map(({ d, sources }) => formatAll([d], sources)).join('\n'));
   else ok(`${rel} (${blocks.length} blocks)`);
+}
+
+// Formatter: templates and docs samples are already in the canonical style, formatting twice changes
+// nothing more, and the compiled code is the same before and after (line markers aside).
+console.log('\nFormatter (cluub fmt)');
+{
+  const strip = (r) => [r.ok, r.server, r.client, r.diagnostics.map((d) => d.code).join()].map((x) => String(x).replace(/\/\*@[^*]*\*\//g, '')).join('\n');
+  const samples = [];
+  for (const t of fs.readdirSync(path.join(ROOT, 'templates'))) for (const [f, src] of Object.entries(read(path.join(ROOT, 'templates', t)))) samples.push([`templates/${t}/${f}`, src]);
+  for (const [n, src] of Object.entries(examples)) samples.push([`playground: ${n}`, src]);
+  for (const f of mdFiles) [...fs.readFileSync(f, 'utf8').matchAll(/```cluub\n([\s\S]*?)```/g)].forEach((m, i) => {
+    let src = m[1];
+    if (/^\s/.test(src)) src = `service Wrapper\n  action wrapped()\n${src.split('\n').map((l) => (l ? '  ' + l : l)).join('\n')}`;
+    else if (/^action\b/.test(src)) src = `service Wrapper\n${src.split('\n').map((l) => (l ? '  ' + l : l)).join('\n')}`;
+    else if (/^(button|row|card|heading|text|input)\b/.test(src)) src = `page Wrapper at "/"\n  view\n${src.split('\n').map((l) => (l ? '    ' + l : l)).join('\n')}`;
+    else if (/^(let|if|return|expect|try|require)\b/.test(src)) src = `service Wrapper\n  action wrapped()\n${src.split('\n').map((l) => (l ? '    ' + l : l)).join('\n')}`;
+    samples.push([`${path.relative(ROOT, f)}#${i + 1}`, src]);
+  });
+  const problems = [];
+  let unparsed = 0;
+  for (const [name, src] of samples) {
+    let once;
+    try { once = format(src, name); } catch (e) { if (e.diag) { unparsed++; continue; } problems.push(`${name}: ${e.message}`); continue; }
+    if (once !== src) problems.push(`${name}: not in the canonical style (run cluub fmt on it)`);
+    if (format(once, name) !== once) problems.push(`${name}: formatting twice changes it again`);
+    if (strip(compile({ [name]: src })) !== strip(compile({ [name]: once }))) problems.push(`${name}: the compiled code changed`);
+  }
+  problems.length ? bad('templates and docs samples are formatted, idempotent and keep their meaning', problems.join('\n'))
+    : ok(`${samples.length - unparsed} templates and docs samples are formatted, idempotent and keep their meaning (${unparsed} deliberate errors skipped)`);
 }
 
 // Tutorial: every top-level declaration shown in the chapters, in order, with

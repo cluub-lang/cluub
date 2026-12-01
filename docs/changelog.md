@@ -24,6 +24,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - Pages send the GET api calls they make at the same moment (loading several lists) as one request, `POST /_cluub/batch`.
 - **Server stack traces name `.clb` lines.** The server program carries a source map (`dist/server.js.map`, with the `.clb` text, never served), so Node's stack traces in `cluub dev`, `cluub start`, `node dist/start.mjs` and `cluub test` show frames like `services/orders.clb:12:1` instead of generated JavaScript (Node 20+). The `(at file:line)` messages work as before.
 - **Step debugging:** `cluub dev --inspect[=port]` opens the Node debugger on `127.0.0.1` (9229 by default) and `cluub test --inspect` waits for one before running the tests; breakpoints set in `.clb` files in VS Code or Chrome DevTools stop there, and survive rebuilds. See the new [Debugging](/guide/debugging) guide, with a `.vscode/launch.json` to copy.
+- `cluub fmt` formats `.clb` files in one canonical style (`--check` for CI; never changes meaning, refuses files that don't parse), and `format(src, file)` in the compiler API.
+- `cluub fix` (`--dry-run`) makes safe automatic fixes: symbol operators and tabs, single "Did you mean" spellings, missing `uses`, PascalCase/camelCase renames across the project (skipped on a collision), and moves a one-declaration file to its folder. `cluub dev --fix` fixes on every save; `cluub new --fix` and `npm create cluub` (a new question, or `--fix`) make it the project's `npm run dev`. `fix(files)` in the compiler API.
 
 ### Fixed
 
