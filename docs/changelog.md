@@ -15,6 +15,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - `node dist/start.mjs` and `cluub start` shut down cleanly on `SIGTERM`, letting requests in flight finish.
 - `cluub ci --azure` writes an Azure Pipelines file, and `cluub ci --deploy` adds a deploy step on `main`: push the Docker image to GitHub Packages, the GitLab registry or an Azure service connection, then call `DEPLOY_HOOK_URL`.
 - Tests can fake a client's answer: `fake Weather.today returns {temp: 21}`, a quick function of the arguments, or `fake Weather.today fails "Service down"`. Arguments are still checked, and the fake ends with the test.
+- Private files: with `files "private"` in `app.clb`, a file address works for one hour and only for the user the server gave it to.
+- Uploaded files that no store item saved within a day are deleted (on disk and in S3).
 
 ### Fixed
 

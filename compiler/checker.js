@@ -34,7 +34,7 @@ export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '-
 export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors', 'files'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
@@ -440,6 +440,8 @@ class Checker {
       const literal = v.kind === 'Str' && v.parts.every((p) => p.text !== undefined) ? v.parts.map((p) => p.text).join('') : null;
       if (k === 'timeout' && literal !== null && !/^\s*\d+(\.\d+)?\s*(ms|milliseconds?|s|seconds?|minutes?)\s*$/i.test(literal))
         this.warn('W108', 'timeout must look like "30 seconds"; it will be ignored.', 'Use a number followed by ms, seconds or minutes.', v.key || d);
+      if (k === 'files' && !(literal !== null && ['private', 'public'].includes(literal)))
+        this.warn('W108', 'files must be "private" or "public".', '"private": a file opens only through the address the server handed out, for one hour, to that user; "public" (the default): anyone with the address.', v.key || d);
       if (k === 'cors' && literal !== null) {
         const bad = literal.split(',').map((x) => x.trim()).filter((o) => o !== '*' && !/^https?:\/\/[^/\s?#]+$/i.test(o));
         if (bad.length || !literal.trim()) this.warn('W108', `cors lists origins like "https://admin.example.com"${bad.length ? `, not "${bad[0]}"` : ''}.`, 'Separate origins with commas; an origin is the scheme and host (and port), with no path. "*" allows every origin without cookies.', v.key || d);

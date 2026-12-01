@@ -24,6 +24,23 @@ export function diskFiles(dir) {
       catch { return null; }
     },
     async remove(id) { fs.rmSync(file(id), { force: true }); fs.rmSync(`${file(id)}.json`, { force: true }); },
+    async keep(id) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(`${file(id)}.json`, 'utf8'));
+        if (!meta.kept) fs.writeFileSync(`${file(id)}.json`, JSON.stringify({ ...meta, kept: true }));
+      } catch { /* not stored here: nothing to keep */ }
+    },
+    // Deletes files uploaded before `before` (ms) that no saved item uses. Files from before this rule
+    // (without an upload time) are never deleted.
+    async sweep(before) {
+      let n = 0;
+      for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => /^[A-Za-z0-9_-]{32}\.json$/.test(x)) : []) {
+        let meta;
+        try { meta = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
+        if (meta.uploaded && !meta.kept && meta.uploaded < before) { await this.remove(f.slice(0, 32)); n++; }
+      }
+      return n;
+    },
   };
 }
 
@@ -67,6 +84,17 @@ export function s3Files(env, fetchImpl = globalThis.fetch) {
     catch (e) { throw Object.assign(new Error(`Could not reach the file storage: ${e.message}`), { status: 502, code: 'network' }); }
     return res;
   };
+  const callList = async (token) => {
+    const u = `${base}/${enc(bucket)}?list-type=2&prefix=${enc(prefix)}${token ? `&continuation-token=${enc(token)}` : ''}`;
+    const signed = signV4({ method: 'GET', url: u, accessKey, secretKey, region });
+    let res;
+    try { res = await fetchImpl(u, { method: 'GET', headers: signed }); }
+    catch (e) { throw Object.assign(new Error(`Could not reach the file storage: ${e.message}`), { status: 502, code: 'network' }); }
+    if (!res.ok) await fail(res, 'list the files');
+    const xml = await res.text();
+    const unxml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    return { keys: [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => unxml(m[1])), next: /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unxml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] || '') || null : null };
+  };
   const fail = async (res, what) => { const t = await res.text().catch(() => ''); throw Object.assign(new Error(`The file storage refused to ${what} (${res.status}): ${(/<Message>([^<]*)/.exec(t)?.[1]) || t.slice(0, 120)}`), { status: 502, code: 'network' }); };
   return {
     where: `s3://${bucket}/${prefix}`,
@@ -86,5 +114,30 @@ export function s3Files(env, fetchImpl = globalThis.fetch) {
       return { bytes: Buffer.from(await f.arrayBuffer()), meta };
     },
     async remove(id) { await call('DELETE', prefix + id); await call('DELETE', `${prefix}${id}.json`); },
+    async keep(id) {
+      const m = await call('GET', `${prefix}${id}.json`);
+      if (!m.ok) return;
+      const meta = await m.json();
+      if (meta.kept) return;
+      const r = await call('PUT', `${prefix}${id}.json`, JSON.stringify({ ...meta, kept: true }), { 'content-type': 'application/json' });
+      if (!r.ok) await fail(r, 'save the file details');
+    },
+    async sweep(before) {
+      let n = 0, token = null;
+      do {
+        // ListObjectsV2, one page (up to 1000 keys) at a time.
+        const list = await callList(token);
+        for (const key of list.keys.filter((k) => k.endsWith('.json'))) {
+          const id = key.slice(prefix.length, -5);
+          if (!/^[A-Za-z0-9_-]{32}$/.test(id)) continue;
+          const m = await call('GET', key);
+          if (!m.ok) continue;
+          const meta = await m.json().catch(() => ({}));
+          if (meta.uploaded && !meta.kept && meta.uploaded < before) { await this.remove(id); n++; }
+        }
+        token = list.next;
+      } while (token);
+      return n;
+    },
   };
 }

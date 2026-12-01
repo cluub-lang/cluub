@@ -115,7 +115,7 @@ Values are checked when a model is created, when an api receives parameters and 
 * **AI prompt injection.** User text you interpolate into a prompt can try to steer the model. Prefer `as Model` or `as one of [...]`: the reply is validated against your model or list, so a manipulated answer still has to fit the shape.
 * **`cluub make` sends your code to the AI provider:** every `.clb` file in the project plus `LANGUAGE.md`. It doesn't send `.env`. Files are written only when the result compiles, only `.clb` files, and never paths containing `..` or absolute paths.
 * **Crashes.** The server has no automatic restart. Run it under a supervisor (systemd `Restart=always`, Docker `--restart`).
-* **Uploaded files are unlisted, not private.** Anyone with a file's address can open it; don't use uploads for private documents ([Uploaded files](/guide/deployment#uploaded-files)).
+* **Uploaded files are unlisted unless the app says `files "private"`.** By default anyone with a file's address can open it. With `files "private"` an address works for one hour, for the user the server gave it to ([Uploaded files](/guide/deployment#uploaded-files)).
 * **Little dependency risk:** Cluub and its output have zero npm dependencies. Packages you `import from npm` in a client are your own supply chain to review.
 
 ## Checklist before going live

@@ -86,8 +86,9 @@ Apps with `file` values accept uploads at `POST /_cluub/upload` and serve them a
 
 * **Where.** By default in `storage/uploads/` (one file plus a small `.json` with its name and type). Keep `storage/` on a volume. With `S3_BUCKET` set they go to S3 instead: set `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, `S3_REGION` (default `us-east-1`), and `S3_ENDPOINT` for S3-compatible storage such as Cloudflare R2 or MinIO. Cluub signs the requests itself (AWS Signature Version 4), so there is nothing to install.
 * **Safety.** Ids are 32 random characters. Common image types (PNG, JPEG, GIF, WebP, AVIF) are shown in the page; every other type is sent as a download, with a sandboxing Content-Security-Policy, so an uploaded HTML or SVG file can't run scripts on your site. File names are cleaned of paths and control characters.
-* **Who can read them.** Anyone who has a file's address can open it, as with most "unlisted" links. Don't use uploads for files that must stay private.
-* **Limits.** `maxUpload` in `app.clb` (default 10 MB) and `rateLimit` apply to uploads. A file that is uploaded but never saved in a store stays in storage; there is no cleanup yet.
+* **Who can read them.** By default anyone who has a file's address can open it, as with most "unlisted" links. With `files "private"` in `app.clb`, every file address the server hands out (in an api answer or after an upload) carries a key that works for one hour and only for the user it was given to (or only for signed-out visitors, when nobody was signed in). Without a valid key the file answers **403**, so a file is only as visible as the api answers that contain it: guard those apis with `for signed in` or `for role`. A page open for more than an hour gets fresh addresses when it reloads its data. Private files need `CLUUB_SECRET`, like sessions.
+* **Cleanup.** A file that no store item saved within a day of its upload is deleted (the server checks at start and every 6 hours). A file counts as saved once a store `add` or `update` stores it, even if that item is later removed. Files uploaded by Cluub versions before this rule are never deleted.
+* **Limits.** `maxUpload` in `app.clb` (default 10 MB) and `rateLimit` apply to uploads.
 
 ## Environment variables and `.env`
 

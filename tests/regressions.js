@@ -1823,6 +1823,78 @@ test "npm functions"
     Object.values(res).every((x) => x === true) && Object.keys(res).length === 9
       ? ok('uploads over HTTP: stored, served safely, size limit, S3 signature') : bad('uploads over HTTP: stored, served safely, size limit, S3 signature', JSON.stringify(res));
   }
+  // Private files and the cleanup of uploads nothing saved: signed addresses bound to the user, saved
+  // files kept, old unsaved ones swept (disk, S3 listing with pages, memory).
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const { diskFiles, s3Files } = await import('../runtime/files.js');
+    const { memoryFiles } = await import('../runtime/core.js');
+    const res = {};
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-private-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const src = `app Priv\n  files "private"\n\n${UPLOAD_APP}\nservice Who\n  action enter(name: text)\n    sign in {id: name}\n\napi WhoApi at "/api/who"\n  uses Who\n  post enter at "/" with name: text\n    Who.enter(name)\n`;
+    const r = compile({ 'main.clb': src });
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), r.server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'p'.repeat(40)}\n`);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    try {
+      const enter = async (name) => {
+        const x = await httpFetch(`${base}/api/who`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+        const cookies = x.headers.getSetCookie().map((c) => c.split(';')[0]);
+        return { cookie: cookies.join('; '), csrf: cookies.find((c) => c.startsWith('cluub_csrf='))?.split('=')[1] };
+      };
+      const ada = await enter('ada'), bob = await enter('bob');
+      const up = await (await httpFetch(`${base}/_cluub/upload`, { method: 'POST', headers: { cookie: ada.cookie, 'x-cluub-csrf': ada.csrf, 'content-type': 'image/png' }, body: new Uint8Array([1, 2, 3]) })).json();
+      res.signed = /^\/_cluub\/files\/[A-Za-z0-9_-]{32}\?key=/.test(up.url);
+      res.owner = (await httpFetch(`${base}${up.url}`, { headers: { cookie: ada.cookie } })).status === 200;
+      res.noKey = (await httpFetch(`${base}/_cluub/files/${up.id}`, { headers: { cookie: ada.cookie } })).status === 403;
+      res.otherUser = (await httpFetch(`${base}${up.url}`, { headers: { cookie: bob.cookie } })).status === 403;
+      res.anonymous = (await httpFetch(`${base}${up.url}`)).status === 403;
+      // Saved through the api: the answer carries a fresh key, the stored item none, and the file is kept.
+      const saved = await (await httpFetch(`${base}/api/profiles`, { method: 'POST', headers: { cookie: bob.cookie, 'x-cluub-csrf': bob.csrf, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bob', photo: up }) })).json();
+      res.answerSigned = /\?key=/.test(saved.photo.url) && (await httpFetch(`${base}${saved.photo.url}`, { headers: { cookie: bob.cookie } })).status === 200;
+      const meta = JSON.parse(fsm.readFileSync(pathm.join(dir, 'storage', 'uploads', `${up.id}.json`), 'utf8'));
+      res.kept = meta.kept === true && typeof meta.uploaded === 'number';
+    } catch (e) { res.error = e.message; }
+    finally { await srv.close(); }
+    // Sweep on disk: an old unsaved file goes, a saved one and an old-style one (no upload time) stay.
+    const files = diskFiles(pathm.join(dir, 'sweep'));
+    const day = 864e5, now = Date.now();
+    await files.put('a'.repeat(32), new Uint8Array([1]), { name: 'old.txt', uploaded: now - 2 * day });
+    await files.put('b'.repeat(32), new Uint8Array([1]), { name: 'kept.txt', uploaded: now - 2 * day });
+    await files.keep('b'.repeat(32));
+    await files.put('c'.repeat(32), new Uint8Array([1]), { name: 'legacy.txt' });
+    await files.put('d'.repeat(32), new Uint8Array([1]), { name: 'new.txt', uploaded: now });
+    const swept = await files.sweep(now - day);
+    res.diskSweep = swept === 1 && !(await files.get('a'.repeat(32))) && !!(await files.get('b'.repeat(32))) && !!(await files.get('c'.repeat(32))) && !!(await files.get('d'.repeat(32)));
+    const mem = memoryFiles();
+    await mem.put('e'.repeat(32), new Uint8Array([1]), { uploaded: now - 2 * day });
+    res.memSweep = (await mem.sweep(now - day)) === 1;
+    // Sweep on S3: two pages of keys.
+    const objects = new Map([[`uploads/${'f'.repeat(32)}.json`, JSON.stringify({ uploaded: now - 2 * day })], [`uploads/${'f'.repeat(32)}`, 'x'], [`uploads/${'g'.repeat(32)}.json`, JSON.stringify({ uploaded: now - 2 * day, kept: true })]]);
+    const deleted = [];
+    const fake = async (url, init) => {
+      const u = new URL(url);
+      if (u.searchParams.get('list-type') === '2') {
+        const page2 = u.searchParams.get('continuation-token') === 'p&2';
+        const keys = page2 ? [`uploads/${'g'.repeat(32)}.json`] : [`uploads/${'f'.repeat(32)}`, `uploads/${'f'.repeat(32)}.json`];
+        return { ok: true, status: 200, text: async () => `<ListBucketResult>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}<IsTruncated>${!page2}</IsTruncated>${page2 ? '' : '<NextContinuationToken>p&amp;2</NextContinuationToken>'}</ListBucketResult>` };
+      }
+      const key = decodeURIComponent(u.pathname.replace('/bucket/', ''));
+      if (init.method === 'DELETE') { deleted.push(key); objects.delete(key); return { ok: true, status: 204 }; }
+      const o = objects.get(key);
+      return o ? { ok: true, status: 200, json: async () => JSON.parse(o) } : { ok: false, status: 404, text: async () => '' };
+    };
+    const s3 = s3Files({ S3_BUCKET: 'bucket', S3_ENDPOINT: 'https://s3.example.com', S3_ACCESS_KEY_ID: 'AK', S3_SECRET_ACCESS_KEY: 'SK' }, fake);
+    res.s3Sweep = (await s3.sweep(now - day)) === 1 && deleted.length === 2 && deleted.every((k) => k.includes('f'.repeat(32)));
+    fsm.rmSync(dir, { recursive: true, force: true });
+    res.warning = compile({ 'main.clb': 'app A\n  files "secret"\n' }).diagnostics.some((d) => d.code === 'W108');
+    Object.values(res).every((v) => v === true) ? ok('private files and cleanup of uploads nothing saved') : bad('private files and cleanup of uploads nothing saved', JSON.stringify(res));
+  }
   // Live updates over a real WebSocket: handshake, same-site only, a change is pushed, ping gets pong.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), net = await import('node:net'), nodeCrypto = await import('node:crypto');

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -251,7 +251,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
   // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
   if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
-  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
+  const privateFiles = String(settings.files || '').toLowerCase() === 'private';
+  const usesAuth = privateFiles || usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();
@@ -388,13 +389,22 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     // uploaded HTML or SVG file can never run scripts on this site.
     if (cleanPath.startsWith(FILES_PATH) && (req.method === 'GET' || req.method === 'HEAD') && prog.app.files) {
       const id = cleanPath.slice(FILES_PATH.length);
+      // Private files: the address must carry a valid key, given to this visitor within the last hour.
+      if (privateFiles) {
+        const user = await verifySession(ctxFromHeaders(req.headers).session, R.authSecret);
+        const key = url.searchParams.get('key');
+        if (!key || !(await checkFileKey(R.authSecret, id, key, user?.id))) {
+          send(res, 403, { error: { code: 'forbidden', message: key ? 'This file address has expired or belongs to someone else. Reload the page to get a new one.' : 'This file is private.' } });
+          return;
+        }
+      }
       const f = /^[A-Za-z0-9_-]{32}$/.test(id) ? await R.files.get(id).catch((e) => { console.error(`${c('31')}✗ file ${id}: ${e.message}${c('0')}`); return null; }) : null;
       if (!f) { send(res, 404, { error: { code: 'not_found', message: 'No such file.' } }); return; }
       const inline = /^image\/(png|jpe?g|gif|webp|avif)$/.test(f.meta.type);
       res.writeHead(200, {
         'content-type': f.meta.type, 'content-length': f.bytes.length,
         'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.meta.name)}`,
-        'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
+        'content-security-policy': "default-src 'none'; sandbox", 'cache-control': privateFiles ? 'private, no-store' : 'private, max-age=3600',
       });
       res.end(req.method === 'HEAD' ? undefined : f.bytes);
       return;
@@ -495,6 +505,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (url !== '/_cluub/live') { socket.destroy(); return; }
     acceptLive(req, socket, live);
   });
+  // Uploads that no saved item uses a day later are deleted: at start, then every 6 hours.
+  const sweep = () => R.files.sweep?.(Date.now() - 864e5).then((n) => { if (n && pretty) console.log(`${c('2')}Deleted ${n} uploaded file${n === 1 ? '' : 's'} that nothing saved.${c('0')}`); }, (e) => console.error(`${c('31')}✗ cleaning up uploads: ${e.message}${c('0')}`));
+  const sweeper = prog.app.files ? setInterval(sweep, 6 * 3600e3) : null;
+  sweeper?.unref?.();
+  if (prog.app.files) setTimeout(sweep, 5000).unref?.();
   const heartbeat = setInterval(() => { for (const s of live) { if (s.missed++ >= 2) { s.destroy(); live.delete(s); } else s.write(wsFrame('', 0x9)); } }, 30000);
   heartbeat.unref?.();
 
@@ -516,7 +531,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     close() {
       obs.flush();
       for (const cl of reloadClients) cl.end();
-      clearInterval(heartbeat); stopLive();
+      clearInterval(heartbeat); clearInterval(sweeper); stopLive();
       for (const s of live) s.destroy();
       server.closeAllConnections?.();
       return new Promise((r) => server.close(r)).then(closePostgres);

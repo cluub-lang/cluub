@@ -261,18 +261,44 @@ export function memoryFiles() {
     async put(id, bytes, meta) { files.set(id, { bytes, meta }); },
     async get(id) { return files.get(id) || null; },
     async remove(id) { files.delete(id); },
+    async keep(id) { const f = files.get(id); if (f) f.meta = { ...f.meta, kept: true }; },
+    async sweep(before) { let n = 0; for (const [id, f] of files) if (f.meta.uploaded && !f.meta.kept && f.meta.uploaded < before) { files.delete(id); n++; } return n; },
   };
 }
+// Every file value inside v (a saved item, an api answer): {id, url} objects with a file id.
+export function fileValues(v, out = [], depth = 0) {
+  if (!v || typeof v !== 'object' || depth > 20) return out;
+  if (Array.isArray(v)) { for (const x of v) fileValues(x, out, depth + 1); return out; }
+  if (FILE_ID.test(String(v.id)) && typeof v.url === 'string' && v.url.startsWith(FILES_PATH + v.id)) out.push(v);
+  else for (const x of Object.values(v)) fileValues(x, out, depth + 1);
+  return out;
+}
+// Private files (app setting `files "private"`): an address handed out by the server carries a key that
+// works for one hour, and only for the signed-in user it was given to (or for visitors, when nobody was).
+export const FILE_KEY_MINUTES = 60;
+export async function signFiles(body, secret, userId) {
+  for (const f of fileValues(body)) {
+    const base = FILES_PATH + f.id;
+    f.url = `${base}?key=${await makeToken(secret, 'file', f.id, FILE_KEY_MINUTES, userId || '')}`;
+  }
+  return body;
+}
+export async function checkFileKey(secret, id, key, userId) { return (await checkToken(secret, key, 'file', userId || '')) === id; }
 // Stores an upload ({name, type, bytes}) and returns its file value.
 export async function saveUpload(R, upload, maxBytes) {
   const bytes = upload?.bytes;
   if (!(bytes instanceof Uint8Array)) throw new ValidationError('Send the file itself as the request body', 'file');
   if (!bytes.length) throw new ValidationError('The file is empty', 'file');
   if (bytes.length > maxBytes) throw new CluubRuntimeError(`The file is larger than ${Math.round(maxBytes / 1024 / 1024 * 10) / 10} MB.`, 413, { code: 'too_large' });
-  const meta = { name: cleanFileName(upload.name), type: cleanFileType(upload.type), size: bytes.length };
+  // uploaded: when; files that no saved item uses a day later are deleted (see sweep).
+  const meta = { name: cleanFileName(upload.name), type: cleanFileType(upload.type), size: bytes.length, uploaded: Date.now() };
   const id = newFileId();
   await R.files.put(id, bytes, meta);
   return fileRef({ id, ...meta });
+}
+// A file that a store saved is kept: the sweep for unused uploads leaves it alone.
+async function keepFiles(R, item) {
+  for (const f of fileValues(typeof item?.toJSON === 'function' ? item.toJSON() : item)) await R.files.keep?.(f.id);
 }
 
 export const ME_PATH = '/_cluub/me';
@@ -799,6 +825,10 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const store = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || [], s) : new MemoryStore(name, prog.models[s.model]);
       store.unique = s.unique || [];
       store.changed = () => R.notify(name);
+      if (prog.app?.files) for (const m of ['add', 'update']) {
+        const f = store[m].bind(store);
+        store[m] = async (...a) => { const out = await f(...a); await keepFiles(R, out); return out; };
+      }
       return (deps[name] = store);
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models, fakes: R.clientFakes }));
@@ -840,13 +870,18 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       { ...r, api, method: 'GET', oauth: 'callback', path: `${r.path.replace(/\/$/, '')}/callback`, re: pathRegex(`${r.path.replace(/\/$/, '')}/callback`) }]))
     .sort((a, b) => a.path.split('/').length - b.path.split('/').length || score(a.path).localeCompare(score(b.path)));
 
+  const privateFiles = () => String(prog.app?.settings?.files || '').toLowerCase() === 'private';
   async function dispatch(method, rawUrl, body, ctx = null) {
     const url = new URL(rawUrl, 'http://cluub.local');
     const path = url.pathname.replace(/\/+$/, '') || '/';
     // An upload: {name, type, bytes}, from the server (raw request body) or the test runner.
     if (path === UPLOAD_PATH && (method === 'POST' || method === 'UPLOAD')) {
       if (!prog.app?.files) return { status: 404, body: { error: { code: 'not_found', message: 'This app does not accept uploads.' } } };
-      try { return { status: 201, body: await saveUpload(R, body, parseSize(prog.app.settings?.maxUpload, 10 * 1024 * 1024)) }; }
+      try {
+        const ref = await saveUpload(R, body, parseSize(prog.app.settings?.maxUpload, 10 * 1024 * 1024));
+        if (privateFiles()) { if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret); await signFiles(ref, R.authSecret, ctx?.user?.id); }
+        return { status: 201, body: ref };
+      }
       catch (e) { return errorResponse(e, 'upload', dev, onError); }
     }
     // Page guards ask who is signed in: only the id and role, never the session itself.
@@ -879,6 +914,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const result = await ctxProvider.run(ctx, () => r.handler(d, args));
         const out = isStream(result) ? { status: 200, stream: result }
           : { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
+        if (out.body && privateFiles()) await signFiles(out.body, R.authSecret, ctx?.user?.id);
         // `sign in` / `sign out` ran: hand the new cookie value (or null to clear it) to the server.
         if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
         return out;

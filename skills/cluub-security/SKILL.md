@@ -7,6 +7,7 @@ description: Security review for Cluub apps - secrets and AI keys, input validat
 
 Check each item and report findings with severity and a fix.
 
+- **Uploads**: files that are personal (ids, invoices, medical) need `files "private"` in `app.clb` and guarded apis; public uploads are readable by anyone with the address.
 - **Secrets**: no keys or tokens in `.clb` files (E401) or in git history; `.env` is git-ignored; production keys come from real environment variables.
 - **AI keys**: `aiKeys` mode is intentional. With `"user"`/`"either"`, the app is served over HTTPS and no proxy logs request headers.
 - **Input**: every api parameter is typed; model rules bound lengths (`max`) and values (`one of`, `min`); no unbounded lists.
