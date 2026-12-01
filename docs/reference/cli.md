@@ -4,6 +4,7 @@
 |---|---|
 | `cluub new <name> [--template app\|ai-chat\|blank\|showcase]` | Create a project (`showcase` is a tour of most features) |
 | `cluub dev [--port 3000]` | Build, run, watch files and reload the browser on save. Shows errors and suggestions on every save |
+| `cluub dev --inspect[=9229]` | Also open the Node debugger on `127.0.0.1` (port 9229 by default), so VS Code or Chrome DevTools can attach and stop at breakpoints in `.clb` files. See [Debugging](/guide/debugging) |
 | `cluub check` | Errors, warnings and suggestions without running anything |
 | `cluub test [filter] [--no-generate]` | Regenerate tests in `tests/generated/` and run all tests. Replays recorded AI replies from `tests/ai-replies.json` when it exists |
 | `cluub new <name> --db json\|sqlite\|postgres\|mysql\|mongo` | Choose where the template's stores keep their data. `postgres`, `mysql` and `mongo` also write `DATABASE_URL` in `.env.example` and `db.compose.yml` to run that database locally (`docker compose -f db.compose.yml up -d`). `npm create cluub` asks. |
@@ -12,6 +13,7 @@
 | `cluub migrate [--dry-run]` | Rewrite every deprecated form (warning W109) to its current spelling, then check the project. See the [specification](/reference/specification#migrating-code-cluub-migrate). |
 | `cluub ci [--gitlab \| --azure] [--deploy]` | Write a CI pipeline that runs `cluub check`, `cluub test` and `cluub build` on every push to `main` and every pull request: `.github/workflows/cluub.yml`, `.gitlab-ci.yml` with `--gitlab`, or `azure-pipelines.yml` with `--azure`. With a `Dockerfile` it also builds the image; `--deploy` pushes it to the provider's registry on `main` and calls `DEPLOY_HOOK_URL` ([Deploying](/guide/deployment#continuous-integration)). Files you edited (without the generated comment) are kept |
 | `cluub build --docker` | Build, then write a `Dockerfile`, `docker-compose.yml` and `.dockerignore` in the project root ([Docker](/guide/deployment#docker)) |
+| `cluub test --inspect[=9229] [filter]` | Open the debugger, wait until one attaches, then run the tests, so breakpoints in tests, services and apis stop ([Debugging](/guide/debugging#breakpoints-in-tests)) |
 | `cluub test --record-ai` | Run the tests against the real AI provider and save every reply in `tests/ai-replies.json` ([recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)) |
 | `cluub explain [--for po\|ba\|qa\|dev] [--out file]` | Plain-English overview of the project |
 | `cluub make "<request>" [--using claude\|openai\|gemini\|ollama]` | AI writes or changes code; files are written only if the project compiles |
@@ -41,6 +43,7 @@ cluub ai remove claude
 ```text
 dist/
 ├── server.js                 # your backend as plain JavaScript
+├── server.js.map             # its source map with the .clb text: stack traces name .clb lines (never served)
 ├── start.mjs                 # runs the app with plain Node: node dist/start.mjs
 ├── runtime/…                 # the server runtime (no third-party code)
 └── public/

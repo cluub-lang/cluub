@@ -93,6 +93,16 @@ The server terminal logs each api request as `METHOD /path STATUS 12ms` (coloure
 
 Errors raised on the server and in tests name the `.clb` file and line of the statement that was running, not a line of generated JavaScript. The compiler marks each generated statement with its source line (`/*@services/todo-service.clb:14*/`) and the runtime maps the error's stack back to the nearest mark. You see it in `cluub dev` error messages, in the server log, and as the `at` line of a failed test. Errors below 500 are not logged as failures.
 
+**Stack traces on the server** name `.clb` lines too. The server program carries a source map (`dist/server.js.map`, written by `cluub build` and `cluub dev`; `cluub test` makes one in memory), and Cluub turns on Node's source map support, so the frames of `Error.stack`, of the development log and of uncaught errors point at your files, from apis through services into nested `x => ...` functions:
+
+```text
+✗ OrdersApi.total: Cannot read properties of null (reading 'price') (at services/orders.clb:12)
+    at services.Orders.total (/home/me/shop/services/orders.clb:12:1)
+    at Object.handler (/home/me/shop/api/orders-api.clb:8:1)
+```
+
+Lines are exact; the column is the start of the statement. This needs Node 20 or newer (on Node 18 the frames name `dist/server.js`, and the `(at file:line)` part still names the `.clb` line). The same map lets a debugger stop at breakpoints in `.clb` files: see [Debugging](/guide/debugging).
+
 **In the browser** the same marks (also on each view element) become a standard source map, `/_cluub/app.client.js.map`:
 
 * **Dev tools** list your `.clb` files under Sources, so you can read them and set breakpoints on `.clb` lines, and the console links stack frames to them.

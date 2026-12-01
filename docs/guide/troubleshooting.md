@@ -238,6 +238,7 @@ A leftover `storage/todos.json.tmp` is from an interrupted write. It's safe to d
 ## See also
 
 * [Errors & suggestions](/guide/errors)
+* [Debugging](/guide/debugging): stack traces and breakpoints in `.clb` files
 * [Error codes](/reference/errors)
 * [Deployment](/guide/deployment)
 * [AI](/guide/ai)
