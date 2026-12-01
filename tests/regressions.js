@@ -1632,12 +1632,45 @@ test "npm functions"
         const prog = instantiate(code(' saved in mongo env.DATABASE_URL'), R);
         store = new MongoStore(T, prog.models.Account, mgUrl, [], {}); await store.ready;
         const svc = new prog.services.Bank({ Accounts: store });
-        let refused = ''; try { await runInContext({}, () => svc.slowPair(1)); } catch (e) { refused = e.message; }
-        results.push({ label: 'mongo refuses', ok: /can not be used inside a `transaction`/.test(refused) && (await store.count()) === 0, refused });
+        // A replica set runs transactions like PostgreSQL; a stand-alone server refuses them with a clear message.
+        const rs = (await store.db.query({ hello: 1 })).setName;
+        if (rs) {
+          results.push(await check({ get: (n) => (n === 'Bank' ? svc : store) }, 'mongo', true));
+          await Promise.all([runInContext({}, () => svc.slowPair(30)), runInContext({}, () => svc.slowPair(30))]);
+          if ((await store.count()) !== 8) results.push({ label: 'mongo parallel', ok: false, count: await store.count() });
+        } else {
+          let refused = ''; try { await runInContext({}, () => svc.slowPair(1)); } catch (e) { refused = e.message; }
+          results.push({ label: 'mongo refuses', ok: /need a replica set/.test(refused) && (await store.count()) === 0, refused });
+        }
       } catch (e) { results.push({ label: 'mongo', ok: false, error: e.message }); }
       finally { await store?.db.query({ drop: T }).catch(() => {}); await closeMongo(); }
     }
     results.every((r) => r.ok) ? ok(`transactions: rollback and isolation (${results.map((r) => r.label).join(', ')})`) : bad('transactions: rollback and isolation', JSON.stringify(results));
+  }
+  // MongoDB addresses: several hosts, and mongodb+srv:// (hosts from DNS SRV, options from TXT, TLS on,
+  // hosts outside the address's domain ignored).
+  {
+    const { MongoClient, mongoPool, closeMongo } = await import('../runtime/mongo.js');
+    const res = {};
+    const multi = new MongoClient('mongodb://ada:p%40ss@a.example:27018,[::1]:27019,c.example/shop?replicaSet=rs0');
+    res.multi = JSON.stringify(multi.opts.hosts) === JSON.stringify([{ host: 'a.example', port: 27018 }, { host: '::1', port: 27019 }, { host: 'c.example', port: 27017 }])
+      && multi.opts.user === 'ada' && multi.opts.password === 'p@ss' && multi.db === 'shop' && !multi.opts.tls;
+    res.pool = mongoPool('mongodb://a.example:1,b.example:2/x?pool=3').max === 3;
+    const srv = new MongoClient('mongodb+srv://ada:pw@cluster0.abc.mongodb.net/shop');
+    srv.dns = {
+      resolveSrv: async (n) => { res.asked = n; return [{ name: 'evil.example.com', port: 27017, priority: 0, weight: 0 }, { name: 'shard-01.abc.mongodb.net.', port: 27017, priority: 1, weight: 0 }, { name: 'shard-00.abc.mongodb.net', port: 27017, priority: 0, weight: 5 }]; },
+      resolveTxt: async () => [['authSource=admin&replicaSet=atlas-x']],
+    };
+    await srv.resolveSrv();
+    res.srv = res.asked === '_mongodb._tcp.cluster0.abc.mongodb.net' && srv.opts.tls && srv.opts.authSource === 'admin'
+      && srv.opts.hosts.map((h) => h.host).join(',') === 'shard-00.abc.mongodb.net,shard-01.abc.mongodb.net';
+    res.srvNoTls = !new MongoClient('mongodb+srv://c.x.net/db?tls=false').opts.tls;
+    const own = new MongoClient('mongodb+srv://c.x.net/db?authSource=users');
+    own.dns = { resolveSrv: async () => [{ name: 'a.x.net', port: 1, priority: 0, weight: 0 }], resolveTxt: async () => [['authSource=admin']] };
+    await own.resolveSrv();
+    res.ownAuth = own.opts.authSource === 'users';
+    await closeMongo();
+    Object.values(res).every((v) => v === true || typeof v === 'string') ? ok('MongoDB addresses: several hosts and mongodb+srv://') : bad('MongoDB addresses: several hosts and mongodb+srv://', JSON.stringify(res));
   }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.

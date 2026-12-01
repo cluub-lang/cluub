@@ -196,10 +196,16 @@ export class PgPool {
   // Client: the connection class (PgClient here; runtime/mysql.js reuses the pool with its own client).
   constructor(url, Client = PgClient) {
     this.Client = Client;
-    const u = new URL(url);
-    this.max = Math.min(100, Math.max(1, Number(u.searchParams.get('pool')) || 5));
-    u.searchParams.delete('pool');
-    this.url = u.toString();
+    let u = null;
+    try { u = new URL(url); } catch { /* several hosts (mongodb://a:27017,b:27017/db): handled by the client */ }
+    if (u) {
+      this.max = Math.min(100, Math.max(1, Number(u.searchParams.get('pool')) || 5));
+      u.searchParams.delete('pool');
+      this.url = u.toString();
+    } else {
+      this.max = Math.min(100, Math.max(1, Number(/[?&]pool=(\d+)/.exec(url)?.[1]) || 5));
+      this.url = url.replace(/([?&])pool=[^&]*&?/, '$1').replace(/[?&]$/, '');
+    }
     this.conns = [];
     this.waiting = [];
   }

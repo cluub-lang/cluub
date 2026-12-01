@@ -9,8 +9,10 @@ import { PgPool, scramProof } from './postgres.js';
 import { msg as messages } from './messages.js';
 
 export class MongoError extends Error {
-  constructor(doc) { super(`MongoDB: ${doc.errmsg || doc.$err || 'command failed'}`); this.code = doc.code; }
+  constructor(doc) { super(`MongoDB: ${doc.errmsg || doc.$err || 'command failed'}`); this.code = doc.code; this.labels = doc.errorLabels || []; }
 }
+// A UUID as BSON binary subtype 4 (session ids).
+export class Uuid { constructor(text) { this.bytes = Buffer.from(String(text).replace(/-/g, ''), 'hex'); } }
 
 // ---------- BSON ----------
 const cname = (s) => Buffer.concat([Buffer.from(s, 'utf8'), Buffer.from([0])]);
@@ -27,6 +29,7 @@ export function bson(doc) {
     } else if (typeof v === 'bigint') { const b = Buffer.alloc(8); b.writeBigInt64LE(v); el(0x12, b); }
     else if (typeof v === 'string') { const s = Buffer.from(v, 'utf8'); const n = Buffer.alloc(4); n.writeInt32LE(s.length + 1); el(0x02, Buffer.concat([n, s, Buffer.from([0])])); }
     else if (Buffer.isBuffer(v)) { const n = Buffer.alloc(5); n.writeInt32LE(v.length); el(0x05, Buffer.concat([n, v])); }
+    else if (v instanceof Uuid) { const n = Buffer.alloc(5); n.writeInt32LE(16); n[4] = 4; el(0x05, Buffer.concat([n, v.bytes])); }
     else if (v instanceof Date) { const b = Buffer.alloc(8); b.writeBigInt64LE(BigInt(v.getTime())); el(0x09, b); }
     else if (v instanceof RegExp) el(0x0b, Buffer.concat([cname(v.source), cname([...v.flags].filter((f) => 'imsx'.includes(f)).sort().join(''))]));
     else if (Array.isArray(v)) el(0x04, bson(Object.fromEntries(v.map((x, i) => [String(i), x]))));
@@ -69,15 +72,23 @@ export function unbson(b, at = 0, array = false) {
 // ---------- the connection ----------
 export class MongoClient {
   constructor(url) {
-    if (/^mongodb\+srv:/.test(url)) throw new Error('mongodb+srv:// addresses are not supported yet; use mongodb://host:27017/db with the host names.');
-    const u = new URL(url);
-    if (u.protocol !== 'mongodb:') throw new Error('The MongoDB address must start with mongodb:// (for example mongodb://user:password@localhost:27017/app?authSource=admin).');
+    const srv = /^mongodb\+srv:/.test(url);
+    // Several hosts (a replica set, mongodb://a:27017,b:27017/db) don't fit WHATWG URL parsing: keep them aside.
+    const hostList = (/^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?([^/?]*)/.exec(url)?.[1] || '').split(',').filter(Boolean);
+    const u = new URL(url.replace(/^(mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?)[^/?]*/, `$1${hostList[0] || 'localhost'}`).replace(/^mongodb\+srv:/, 'mongodb:'));
+    if (u.protocol !== 'mongodb:') throw new Error('The MongoDB address must start with mongodb:// or mongodb+srv:// (for example mongodb://user:password@localhost:27017/app?authSource=admin).');
     const db = decodeURIComponent(u.pathname.slice(1) || '') || 'cluub';
+    const hosts = hostList.map((h) => { const m = /^\[?([^\]]*?)\]?(?::(\d+))?$/.exec(h); return { host: m[1] || 'localhost', port: Number(m[2] || 27017) }; });
+    // mongodb+srv:// (Atlas): the hosts come from DNS, and TLS is on unless the address says tls=false.
+    const tlsParam = u.searchParams.get('tls') ?? u.searchParams.get('ssl');
+    this.srv = srv ? hostList[0] : null;
     this.opts = {
-      host: u.hostname.split(',')[0] || 'localhost', port: Number(u.port || 27017),
+      hosts: srv ? [] : hosts.length ? hosts : [{ host: 'localhost', port: 27017 }],
+      host: hosts[0]?.host || 'localhost', port: hosts[0]?.port || 27017,
       user: decodeURIComponent(u.username || ''), password: decodeURIComponent(u.password || ''),
       db, authSource: u.searchParams.get('authSource') || decodeURIComponent(u.pathname.slice(1) || '') || 'admin',
-      tls: u.searchParams.get('tls') === 'true' || u.searchParams.get('ssl') === 'true',
+      tls: srv ? tlsParam !== 'false' : tlsParam === 'true',
+      authSourceSet: u.searchParams.has('authSource'),
       insecure: u.searchParams.get('tlsInsecure') === 'true' || u.searchParams.get('tlsAllowInvalidCertificates') === 'true',
     };
     this.db = db;
@@ -132,20 +143,56 @@ export class MongoClient {
     return r;
   }
   query(cmd) { return this.run(() => this.send(cmd)); }
+  // mongodb+srv://: the hosts are the SRV records of _mongodb._tcp.<name>, and a TXT record may add
+  // authSource and replicaSet (the only options it may set, as in the MongoDB spec).
+  async resolveSrv() {
+    const dns = await import('node:dns/promises');
+    const name = this.srv;
+    let recs;
+    try { recs = await (this.dns?.resolveSrv || dns.resolveSrv)(`_mongodb._tcp.${name}`); }
+    catch (e) { throw new Error(`Could not look up the MongoDB hosts of ${name} (DNS SRV _mongodb._tcp.${name}): ${e.code || e.message}.`); }
+    const parent = name.split('.').slice(1).join('.');
+    // The hosts must be in the same domain as the address, so a DNS answer can't point the app elsewhere.
+    const hosts = recs.filter((r) => r.name.replace(/\.$/, '').endsWith(`.${parent}`)).sort((a, b) => a.priority - b.priority || b.weight - a.weight).map((r) => ({ host: r.name.replace(/\.$/, ''), port: r.port }));
+    if (!hosts.length) throw new Error(`The DNS SRV records of ${name} name no MongoDB host in ${parent}.`);
+    const txt = await (this.dns?.resolveTxt || dns.resolveTxt)(name).catch(() => []);
+    const opts = new URLSearchParams(txt.map((r) => r.join('')).join('&'));
+    if (opts.get('authSource') && !this.opts.authSourceSet) this.opts.authSource = opts.get('authSource');
+    this.opts.hosts = hosts;
+  }
   async connect() {
     const o = this.opts;
-    let sock = await new Promise((resolve, reject) => {
-      const s = net.connect(o.port, o.host, () => resolve(s));
-      s.once('error', (e) => reject(new Error(`Could not reach MongoDB at ${o.host}:${o.port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
-    });
-    if (o.tls) {
-      sock = await new Promise((resolve, reject) => {
-        const t = tls.connect({ socket: sock, servername: net.isIP(o.host) ? undefined : o.host, rejectUnauthorized: !o.insecure }, () => resolve(t));
-        t.once('error', reject);
+    if (this.srv && !o.hosts.length) await this.resolveSrv();
+    const open = async ({ host, port }) => {
+      let sock = await new Promise((resolve, reject) => {
+        const s = net.connect(port, host, () => resolve(s));
+        s.once('error', (e) => reject(new Error(`Could not reach MongoDB at ${host}:${port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
       });
+      if (o.tls) {
+        sock = await new Promise((resolve, reject) => {
+          const t = tls.connect({ socket: sock, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: !o.insecure }, () => resolve(t));
+          t.once('error', (e) => reject(new Error(`Could not open a TLS connection to MongoDB at ${host}:${port}: ${e.message}`)));
+        });
+      }
+      this.attach(sock);
+      return this.send({ hello: 1, client: { driver: { name: 'cluub', version: '0.1' }, os: { type: process.platform } } }, 'admin');
+    };
+    // With several hosts (a replica set), writes go to the primary: try each host until one says it is
+    // the primary, or follow its hint about which host is.
+    let hello = null, lastError = null;
+    const tried = new Set(), queue = [...o.hosts];
+    while (queue.length) {
+      const h = queue.shift();
+      const key = `${h.host}:${h.port}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
+      try { hello = await open(h); } catch (e) { lastError = e; this.drop(); continue; }
+      if (hello.isWritablePrimary || hello.ismaster || o.hosts.length === 1 && !hello.setName) break;
+      if (hello.primary) { const [host, port] = hello.primary.split(':'); if (!tried.has(hello.primary)) queue.unshift({ host, port: Number(port || 27017) }); }
+      if (!queue.length) break; // no primary found: keep the last connection (reads still work)
+      this.drop(); hello = null;
     }
-    this.attach(sock);
-    await this.send({ hello: 1, client: { driver: { name: 'cluub', version: '0.1' }, os: { type: process.platform } } }, 'admin');
+    if (!hello) throw lastError || new Error('Could not reach MongoDB.');
     if (!o.user) return;
     // SCRAM-SHA-256 (RFC 7677), the same exchange as PostgreSQL's.
     const nonce = crypto.randomBytes(24).toString('base64');
@@ -220,17 +267,41 @@ export class MongoStore extends MemoryStore {
     this.ready = this.setup(upgrades);
     this.ready.catch(() => {});
   }
+  // Inside a `transaction` block every command of this database runs on one connection, in one
+  // MongoDB session and transaction (MongoDB needs a replica set or a sharded cluster for that).
   async cmd(c) {
     await this.ready;
-    if (requestContext()?.tx) throw new Fail('MongoDB stores can not be used inside a `transaction` block yet.', 500);
-    return this.db.query(c);
+    const tx = requestContext()?.tx;
+    if (!tx) return this.db.query(c);
+    const part = await tx.part(`mongo:${this.db.url}`, async () => {
+      const conn = await this.db.acquire();
+      const lsid = { id: new Uuid(crypto.randomUUID()) }, txnNumber = 1n;
+      let started = false;
+      const send = (cmd, db) => conn.run(() => conn.send(cmd, db));
+      const end = (cmd) => (started ? send({ ...cmd, lsid, txnNumber, autocommit: false }, 'admin') : null);
+      return {
+        run: (cmd) => {
+          const first = !started; started = true;
+          return send({ ...cmd, lsid, txnNumber, autocommit: false, ...(first ? { startTransaction: true, readConcern: { level: 'snapshot' } } : {}) });
+        },
+        commit: () => end({ commitTransaction: 1, writeConcern: { w: 'majority' } }),
+        rollback: () => end({ abortTransaction: 1 }),
+        release: () => { send({ endSessions: [lsid] }, 'admin').catch(() => {}).finally(() => this.db.release(conn)); },
+      };
+    });
+    try { return await part.run(c); }
+    catch (e) {
+      if (e.code === 20 || /only allowed on a replica set|Transaction numbers/.test(e.message)) throw new Error('MongoDB transactions need a replica set (or a sharded cluster). Atlas and `mongod --replSet` work; a single stand-alone server does not.');
+      if (e.code === 112 || e.labels?.includes('TransientTransactionError')) throw new Fail(`Another change to the same ${this.label()} data happened at the same moment. Try again.`, 409);
+      throw e;
+    }
   }
   // All documents of a find or aggregate, following the cursor.
   async docs(first) {
     const out = [...first.cursor.firstBatch];
     let id = first.cursor.id;
     while (id) {
-      const more = await this.db.query({ getMore: BigInt(id), collection: this.c, batchSize: 1000 });
+      const more = await this.cmd({ getMore: BigInt(id), collection: this.c, batchSize: 1000 });
       out.push(...more.cursor.nextBatch); id = more.cursor.id;
     }
     return out;
@@ -299,11 +370,17 @@ export class MongoStore extends MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     const auto = m.id === undefined || m.id === '';
     await this.checkUnique(m);
-    const seq = (await this.cmd({ findAndModify: '_cluub_counters', query: { _id: this.name }, update: { $inc: { seq: 1 } }, upsert: true, new: true })).value.seq;
+    // The insertion counter is taken outside any transaction: two transactions never conflict over it.
+    await this.ready;
+    const seq = (await this.db.query({ findAndModify: '_cluub_counters', query: { _id: this.name }, update: { $inc: { seq: 1 } }, upsert: true, new: true })).value.seq;
     for (let attempt = 0; ; attempt++) {
       if (auto) {
-        const top = (await this.cmd({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,18}$' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
-        m.id = String((top?.n || 0) + 1);
+        const inTx = !!requestContext()?.tx;
+        const top = (await (inTx ? this.db.query.bind(this.db) : this.cmd.bind(this))({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,18}$' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
+        // In a transaction the new id is reserved outside it, atomically, so two transactions adding at
+        // the same moment get different ids instead of a write conflict.
+        m.id = String(inTx ? (await this.db.query({ findAndModify: '_cluub_counters', query: { _id: `${this.name}#id` },
+          update: [{ $set: { n: { $add: [{ $max: [{ $ifNull: ['$n', 0] }, top?.n || 0] }, 1] } } }], upsert: true, new: true })).value.n : (top?.n || 0) + 1);
       }
       try { await this.cmd({ insert: this.c, documents: [{ _id: m.id, seq, data: m.toJSON() }] }); this.changed?.(); return new this.M(m.toJSON()); }
       catch (e) {
@@ -324,6 +401,7 @@ export class MongoStore extends MemoryStore {
     return new this.M(m.toJSON());
   }
   async remove(id) { await this.get(id); await this.cmd({ delete: this.c, deletes: [{ q: { _id: String(id) }, limit: 1 }] }); this.changed?.(); return true; }
-  async count() { return Number((await this.cmd({ count: this.c, query: {} })).n); }
+  // An aggregate, not the count command, which transactions don't allow.
+  async count() { return Number((await this.cmd({ aggregate: this.c, pipeline: [{ $count: 'n' }], cursor: {} })).cursor.firstBatch[0]?.n || 0); }
   async clear() { await this.cmd({ delete: this.c, deletes: [{ q: {}, limit: 0 }] }); this.changed?.(); }
 }
