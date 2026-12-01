@@ -7,37 +7,31 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 | Area | Works today | Still to do |
 |---|---|---|
 | **Type checking** | Names, dependencies, fields in model calls, call arguments and layers are checked at compile time; values are checked when a model is created, an api receives parameters and a store saves. | A full static checker with inference: wrong field access, return types (`-> Todo`), page state, component properties and `nothing`-safety caught at compile time. |
-| **Source maps** | The browser bundle has a source map; server messages, logs and failed tests name the `.clb` file and line. | Node's own stack traces still name `cluub-program-N.js`. |
-| **Sign-in and permissions** | Passwords, sessions, reset links, Google, GitHub, Microsoft and Okta sign-in, `for signed in` / `for role` on apis and pages. | SAML single sign-on, permissions declared in the language. |
+| **Permissions** | Passwords, sessions, reset links, Google, GitHub, Microsoft, Okta and SAML sign-in, `for signed in` / `for role` on apis and pages, a separate limit for sign-in routes. | Permissions declared in the language (who may do what to which data, beyond roles). |
 | **Uploads** | `file` and `upload` on disk or S3-compatible storage (round trip and listing tested against a fake), private files, cleanup of files nothing saved. | Testing against a real AWS S3, Cloudflare R2 or MinIO bucket (needs a bucket and keys). |
 | **AI** | Claude, OpenAI, Gemini and Ollama; typed answers, tools, streaming, limits; recorded replies for tests; caching, parallel calls and a fast model for simple questions. All checked with the fake AI. | End-to-end tests against each live provider (needs API keys). |
 | **Scaling** | Streaming AI and live updates over WebSockets. Rate limits, live updates and JSON / SQLite stores work within one server process. | Clustering (with rate limits and live updates shared across processes), caching, background jobs and scheduled tasks. |
 | **Tests** | Generated tests for models, services, apis, pages and buttons; headless full-stack UI tests. | Fuzz and property tests for the compiler, a conformance suite, mutation testing of generated tests and coverage reports. |
 | **Supply chain** | No runtime dependencies; signed commits and release tags; a release workflow with npm provenance; a CycloneDX SBOM per package; a [threat model](/guide/threat-model). | The first release published with provenance (needs npm trusted publishing set up for both packages); an independent security audit. |
-| **Editor support** | Syntax highlighting (TextMate grammar in `editors/`); `cluub dev` re-checks on every save. | A language server and VS Code extension with inline errors, completion, hover docs and rename. |
+| **Editor support** | Syntax highlighting (TextMate grammar in `editors/`); `cluub dev` re-checks on every save; `cluub fmt`, `cluub fix` and `cluub dev --fix`; breakpoints in `.clb` files with `cluub dev --inspect`. | A language server and VS Code extension with inline errors, completion, hover docs, rename and fix on save. |
 | **Dev loop** | `cluub dev` rebuilds and reloads the page on every save. | Incremental compilation and hot updates that keep page state. |
 
 ## Not started
 
-### Tools
-1. **Formatter**: `cluub fmt`.
-2. **Auto-correct**: `cluub fix` applies safe fixes for diagnostics (spelling suggestions, missing `uses`, naming, layer moves); `cluub dev --fix`, fix on save in the editor, and an "auto-fix on save" choice when creating an app.
-3. **Step debugger** integration.
-
 ### Security and operations
-5. **Secrets from cloud vaults** (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager) and **audit logging**.
-6. **Cloud deploy**: `cluub deploy` for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart), plus static and serverless targets (today `cluub start` serves the pages and the api from one Node process).
+1. **Secrets from cloud vaults** (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager) and **audit logging**.
+2. **Cloud deploy**: `cluub deploy` for AWS, Azure, Google Cloud, Vercel, Fly.io and Kubernetes (Helm chart), plus static and serverless targets (today `cluub start` serves the pages and the api from one Node process).
 
 ### Speed
 Cluub's compiler sees the whole app (pages, apis, data and AI) at once, so it can optimise across the frontend and the backend in ways separate frameworks can't.
 
-7. **Automatic data preloading**: the server starts the queries a page needs while it sends the page, or embeds the data in it.
-8. **Server rendering by default**: the first view arrives as ready HTML.
-9. **Compiled reactivity**: code that updates exactly the DOM nodes that depend on each piece of state, instead of the virtual DOM.
-10. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML.
-11. **Automatic caching**: read-only service actions are cached and cleared when the stores they read change.
-12. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later an optional native backend through WebAssembly.
-13. **Public benchmarks**: js-framework-benchmark, TechEmpower and a "same app" comparison with Next.js, NestJS + React and SvelteKit, run in CI on every release.
+3. **Automatic data preloading**: the server starts the queries a page needs while it sends the page, or embeds the data in it.
+4. **Server rendering by default**: the first view arrives as ready HTML.
+5. **Compiled reactivity**: code that updates exactly the DOM nodes that depend on each piece of state, instead of the virtual DOM.
+6. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML.
+7. **Automatic caching**: read-only service actions are cached and cleared when the stores they read change.
+8. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later an optional native backend through WebAssembly.
+9. **Public benchmarks**: js-framework-benchmark, TechEmpower and a "same app" comparison with Next.js, NestJS + React and SvelteKit, run in CI on every release.
 
 ## Known limits that stay by design
 
