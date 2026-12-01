@@ -445,9 +445,9 @@ class Checker {
         this.warn('W108', 'timeout must look like "30 seconds"; it will be ignored.', 'Use a number followed by ms, seconds or minutes.', v.key || d);
       if (k === 'aiCache' && literal !== null && !/^\s*\d+(\.\d+)?\s*(seconds?|minutes?|hours?|days?)\s*$/i.test(literal))
         this.warn('W108', 'aiCache must look like "1 hour"; it will be ignored.', 'Use a number followed by seconds, minutes, hours or days.', v.key || d);
-      if (k === 'autoIndexes' && !(literal !== null && ['on', 'off'].includes(literal.trim().toLowerCase())))
+      if (k === 'autoIndexes' && literal !== null && !['on', 'off'].includes(literal.trim().toLowerCase()))
         this.warn('W108', 'autoIndexes must be "on" or "off".', '"on" (the default) creates an index for each field the code looks rows up by or sorts by.', v.key || d);
-      if (k === 'files' && !(literal !== null && ['private', 'public'].includes(literal)))
+      if (k === 'files' && literal !== null && !['private', 'public'].includes(literal.trim().toLowerCase()))
         this.warn('W108', 'files must be "private" or "public".', '"private": a file opens only through the address the server handed out, for one hour, to that user; "public" (the default): anyone with the address.', v.key || d);
       if (k === 'cors' && literal !== null) {
         const bad = literal.split(',').map((x) => x.trim()).filter((o) => o !== '*' && !/^https?:\/\/[^/\s?#]+$/i.test(o));

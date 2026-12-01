@@ -30,6 +30,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- Text blocks (`"""`) in files with Windows line endings no longer keep a `\r` at the end of each line.
 - The GitLab pipeline from `cluub ci --gitlab` lists its Docker service as a block list, which older YAML parsers also read.
 
 ### Security

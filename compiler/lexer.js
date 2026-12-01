@@ -13,6 +13,9 @@ const WORDY = {
 };
 
 export function lex(src, file = 'main.clb', base = { line: 1, col: 1, inline: false }) {
+  // Windows line endings: \r is never part of the program (columns already skipped it), so text blocks
+  // compile the same whatever line endings the file has.
+  src = String(src).replace(/\r\n?/g, '\n');
   const toks = [];
   const indents = [0];
   let i = 0, line = base.line, col = base.col, depth = 0, atLineStart = !base.inline;

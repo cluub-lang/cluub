@@ -1948,6 +1948,11 @@ service Writer
     seen.length = 0;
     for (let i = 0; i < 2; i++) await runInContext({ aiKey: { provider: 'claude', key: 'user-key' } }, () => R2.ai.ask('same', {}));
     res.userKeyNotCached = seen.length === 2;
+    // A rejected reply (not one of the options) is not cached: the next call asks again.
+    let n = 0;
+    const R3 = createBackendR({ env: {}, settings: { aiCache: '1 hour', ai: 'ollama' }, fetchImpl: async () => { n++; return new Response(JSON.stringify({ message: { content: n === 1 ? 'Hmm, unsure' : 'bug' } }), { status: 200 }); } });
+    let first = ''; try { await R3.ai.ask('Q', { oneOf: ['bug', 'idea'] }); } catch (e) { first = e.message; }
+    res.rejectedNotCached = /Hmm, unsure/.test(first) && (await R3.ai.ask('Q', { oneOf: ['bug', 'idea'] })) === 'bug' && n === 2;
     res.warning = compile({ 'main.clb': 'app A\n  aiCache "forever"\n' }).diagnostics.some((d) => d.code === 'W108');
     Object.values(res).every(Boolean) ? ok('AI: parallel independent ask ai, aiCache, aiFast routing') : bad('AI: parallel independent ask ai, aiCache, aiFast routing', JSON.stringify({ res, most, seen }));
   }
@@ -1973,6 +1978,24 @@ service OrderService
     const on = compile({ 'main.clb': app('') }).server, off = compile({ 'main.clb': app('app A\n  autoIndexes "off"\n\n') }).server;
     const good = /indexes: \[\["status"\],\["total"\]\], autoIndexes: \["status","total"\]/.test(on) && !/autoIndexes: \[/.test(off) && /stores\.Orders = \{[^\n]*unique/.test(off) && !/\["email"\]\]/.test(on);
     good ? ok('automatic indexes from where and list') : bad('automatic indexes from where and list', on.match(/stores\.Orders = .*/)?.[0]);
+  }
+  // Review fixes: sign-in through a same-service action is a login route; `files`/`autoIndexes` from env don't
+  // warn; a parallel ask that throws at once leaves no unhandled rejection; CRLF text blocks compile like LF.
+  {
+    const res = {};
+    const src = 'service Who\n  action inner(name: text)\n    sign in {id: name}\n  action enter(name: text)\n    inner(name)\n\napi WhoApi at "/api/who"\n  uses Who\n  post enter at "/" with name: text\n    Who.enter(name)\n';
+    res.sibling = (compile({ 'main.clb': src }).server.match(/login:true/g) || []).length === 1;
+    res.envSettings = !compile({ 'main.clb': 'app A\n  files env.FILES\n  autoIndexes env.IDX\n  files "Private"\n' }).diagnostics.some((d) => d.code === 'W108' && /files|autoIndexes/.test(d.message));
+    const { makeR } = await import('../runtime/core.js');
+    const leaks = []; const on = (e) => leaks.push(e); process.on('unhandledRejection', on);
+    let caught = '';
+    try { await makeR().parallel([() => new Promise((_, rej) => setTimeout(() => rej(new Error('later')), 5)), () => { throw new TypeError('now'); }]); } catch (e) { caught = e.message; }
+    await new Promise((r) => setTimeout(r, 30));
+    process.off('unhandledRejection', on);
+    res.parallel = caught === 'later' && leaks.length === 0;
+    const body = 'service S\n  action t() -> text\n    return """\n      a\n      b\n      """\n';
+    res.crlf = compile({ 'main.clb': body.replace(/\n/g, '\r\n') }).server.includes('"a\\nb"') && !compile({ 'main.clb': body.replace(/\n/g, '\r\n') }).server.includes('\\r');
+    Object.values(res).every(Boolean) ? ok('review fixes: sibling sign-in, env settings, parallel rejections, CRLF text') : bad('review fixes: sibling sign-in, env settings, parallel rejections, CRLF text', JSON.stringify(res));
   }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
@@ -2934,7 +2957,8 @@ page Keys at "/account/admin/keys" inside Admin
       const noToken = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}` } });
       const wrongToken = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}`, 'x-cluub-csrf': 'nope-nope-nope-nope' } });
       const noCookie = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
-      const csrfOk = noToken.status === 403 && (await noToken.json()).error.code === 'csrf' && !noToken.headers.get('x-cluub-csrf') && wrongToken.status === 403
+      const broken = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; cluub_csrf=bad` } });
+      const csrfOk = broken.headers.get('x-cluub-csrf') === 'retry' && noToken.status === 403 && (await noToken.json()).error.code === 'csrf' && !noToken.headers.get('x-cluub-csrf') && wrongToken.status === 403
         && noCookie.status === 403 && noCookie.headers.get('x-cluub-csrf') === 'retry' && /^cluub_csrf=/.test(noCookie.headers.get('set-cookie') || '')
         && csrf.length > 20 && (await (await httpFetch(`${base}/_cluub/csrf`, { headers: { cookie: csrf } })).json()).token === csrf.split('=')[1];
       const out = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}`, 'x-cluub-csrf': csrf.split('=')[1] } });

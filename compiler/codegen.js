@@ -382,20 +382,25 @@ class Gen {
   // signs someone in or checks a password. The server gives these routes the app's `loginLimit`.
   signsIn(body) {
     const seen = new Set();
-    const walk = (n) => {
+    // svc: the service whose action is being read, so `other(x)` (an action of the same service) is followed too.
+    const follow = (svc, name) => {
+      const action = svc?.actions?.find((x) => x.name === name);
+      const key = `${svc?.name}.${name}`;
+      if (!action || seen.has(key)) return false;
+      seen.add(key);
+      return walk(action.body, svc);
+    };
+    const walk = (n, svc) => {
       if (!n || typeof n !== 'object') return false;
-      if (Array.isArray(n)) return n.some(walk);
+      if (Array.isArray(n)) return n.some((x) => walk(x, svc));
       if (n.kind === 'SignIn' || n.kind === 'SignInWith') return true;
       if (n.kind === 'Call' && n.callee?.kind === 'Name' && n.callee.name === 'checkPassword') return true;
-      if (n.kind === 'Call' && n.callee?.kind === 'Member' && n.callee.obj?.kind === 'Name') {
-        const svc = this.decls.find((d) => d.kind === 'Service' && d.name === n.callee.obj.name);
-        const action = svc?.actions?.find((x) => x.name === n.callee.prop);
-        const key = `${svc?.name}.${action?.name}`;
-        if (action && !seen.has(key)) { seen.add(key); if (walk(action.body)) return true; }
-      }
-      return Object.entries(n).some(([k, v]) => k !== 'ref' && k !== 'decl' && k !== 'resolved' && k !== 'owner' && walk(v));
+      if (n.kind === 'Call' && n.callee?.kind === 'Name' && svc && follow(svc, n.callee.name)) return true;
+      if (n.kind === 'Call' && n.callee?.kind === 'Member' && n.callee.obj?.kind === 'Name'
+        && follow(this.decls.find((d) => d.kind === 'Service' && d.name === n.callee.obj.name), n.callee.prop)) return true;
+      return Object.entries(n).some(([k, v]) => k !== 'ref' && k !== 'decl' && k !== 'resolved' && k !== 'owner' && walk(v, svc));
     };
-    return walk(body);
+    return walk(body, null);
   }
 
   api(d) {

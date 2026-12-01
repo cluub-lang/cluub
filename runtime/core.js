@@ -755,7 +755,7 @@ export function makeR(extra = {}) {
     B, __t, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed,
     Model, ValidationError, Fail, toError, pieces, env: {}, models: {},
     // Runs independent calls at the same time; the first error in line order is the one thrown.
-    parallel: async (fns) => { const r = await Promise.allSettled(fns.map((f) => f())); const bad = r.find((x) => x.status === 'rejected'); if (bad) throw bad.reason; return r.map((x) => x.value); },
+    parallel: async (fns) => { const r = await Promise.allSettled(fns.map(async (f) => f())); /* a call that throws at once is a rejection too */ const bad = r.find((x) => x.status === 'rejected'); if (bad) throw bad.reason; return r.map((x) => x.value); },
     log: (...a) => console.log('[log]', ...a.map((x) => (typeof x === 'object' ? JSON.stringify(x) : x))),
     ...extra,
   };

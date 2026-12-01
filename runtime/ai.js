@@ -173,6 +173,10 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
     }
     return reply;
   }
+  // A reply the caller rejected (not one of the options, invalid JSON) must not be served again.
+  cachedAnswer.forget = (prompt, system, using) => {
+    try { const p = pick(using); cache.delete(JSON.stringify([p.provider, p.model, system || null, prompt])); } catch { /* nothing cached */ }
+  };
   // aiFast "claude:claude-haiku-5-5": simple questions (`as one of`, `as bool`, `as number`) and `using "fast"`
   // go to this cheaper, faster model; everything else to the default.
   const route = (opts) => {
@@ -217,6 +221,7 @@ async function askOneOf(prompt, opts, answer) {
   if (exact) return exact;
   const loose = options.find((o) => said.toLowerCase().includes(o.toLowerCase()));
   if (loose) return loose;
+  answer.forget?.(`${prompt}\n\nAnswer with exactly one of these options and nothing else: ${options.join(', ')}`, opts.system, opts.using);
   throw new AIError(`The AI answered "${said.slice(0, 80)}", which is not one of: ${options.join(', ')}.`);
 }
 
@@ -278,7 +283,7 @@ async function askStructured(prompt, opts, models, answer) {
       if (opts.as.name === 'list') { const IM = models[opts.as.of?.name]; return IM ? [IM.sample()] : []; }
       return M ? M.sample() : opts.as.name === 'number' ? 0 : '';
     }
-    try { return build(raw, opts.as, models); } catch (e) { lastErr = e.message; lastReply = raw; }
+    try { return build(raw, opts.as, models); } catch (e) { lastErr = e.message; lastReply = raw; answer.forget?.(ask, opts.system, opts.using); }
   }
   throw new AIError(`The AI did not return a valid ${label} after ${AI_RETRIES + 1} tries: ${lastErr}.`);
 }

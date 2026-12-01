@@ -385,7 +385,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const samlCallback = req.method === 'POST' && backend.routes.some((r) => r.oauth === 'callback' && r.provider === 'saml' && r.re.test(cleanPath));
     if (api && !samlCallback && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && /(?:^|;\s*)cluub_session=/.test(cookie)) {
       const sent = String(req.headers['x-cluub-csrf'] || '');
-      const fresh = !/(?:^|;\s*)cluub_csrf=/.test(cookie);
+      const fresh = !/(?:^|;\s*)cluub_csrf=([A-Za-z0-9_-]{16,128})(?:;|$)/.test(cookie); // none, or a broken one: a new one was just set
       if (!sent || sent !== csrfToken) {
         if (fresh) res.setHeader('x-cluub-csrf', 'retry'); // the browser now has the cookie: try once more
         send(res, 403, { error: { code: 'csrf', message: 'This request is missing its security token. Reload the page and try again.' } });
