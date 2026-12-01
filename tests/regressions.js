@@ -1997,6 +1997,25 @@ service OrderService
     res.crlf = compile({ 'main.clb': body.replace(/\n/g, '\r\n') }).server.includes('"a\\nb"') && !compile({ 'main.clb': body.replace(/\n/g, '\r\n') }).server.includes('\\r');
     Object.values(res).every(Boolean) ? ok('review fixes: sibling sign-in, env settings, parallel rejections, CRLF text') : bad('review fixes: sibling sign-in, env settings, parallel rejections, CRLF text', JSON.stringify(res));
   }
+  // CLI flags: --fix=false is off, a value flag without a value fails clearly, a test filter that matches
+  // nothing fails.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), { spawnSync } = await import('node:child_process');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-flags-'));
+    const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+    const run = (cwd, ...a) => spawnSync(process.execPath, [cli, ...a], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    const res = {};
+    try {
+      run(dir, 'new', 'off', '--fix=false', '--template=blank');
+      res.fixOff = JSON.parse(fsm.readFileSync(pathm.join(dir, 'off', 'package.json'), 'utf8')).scripts.dev === 'cluub dev';
+      const t = run(dir, 'new', 'x', '--template');
+      res.noValue = t.status === 1 && /--template needs a value/.test(t.stderr);
+      const f = run(pathm.join(dir, 'off'), 'test', 'nosuchtest');
+      res.filter = f.status === 1 && /No test name contains "nosuchtest"/.test(f.stderr);
+    } catch (e) { res.error = e.message; }
+    finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    Object.values(res).every((v) => v === true) ? ok('cli flags: --fix=false, missing values, a filter that matches nothing') : bad('cli flags: --fix=false, missing values, a filter that matches nothing', JSON.stringify(res));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

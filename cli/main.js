@@ -21,6 +21,14 @@ for (let i = 0; i < rest.length; i++) {
   else if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
+// A switch written as --fix=false (or no, n, 0) is off; any other value turns it on.
+for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check']) {
+  if (typeof flags[k] === 'string') flags[k] = !/^(no|n|false|0|off)$/i.test(flags[k]);
+}
+// A flag that needs a value but got none.
+for (const k of ['template', 'db', 'port', 'out', 'for']) {
+  if (flags[k] === true || flags[k] === '') { console.error(`\x1b[31m✗ --${k} needs a value, like --${k} ${{ template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa' }[k]}.\x1b[0m`); process.exit(1); }
+}
 
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
@@ -384,6 +392,7 @@ async function test() {
     console.log(`${green('✓')} Saved ${recorded.length} AI repl${recorded.length === 1 ? 'y' : 'ies'} in tests/ai-replies.json. Plain \`cluub test\` now replays them.`);
   } else if (aiReplies) console.log(dim(`Replayed recorded AI replies from tests/ai-replies.json.`));
   if (res.failed) process.exit(1);
+  if (args[0] && !res.passed && !res.failed) { console.error(red(`✗ No test name contains "${args[0]}".`)); process.exit(1); }
 }
 
 // Source maps of the test programs: stack traces and `cluub test --inspect` name .clb lines.
