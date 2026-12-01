@@ -13,6 +13,8 @@ const httpFetch = async (...a) => {
   try { return await fetch(...a); } catch (e) { if (['ECONNRESET', 'UND_ERR_SOCKET'].includes(e.cause?.code)) return fetch(...a); throw e; }
 };
 
+// Indexes a SQLite Orders store gets in the `database where` test (written ones plus automatic ones).
+const SQLITE_IDX = 'Orders__item,Orders__note,Orders__rush,Orders__status,Orders__status_total,Orders__total,Orders__u_email';
 const MODEL = 'model Item\n  title: text, required\n  qty: number = 1\n\nstore Items holds Item\n';
 
 const AUTH_APP = `model Account
@@ -1675,7 +1677,7 @@ test "npm functions"
         let dup = ''; try { await be.get('Orders').add({ item: 'z', email: 'b@example.com' }); } catch (e) { dup = e.message; }
         res.sqliteDup = dup;
       } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
-    } else { res.sqlite = expected; res.sqliteIdx = 'Orders__status,Orders__status_total,Orders__u_email'; res.sqliteDup = 'Order with this email already exists'; }
+    } else { res.sqlite = expected; res.sqliteIdx = SQLITE_IDX; res.sqliteDup = 'Order with this email already exists'; }
     const url = process.env.CLUUB_TEST_POSTGRES_URL;
     if (url) {
       const { PgStore, PgClient, closePostgres } = await import('../runtime/postgres.js');
@@ -1734,7 +1736,7 @@ test "npm functions"
       && res.sql === '(COALESCE(status = ?, 0) AND (NOT COALESCE(rush = ?, 0)))' && res.sqlLoose === '1'
       && res.listSql.sql === 'WHERE COALESCE(status = ?, 0) ORDER BY (total IS NULL), total DESC, seq LIMIT 2 OFFSET 1' && !res.listSql.sort && !res.listSql.slice && !res.listSql.filter
       && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
-      && res.sqlite === expected && res.sqliteIdx === 'Orders__item,Orders__note,Orders__rush,Orders__status,Orders__status_total,Orders__total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
+      && res.sqlite === expected && res.sqliteIdx === SQLITE_IDX && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)))
       && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup) && /__status,.*__status_total,.*__u_email/.test(res.mysqlIdx) && /__status/.test(res.mysqlPlan) && /email already exists/.test(res.mysqlRace)))
       && (!process.env.CLUUB_TEST_MONGO_URL || (res.mongo === expected && /__status,.*__status_total,.*__u_email/.test(res.mongoIdx) && /email already exists/.test(res.mongoDup)));
