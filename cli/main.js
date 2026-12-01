@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compile, formatAll, generateTests, explain, CODES, sourceMap } from '../compiler/index.js';
+import { compile, formatAll, generateTests, explain, CODES, sourceMap, migrate } from '../compiler/index.js';
 import { createProject } from './new.js';
 
 const HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,14 +14,14 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy'];
+  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
 
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
-  backup: backupCmd, restore: restoreCmd,
+  backup: backupCmd, restore: restoreCmd, migrate: migrateCmd,
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -57,6 +57,7 @@ ${bold('Ship')}
   cluub backup [--out folder]                       Save every saved store (and uploads) as JSON
   cluub restore <folder> [--replace]                Load a backup into the stores
   cluub errors [CODE]                               Look up an error code
+  cluub migrate [--dry-run]                         Rewrite deprecated syntax to the current spelling
 `);
 }
 
@@ -382,6 +383,20 @@ function explainCmd() {
   const md = explain(r.decls, flags.for || 'all');
   if (flags.out) { fs.writeFileSync(path.resolve(flags.out), md); console.log(`${green('✓')} Wrote ${flags.out}`); }
   else console.log(md);
+}
+
+// `cluub migrate`: rewrites every deprecated form (W109) to its current spelling, then checks the project.
+function migrateCmd() {
+  const root = findRoot();
+  const sources = readSources(root, { withGenerated: false });
+  const { files, applied } = migrate(sources);
+  if (!applied.length) { console.log(`${green('✓')} Nothing to migrate: the project uses only current Cluub ${VERSION} syntax.`); return; }
+  for (const a of applied) console.log(`  ${a.file}:${a.line}  ${dim(a.id)}  ${a.message} ${dim('→')} ${cyan(a.replacement)}`);
+  if (flags['dry-run']) { console.log(yellow(`! ${applied.length} change${applied.length === 1 ? '' : 's'} in ${Object.keys(files).length} file${Object.keys(files).length === 1 ? '' : 's'} not written (--dry-run).`)); return; }
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(root, file), text);
+  console.log(`${green('✓')} Migrated ${applied.length} place${applied.length === 1 ? '' : 's'} in ${Object.keys(files).length} file${Object.keys(files).length === 1 ? '' : 's'}.`);
+  const r = compileProject(root);
+  if (!report(r, { quiet: true })) process.exit(1);
 }
 
 function errorsCmd() {

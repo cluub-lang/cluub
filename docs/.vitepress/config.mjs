@@ -84,6 +84,7 @@ export default defineConfig({
       '/reference/': [
         { text: 'Language', items: [
           { text: 'Overview', link: '/reference/language' },
+          { text: 'Specification', link: '/reference/specification' },
           { text: 'Grammar', link: '/reference/grammar' },
           { text: 'Types & validation', link: '/reference/types' },
           { text: 'Expressions', link: '/reference/expressions' },

@@ -118,4 +118,5 @@ export const CODES = {
   W106: 'Page has no view',
   W107: 'Layout without exactly one slot',
   W108: 'Unknown app setting',
+  W109: 'Deprecated syntax',
 };

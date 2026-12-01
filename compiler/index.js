@@ -8,6 +8,8 @@ export { formatDiagnostic, CODES };
 export { generateTests } from './testgen.js';
 export { explain } from './explain.js';
 export { sourceMap } from './sourcemap.js';
+export { migrate, findDeprecations, DEPRECATIONS } from './migrate.js';
+import { findDeprecations } from './migrate.js';
 
 // files: { "models/todo.clb": "model Todo ...", ... }
 export function compile(files, opts = {}) {
@@ -19,6 +21,8 @@ export function compile(files, opts = {}) {
     try {
       const prog = parse(src, file);
       programs.push(prog);
+      // W109: a deprecated form, with its replacement (`cluub migrate` rewrites them all).
+      for (const d of findDeprecations(src, file, opts.deprecations)) rep.warn({ code: 'W109', message: `${d.message} It is deprecated since Cluub ${d.since}${d.removal ? ` and will be removed in ${d.removal}` : ''}.`, hint: `${d.hint || `Write \`${d.replacement}\` instead.`} \`cluub migrate\` rewrites every deprecated form for you.`, file, line: d.line, col: d.col, length: d.length });
       for (const d of prog.errors) rep.error(d);
       failed.push(...prog.failed);
     }

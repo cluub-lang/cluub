@@ -58,6 +58,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="w105">**W105**</span> | State is never used | Remove the unused state or show it. |
 | <span id="w106">**W106**</span> | Page has no view | Add a view block. |
 | <span id="w107">**W107**</span> | Layout without exactly one slot | Put one `slot` where the page should appear. With none the page is hidden; with two it appears twice. |
+| <span id="w109">**W109**</span> | Deprecated syntax | A form that still works but has a newer spelling, named in the message (`... It is deprecated since Cluub 0.3 and will be removed in 1.0.`). Run `cluub migrate` to rewrite every deprecated form in the project, or change it by hand. See the [deprecation policy](/reference/specification#deprecation-policy). Cluub 0.1 has no deprecated forms. |
 | <span id="w108">**W108**</span> | Unknown app setting | Use one of `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload`, `theme`; other settings are ignored. Also shown for a badly written value (`aiKeys` other than "server", "user" or "either", a limit not like "20 per hour", `maxUpload` not like "10 MB"), which is ignored too. |
 
 Codes starting with **E** are errors (the build stops). **W** codes are warnings. Suggestions use W104.

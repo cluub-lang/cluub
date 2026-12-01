@@ -1711,6 +1711,28 @@ test "npm functions"
     await closeMongo();
     Object.values(res).every((v) => v === true || typeof v === 'string') ? ok('MongoDB addresses: several hosts and mongodb+srv://') : bad('MongoDB addresses: several hosts and mongodb+srv://', JSON.stringify(res));
   }
+  // Deprecations: W109 names the replacement; migrate rewrites code tokens, including code inside {interpolation},
+  // never plain text or comments;
+  // repeats until done, leaves files that don't lex alone. Checked with a made-up deprecation.
+  {
+    const { migrate, findDeprecations, DEPRECATIONS } = await import('../compiler/index.js');
+    const colour = { id: 'colour', since: '0.2', removal: '1.0', message: '`colour` is the old spelling.', hint: 'Write `color`.',
+      match: (t, i) => (t[i].type === 'name' && t[i].value === 'colour' ? { at: t[i], replacement: 'color' } : null) };
+    const files = {
+      'main.clb': 'service S\n  action a(colour: text) -> text\n    # colour stays in comments\n    return "colour stays in text {colour}" + colour\n',
+      'broken.clb': 'service T\n\taction b()\n',
+    };
+    const r = migrate(files, [colour]);
+    const w = compile({ 'main.clb': files['main.clb'] }, { deprecations: [colour] }).diagnostics.filter((d) => d.code === 'W109');
+    const res = {
+      text: r.files['main.clb'] === 'service S\n  action a(color: text) -> text\n    # colour stays in comments\n    return "colour stays in text {color}" + color\n',
+      count: r.applied.length === 3 && !r.files['broken.clb'],
+      warning: w.length === 3 && w.some((x) => x.line === 4 && x.col === 35) && w[0].line === 2 && w[0].col === 12 && /deprecated since Cluub 0\.2 and will be removed in 1\.0/.test(w[0].message) && /cluub migrate/.test(w[0].hint),
+      none: DEPRECATIONS.length === 0 && findDeprecations(files['main.clb']).length === 0 && compile(files).diagnostics.every((d) => d.code !== 'W109'),
+      idempotent: Object.keys(migrate(r.files, [colour]).files).length === 0,
+    };
+    Object.values(res).every(Boolean) ? ok('deprecations: W109 and cluub migrate rewrite code, not text') : bad('deprecations: W109 and cluub migrate rewrite code, not text', JSON.stringify({ res, r }));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

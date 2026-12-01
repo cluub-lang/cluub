@@ -24,7 +24,6 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 1. **Formatter**: `cluub fmt`.
 2. **Auto-correct**: `cluub fix` applies safe fixes for diagnostics (spelling suggestions, missing `uses`, naming, layer moves); `cluub dev --fix`, fix on save in the editor, and an "auto-fix on save" choice when creating an app.
 3. **Step debugger** integration.
-4. **Stable language specification**, deprecation policy and a migration tool (`cluub migrate`).
 
 ### Security and operations
 5. **Secrets from cloud vaults** (AWS Secrets Manager, Azure Key Vault, GCP Secret Manager) and **audit logging**.
