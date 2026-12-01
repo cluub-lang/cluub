@@ -502,7 +502,7 @@ class Checker {
 
   stmt(s, ctx, scopes) {
     const sub = (body, extra = new Map()) => { const sc = [...scopes, extra]; for (const x of body) this.stmt(x, ctx, sc); };
-    const testOnly = () => { if (ctx.kind !== 'Test') this.err('E120', `\`${s.kind === 'ExpectFails' || s.kind === 'Expect' ? 'expect' : s.kind.toLowerCase()}\` can only be used inside a \`test\`.`, 'Move this into a test block in the tests/ folder.', s); };
+    const testOnly = () => { if (ctx.kind !== 'Test') this.err('E120', `\`${s.kind === 'ExpectFails' || s.kind === 'Expect' ? 'expect' : s.kind === 'FakeClient' ? 'fake' : s.kind.toLowerCase()}\` can only be used inside a \`test\`.`, 'Move this into a test block in the tests/ folder.', s); };
     switch (s.kind) {
       case 'Let': {
         const top = scopes[scopes.length - 1];
@@ -580,6 +580,15 @@ class Checker {
         break;
       }
       case 'Click': testOnly(); this.expr(s.label, ctx, scopes); break;
+      case 'FakeClient': {
+        testOnly();
+        const d = this.decls.get(s.client);
+        if (!d) this.err('E105', `I don't know what "${s.client}" is.`, (() => { const x = suggest(s.client, [...this.decls.values()].filter((v) => v.kind === 'Client').map((v) => v.name)); return x ? `Did you mean "${x}"?` : 'Name a `client` declared in the project.'; })(), s.clientAt, s.client.length);
+        else if (d.kind !== 'Client') this.err('E107', `\`fake\` answers calls to a client, and ${s.client} is a ${d.kind.toLowerCase()}.`, 'Fake the outside service the app calls (a `client`); call services and apis for real in tests.', s.clientAt, s.client.length);
+        else if (!d.routes.some((r) => r.name === s.route)) { const x = suggest(s.route, d.routes.map((r) => r.name)); this.err('E107', `${d.name} has no route "${s.route}".`, x ? `Did you mean "${x}"?` : `Available: ${d.routes.map((r) => r.name).join(', ') || 'none yet'}.`, s.routeAt, s.route.length); }
+        this.expr(s.value, ctx, scopes);
+        break;
+      }
       case 'UploadInto': testOnly(); this.expr(s.value, ctx, scopes); this.expr(s.target, ctx, scopes); break;
       case 'TypeInto': testOnly(); this.expr(s.value, ctx, scopes); this.expr(s.target, ctx, scopes); break;
       case 'GoTo':

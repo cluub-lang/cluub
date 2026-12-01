@@ -673,10 +673,25 @@ function externCall(spec, name, r, npm, models) {
   };
 }
 
-export function createClient(spec, env, fetchImpl, { npm = null, models = {} } = {}) {
+// A test's `fake Weather.today returns {...}` / `fails "..."`: arguments are checked as usual, then the fake answers.
+function faked(fake, spec, name, args) {
+  fake.calls.push(args);
+  const v = fake.value();
+  if (fake.mode === 'fails') throw new NetworkError(`${spec.name}.${name} failed: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  const out = typeof v === 'function' ? v(...args) : v;
+  return out === undefined ? null : JSON.parse(JSON.stringify(out));
+}
+
+export function createClient(spec, env, fetchImpl, { npm = null, models = {}, fakes = null } = {}) {
   const out = {};
   for (const [name, r] of Object.entries(spec.routes)) {
-    if (r.method === 'EXTERN') { out[name] = externCall(spec, name, r, npm, models); continue; }
+    const fake = () => fakes?.get(`${spec.name}.${name}`);
+    if (r.method === 'EXTERN') {
+      const call = externCall(spec, name, r, npm, models);
+      // The fake answers after the arguments were checked (externCall checks them before calling the package).
+      out[name] = fakes ? async (...args) => { const f = fake(); if (!f) return call(...args); r.params.forEach((p, i) => { const v = args[i]; if ((v === undefined || v === null) && !p.optional && !p.default) throw new ValidationError(msg.missingParam(p.name), p.name); if (v !== undefined && v !== null) validateValue(p.name, { type: p.type }, v, models); }); return faked(f, spec, name, args); } : call;
+      continue;
+    }
     out[name] = async (...args) => {
       let path = r.path;
       const query = new URLSearchParams();
@@ -689,6 +704,7 @@ export function createClient(spec, env, fetchImpl, { npm = null, models = {} } =
         else if (p.from === 'query') query.set(p.name, v);
         else (body ||= {})[p.name] = v;
       });
+      if (fake()) return faked(fake(), spec, name, args);
       if (!fetchImpl) return null; // tests: arguments are checked, but there is no real network
       const qs = query.toString();
       const url = spec.base.replace(/\/$/, '') + path + (qs ? (path.includes('?') ? '&' : '?') + qs : '');
@@ -785,7 +801,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       store.changed = () => R.notify(name);
       return (deps[name] = store);
     }
-    if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models }));
+    if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models, fakes: R.clientFakes }));
     if (prog.services[name]) {
       const S = prog.services[name];
       const d = {};

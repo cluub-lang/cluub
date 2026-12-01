@@ -963,6 +963,42 @@ test "charts and combobox"
   click "Boston"
   expect screen has "Picked Boston"
 `,
+  'fake client answers in tests': `client Weather at "https://weather.example.com"
+  get today at "/today" with city: text
+
+service WeatherService
+  uses Weather
+  action summary(city: text) -> text
+    let w = Weather.today(city)
+    if w is nothing
+      return "no data"
+    return "{city}: {w.temp} degrees"
+  action safe(city: text) -> text
+    try
+      return summary(city)
+    catch problem
+      return "down: {problem.message}"
+
+test "a faked answer"
+  fake Weather.today returns {temp: 21}
+  expect WeatherService.summary("Bern") is "Bern: 21 degrees"
+
+test "a fake can use the arguments"
+  fake Weather.today returns city => {temp: city.count}
+  expect WeatherService.summary("Basel") is "Basel: 5 degrees"
+
+test "a faked failure"
+  fake Weather.today fails "Service down"
+  expect WeatherService.safe("Bern") has "Service down"
+  expect WeatherService.summary("Bern") fails with "Service down"
+
+test "fakes end with their test"
+  expect WeatherService.summary("Bern") is "no data"
+
+test "arguments are still checked"
+  fake Weather.today returns {temp: 1}
+  expect Weather.today(nothing) fails with "city"
+`,
   'chart with several series': `page Money at "/money"
   state months = [{label: "Jan", sales: 3, costs: 2}, {label: "Feb", sales: 5, costs: 4}]
   view
@@ -1211,6 +1247,9 @@ page Home at "/"
   'E013: named slot in a layout': ['E013', 'layout L\n  view\n    slot side\n    slot\n'],
   'E114: series on a pie chart': ['E114', 'page P at "/"\n  state m = [{label: "a", x: 1}]\n  view\n    chart m, type "pie", series ["x"]\n'],
   'E114: empty series': ['E114', 'page P at "/"\n  view\n    chart [1], series []\n'],
+  'E120: fake outside a test': ['E120', 'client W at "https://x.example"\n  get t at "/t"\n\nservice S\n  uses W\n  action a()\n    fake W.t returns 1\n'],
+  'E107: fake of a route the client lacks': ['E107', 'client W at "https://x.example"\n  get today at "/t"\n\ntest "x"\n  fake W.tody returns 1\n', 'today'],
+  'E107: fake of a service': ['E107', 'service S\n  action a() -> number\n    return 1\n\ntest "x"\n  fake S.a returns 2\n'],
   'E114: unknown chart type': ['E114', 'page P at "/"\n  view\n    chart [1, 2], type "pi"\n'],
   'E124: upgrade on a store that is not saved': ['E124', 'model A\n  x: text\n\nstore As holds A\n  upgrade 1\n    remove y\n'],
   'E124: upgrades out of order': ['E124', 'model A\n  x: text\n\nstore As holds A saved in "s.json"\n  upgrade 2\n    remove y\n  upgrade 1\n    remove z\n'],

@@ -120,7 +120,7 @@
         },
         {
           "name": "keyword.control.cluub",
-          "match": "\\b(if|else|for|in|while|return|try|catch|require|fail|let|expect|fails|render|click|type|into|go|to|log|when|loaded)\\b"
+          "match": "\\b(if|else|for|in|while|return|try|catch|require|fail|let|expect|fails|render|click|type|into|go|to|log|when|loaded|fake|returns)\\b"
         },
         {
           "name": "keyword.other.cluub",

@@ -22,7 +22,7 @@ description: Write and maintain tests for Cluub apps (service rules, api contrac
 - Test names describe behaviour in a sentence.
 - One behaviour per test; arrange data inside the test (stores start empty).
 - AI is fake: plain prompts return `AI reply to: ...`, `as one of` returns the first option, `as Model` a valid sample. Assert on structure, not on wording.
-- Clients return nothing in tests; test the fallback path, not the outside API.
+- Clients return nothing in tests unless faked: `fake Weather.today returns {temp: 21}` tests the code that reads an answer, `fake Weather.today fails "down"` the outage path. Test your code around the outside API, never the API itself.
 
 ## Done when
 

@@ -221,6 +221,7 @@ class Gen {
       case 'ExpectFails': return `${pad}await T.expectFails(async () => { ${E(s.expr)}; }, ${s.message ? E(s.message) : 'null'}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'Render': return `${pad}await T.render(${S(s.page)});\n`;
       case 'Click': return `${pad}await T.click(${E(s.label)}, ${S(`${s.file}:${s.line}`)});\n`;
+      case 'FakeClient': return `${pad}T.fake(${S(s.client)}, ${S(s.route)}, ${S(s.mode)}, () => (${E(s.value)}));\n`;
       case 'UploadInto': return `${pad}await T.upload(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'TypeInto': return `${pad}await T.type(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'GoTo': return cx.mode === 'test' ? `${pad}await T.go(${E(s.path)});\n` : `${pad}$.go(${E(s.path)});\n`;

@@ -586,6 +586,21 @@ class Parser {
       }
       case 'render': { this.next(); const s = this.node('Render', t, { page: this.name('a page name') }); this.endLine(); return s; }
       case 'click': { this.next(); const s = this.node('Click', t, { label: this.expr() }); this.endLine(); return s; }
+      // Tests: `fake Weather.today returns {temp: 20}` / `fake Weather.today fails "down"` answers a client call.
+      case 'fake': {
+        if (!(this.is('name', 1) && this.isOp('.', 2) && this.is('name', 3))) break;
+        this.next();
+        const ct = this.peek();
+        const s = this.node('FakeClient', t, { client: this.name('a client name'), clientAt: ct });
+        this.op('.');
+        const rt = this.peek();
+        s.route = this.name('a route name'); s.routeAt = rt;
+        if (this.eat('returns')) s.mode = 'returns';
+        else if (this.eat('fails')) s.mode = 'fails';
+        else this.fail(`Expected \`returns\` or \`fails\` but found ${this.describe(this.peek())}.`, 'Write `fake Weather.today returns {temp: 20}` or `fake Weather.today fails "Service down"`.');
+        s.value = this.expr();
+        this.endLine(); return s;
+      }
       case 'upload': {
         if (!this.is('string', 1)) break;
         this.next();

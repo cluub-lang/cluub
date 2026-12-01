@@ -156,6 +156,7 @@ api AuthApi at "/api/auth"
   oauth google at "/google" then go to "/account"  # also github, microsoft (MICROSOFT_TENANT), okta (OKTA_ISSUER); /callback finishes
     AuthService.withGoogle(profile.id, profile.email, profile.name)   # profile: provider, id, email (verified), name, picture
 # tests: sign in with google as {id: "g-1", email: "ada@example.com"}
+# tests: fake Weather.today returns {temp: 21}   (or: fails "Service down"; a quick function gets the arguments)
 page Admin at "/admin" for role "admin"            # browser check only; also guard the api (E123 unless the role is fixed text)
 page Account at "/account" for signed in else go to "/login"
 ```

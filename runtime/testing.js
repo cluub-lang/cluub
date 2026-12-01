@@ -44,6 +44,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     const backend = createBackend(prog, R, { dev: true });
     R.limits.clear(); // every test starts with fresh rate and AI limits
     R.outbox.length = 0; // and an empty outbox
+    R.clientFakes = new Map(); // and no faked client answers
     R.live = createBus(); // and no listeners left over from earlier tests
     await backend.seedStores(); // seed blocks fill the fresh stores, as on a real start
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
@@ -68,6 +69,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
       dep: (name) => backend.get(name),
       oauth: (provider, profile) => backend.runOAuth(provider, profile, session),
       sentEmails: () => R.outbox.map((m) => ({ ...m })),
+      fake: (client, route, mode, value) => { R.clientFakes.set(`${client}.${route}`, { mode, value, calls: [] }); },
       // sampleFile("cat.png"): a stored file to pass to services and apis.
       sampleFile: (name = 'sample.txt', text = `Sample file ${name}`) => saveUpload(R, { name, type: guessType(name), bytes: new TextEncoder().encode(String(text)) }, Infinity),
       // upload "cat.png" into "Photo": chooses a file in the page's upload field with that label.

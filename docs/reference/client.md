@@ -65,7 +65,7 @@ client Name at <base address expression>
 
 Inside an api route these errors become a 502 response unless your service catches them with `try` / `catch`.
 
-**In tests,** arguments are still checked (steps 1 and 2), so a wrong argument fails the same way it would in production. Then the call returns `nothing` without sending anything. Tests are fast and offline, so code that reads fields from a client answer must handle `nothing` (see Example 3).
+**In tests,** arguments are still checked (steps 1 and 2), so a wrong argument fails the same way it would in production. Then the call returns `nothing` without sending anything. Tests are fast and offline, so code that reads fields from a client answer must handle `nothing` (see Example 3). To test with a real-looking answer, fake it in the test: `fake Rates.latest returns {rates: {EUR: 0.9}}`, or `fake Rates.latest fails "503"` for an outage ([test statements](/reference/test#members-options)). The fake lasts until the test ends and also answers `extern` routes.
 
 **Layer rules.** Only a `service` may list a client in `uses` ([E201](/reference/errors#e201) for pages and apis). Clients cannot use anything. `env.X` is allowed in clients; `ask ai` has no place in them because clients have no code.
 

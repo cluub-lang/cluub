@@ -14,6 +14,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - Observability: `GET /ready` (503 when a database can't be reached or the server is stopping), `CLUUB_LOG=json` structured logs, Prometheus metrics at `/metrics` (with `CLUUB_METRICS_TOKEN`), and OpenTelemetry traces (`OTEL_EXPORTER_OTLP_ENDPOINT`, W3C `traceparent`).
 - `node dist/start.mjs` and `cluub start` shut down cleanly on `SIGTERM`, letting requests in flight finish.
 - `cluub ci --azure` writes an Azure Pipelines file, and `cluub ci --deploy` adds a deploy step on `main`: push the Docker image to GitHub Packages, the GitLab registry or an Azure service connection, then call `DEPLOY_HOOK_URL`.
+- Tests can fake a client's answer: `fake Weather.today returns {temp: 21}`, a quick function of the arguments, or `fake Weather.today fails "Service down"`. Arguments are still checked, and the fake ends with the test.
 
 ### Fixed
 

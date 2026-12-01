@@ -44,6 +44,8 @@ A test has a name and a body; there are no other members. The body can use every
 | `screen` | All visible text of the current page, plus input values, placeholders and the toast message. |
 | `upload "cat.png" into "Photo"` | Chooses a small sample file in the page's `upload` field whose label contains `Photo`, waits for the upload, then waits for the page. |
 | `sign in with google as {...}` | Runs the api's `oauth google` route (or `github`) with that profile, as if the provider had answered, so the rest of the test acts as whoever the route signed in. Missing profile fields are `nothing`; `id` defaults to `"1"`. |
+| `fake Client.route returns value` | Until the test ends, calls to that client route answer `value` (checked arguments first, as always). A quick function gets the call's arguments: `fake Weather.today returns city => {temp: city.count}`. |
+| `fake Client.route fails "message"` | Calls to that route fail with a network error whose message contains `message`, as when the outside service is down. |
 | `request method "/path" [with {...}]` | Sends an HTTP request to your apis. `method` is `get`, `post`, `put`, `patch` or `delete`. Returns `{status, body}`. |
 
 ## Behaviour
@@ -52,7 +54,7 @@ A test has a name and a body; there are no other members. The body can use every
 
 * every store is in memory (even stores with `saved in`) and starts empty apart from its `seed` items, and ids start at `"1"`;
 * the AI is fake: `ask ai "..."` returns `"AI reply to: "` followed by the first 60 characters of the prompt, `as one of [...]` returns the first option, `as Model` returns a sample value of that model, `as list of T` returns `[]`, and `as number` returns `0`;
-* clients check their arguments like in production, then return `nothing` without sending anything;
+* clients check their arguments like in production, then return `nothing` without sending anything, unless the test set an answer with `fake Client.route returns ...` (or `fails ...`);
 * values from `.env` are available as `env.X`, but the AI stays fake.
 
 Tests run one after another in file order. Nothing carries over between tests.

@@ -127,11 +127,21 @@ Tests never call a real AI provider or outside API. That keeps them free, fast a
 | `ask ai "..." as Contact` | a valid sample `Contact` built from the model's rules |
 | `ask ai "..." as list of Contact` | a list with one valid sample `Contact` |
 | `ask ai "..." as one of ["bug", "feature"]` | the first option, `"bug"` |
-| any `client` route | `nothing` |
+| any `client` route | `nothing`, or what the test set with `fake Client.route returns ...` |
 
 So test **your code around the AI**: the prompt inputs are validated, the reply is stored, the page shows it. Don't test the model's judgement here. For prompt quality, run a separate, manual or scheduled evaluation against a real provider (for example a small script that calls your api on `cluub start` with a list of inputs).
 
-Code that uses client results must handle `nothing`. Otherwise its tests fail with a plain JavaScript error.
+Code that uses client results must handle `nothing`. Otherwise its tests fail with a plain JavaScript error. To test the code that reads a real answer, or an outage, fake the client in the test:
+
+```cluub
+test "shows the temperature"
+  fake Weather.today returns {temp: 21}
+  expect WeatherService.summary("Bern") is "Bern: 21 degrees"
+
+test "says so when the weather service is down"
+  fake Weather.today fails "Service down"
+  expect WeatherService.summary("Bern") fails with "Service down"
+```
 
 ## Using `cluub explain --for qa`
 
