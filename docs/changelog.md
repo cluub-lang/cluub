@@ -8,6 +8,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 - `chart` draws several series: `chart months, series ["sales", "costs"]` groups bars and gives each line its own colour, with a legend.
 - `npm create cluub` and `cluub new --db` offer MySQL and MongoDB (with a `db.compose.yml` to run them locally), and `cluub build --docker` adds a MySQL or MongoDB service for apps saved there.
+- MySQL stores create their `index on` indexes, and `unique on` is a database index, so two requests at the same moment can no longer both save the same value.
 
 ## [0.1.0-beta.4] - 2026-12-01
 

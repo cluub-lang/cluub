@@ -297,7 +297,11 @@ export class MyStore extends MemoryStore {
     await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store VARCHAR(191) NOT NULL PRIMARY KEY, version INT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_bin');
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = ?', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
-    if (from === target) return;
+    if (from !== target) await this.upgrade(upgrades, from, target);
+    await this.makeIndexes();
+  }
+  async upgrade(upgrades, from, target) {
+    const t = this.t;
     try {
       await this.db.transaction(async (q) => {
         const rows = (await q(`SELECT data FROM ${t} ORDER BY seq FOR UPDATE`)).rows.map((r) => JSON.parse(r.data));
@@ -307,15 +311,40 @@ export class MyStore extends MemoryStore {
     } catch (e) { throw new Error(`Could not upgrade table ${this.name} from version ${from} to ${target}: ${e.message} Nothing was changed.`); }
   }
   // A field of the JSON data; a JSON null reads as NULL (JSON_UNQUOTE alone would give the text "null").
+  raw(f) { const x = `JSON_EXTRACT(data, '$.${f}')`; return `IF(JSON_TYPE(${x}) = 'NULL', NULL, JSON_UNQUOTE(${x}))`; }
   col(f, kind) {
     if (f === 'id') return 'id';
-    const x = `JSON_EXTRACT(data, '$.${f}')`;
-    const v = `IF(JSON_TYPE(${x}) = 'NULL', NULL, JSON_UNQUOTE(${x}))`;
+    const v = this.raw(f);
     return kind === 'number' ? `CAST(${v} AS DOUBLE)` : kind === 'bool' ? `(${v} = 'true')` : `(${v} COLLATE utf8mb4_bin)`;
   }
+  // What an `index on` indexes: MySQL can't index long text, so text fields keep their first 255 characters.
+  // A query on an indexed field adds `key = value` (see narrow), which uses the index; the full comparison still decides.
+  key(f, kind) { return kind === 'number' ? this.col(f, kind) : kind === 'bool' ? `CAST(${this.raw(f)} AS CHAR(5))` : `CAST(${this.raw(f)} AS CHAR(255) CHARSET utf8mb4)`; }
+  // Functional indexes (MySQL 8.0.13+). `unique on` hashes the whole value, so long texts are compared exactly;
+  // empty text and nothing may repeat, as in the other databases.
+  async makeIndexes() {
+    const ix = async (fields, unique) => {
+      let name = `${this.name}__${unique ? 'u_' : ''}${fields.join('_')}`;
+      if (name.length > 64) name = `${name.slice(0, 51)}_${crypto.createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
+      const exists = (await this.db.query('SELECT 1 AS x FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1', [this.name, name])).rows.length;
+      if (exists) return;
+      const cols = unique ? `(SHA2(NULLIF(${this.raw(fields[0])}, ''), 256))` : fields.map((f) => `(${this.key(f, fieldKind(this.M, f))})`).join(', ');
+      try { await this.db.query(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX \`${name.replace(/`/g, '')}\` ON ${this.t} (${cols})`); }
+      catch (e) {
+        if (e.code === 1061) return; // another server process made it meanwhile
+        throw new Error(`Could not add \`${unique ? 'unique' : 'index'} on ${fields.join(', ')}\` to table ${this.name}: ${e.code === 1062 ? `some saved ${this.label()} items share the same ${fields[0]}. Fix those rows first` : e.message}.`);
+      }
+    };
+    for (const fields of this.spec.indexes || []) await ix(fields, false);
+    for (const f of this.spec.unique || []) await ix([f], true);
+    this.indexed = new Set((this.spec.indexes || []).map((x) => x[0]));
+  }
   dialect(params) {
-    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(LOCATE(LOWER(${p}), LOWER(${c})) > 0, FALSE)`,
-      param: (v, kind) => { params.push(kind === 'number' ? Number(v) : kind === 'bool' ? !!v : String(v)); return '?'; } };
+    const param = (v, kind) => { params.push(kind === 'number' ? Number(v) : kind === 'bool' ? !!v : String(v)); return '?'; };
+    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(LOCATE(LOWER(${p}), LOWER(${c})) > 0, FALSE)`, param,
+      // `field is value` on the first field of an `index on`: a plain comparison MySQL can look up in the index.
+      narrow: (f, kind, v) => (this.indexed?.has(f) && f !== 'id' && kind !== 'bool'
+        ? `${this.key(f, kind)} = ${kind === 'number' ? param(v, kind) : `LEFT(${param(v, kind)}, 255)`}` : null) };
   }
   async where(fn, query) {
     if (!query) return super.where(fn);
@@ -360,10 +389,16 @@ export class MyStore extends MemoryStore {
     await this.checkUnique(m);
     for (let attempt = 0; ; attempt++) {
       if (auto) m.id = String((await this.q(`SELECT COALESCE(MAX(CAST(id AS UNSIGNED)), 0) + 1 AS n FROM ${this.t} WHERE id REGEXP '^[0-9]{1,18}$'`)).rows[0].n);
-      // Affected rows is 0 when the id is already taken (the row is left as it was).
-      const r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = id`, [m.id, JSON.stringify(m)]);
-      if (r.count) { this.changed?.(); return new this.M(m.toJSON()); }
-      if (!auto || attempt >= 20) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+      try {
+        await this.q(`INSERT INTO ${this.t} (id, data) VALUES (?, ?)`, [m.id, JSON.stringify(m)]);
+        this.changed?.();
+        return new this.M(m.toJSON());
+      } catch (e) {
+        if (e.code !== 1062) throw e;
+        // A `unique on` index caught a value saved at the same moment; otherwise the id is taken.
+        if (!/PRIMARY/.test(e.message)) throw this.duplicate();
+        if (!auto || attempt >= 20) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+      }
     }
   }
   async update(id, changes) {
@@ -371,10 +406,12 @@ export class MyStore extends MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    await this.q(`UPDATE ${this.t} SET data = ? WHERE id = ?`, [JSON.stringify(m), m.id]);
+    try { await this.q(`UPDATE ${this.t} SET data = ? WHERE id = ?`, [JSON.stringify(m), m.id]); }
+    catch (e) { throw e.code === 1062 ? this.duplicate() : e; }
     this.changed?.();
     return new this.M(m.toJSON());
   }
+  duplicate() { return new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); }
   async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = ?`, [String(id)]); this.changed?.(); return true; }
   async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }
   async clear() { await this.q(`DELETE FROM ${this.t}`); this.changed?.(); }

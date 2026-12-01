@@ -1530,6 +1530,15 @@ test "npm functions"
         res[engine] = out.join(' ');
         let dup = ''; try { await store.add({ item: 'z', email: 'b@example.com' }); } catch (e) { dup = e.message; }
         res[`${engine}Dup`] = dup;
+        if (engine === 'mysql') {
+          res.mysqlIdx = (await store.db.query('SELECT DISTINCT index_name AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? ORDER BY index_name', [T])).rows.map((x) => x.n).filter((n) => n.includes('__')).join(',');
+          const { sqlWhere } = await import('../runtime/core.js');
+          const params = [];
+          const where = sqlWhere({ field: 'status', op: 'is', value: () => 'open' }, store.M, store.dialect(params));
+          res.mysqlPlan = (await store.db.query(`EXPLAIN SELECT data FROM \`${T}\` WHERE ${where}`, params)).rows.map((x) => x.key).join(',');
+          let race = ''; try { await Promise.all([store.add({ item: 'r1', email: 'race@example.com' }), store.add({ item: 'r2', email: 'race@example.com' })]); } catch (e) { race = e.message; }
+          res.mysqlRace = race;
+        }
         if (engine === 'mongo') res.mongoIdx = (await store.db.query({ listIndexes: T, cursor: {} })).cursor.firstBatch.map((x) => x.name).filter((n) => n.includes('__')).sort().join(',');
       } catch (e) { res[`${engine}Error`] = e.message; }
       finally {
@@ -1544,7 +1553,7 @@ test "npm functions"
       && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
       && res.sqlite === expected && res.sqliteIdx === 'Orders__status,Orders__status_total,Orders__u_email' && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)))
-      && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup)))
+      && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup) && /__status,.*__status_total,.*__u_email/.test(res.mysqlIdx) && /__status/.test(res.mysqlPlan) && /email already exists/.test(res.mysqlRace)))
       && (!process.env.CLUUB_TEST_MONGO_URL || (res.mongo === expected && /__status,.*__status_total,.*__u_email/.test(res.mongoIdx) && /email already exists/.test(res.mongoDup)));
     const engines = [url && 'PostgreSQL', process.env.CLUUB_TEST_MYSQL_URL && 'MySQL', process.env.CLUUB_TEST_MONGO_URL && 'MongoDB'].filter(Boolean);
     good ? ok(`database where: same answers in memory, SQLite${engines.map((e) => `, ${e}`).join('')}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));

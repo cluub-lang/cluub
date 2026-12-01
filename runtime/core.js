@@ -452,7 +452,10 @@ export function sqlWhereParts(q, M, d) {
     try { v = q.value(); } catch { return ANY; }
     if (q.op === 'is') {
       if (v === null || v === undefined) return { sql: `(${col} IS NULL)`, exact: true };
-      return fits(kind, v) ? { sql: `COALESCE(${col} = ${d.param(v, kind)}, ${d.no})`, exact: true } : { sql: d.no, exact: true };
+      if (!fits(kind, v)) return { sql: d.no, exact: true };
+      // A database may add a plain comparison it can answer from an index (MySQL's `index on`).
+      const pre = d.narrow?.(q.field, kind, v);
+      return { sql: pre ? `(${pre} AND COALESCE(${col} = ${d.param(v, kind)}, ${d.no}))` : `COALESCE(${col} = ${d.param(v, kind)}, ${d.no})`, exact: true };
     }
     if (['<', '>', '<=', '>='].includes(q.op)) return kind === 'number' && fits('number', v) ? { sql: `(${col} ${q.op} ${d.param(v, kind)} OR ${col} IS NULL)`, exact: false } : ANY;
     if (q.op === 'has') return kind === 'text' && typeof v === 'string' ? { sql: d.has(col, d.param(v, 'text')), exact: false } : ANY;

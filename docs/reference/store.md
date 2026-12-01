@@ -255,7 +255,7 @@ Like PostgreSQL, Cluub speaks the MySQL protocol itself (MySQL 8.0.17 or newer; 
 * **Address.** `mysql://user:password@host:port/database`, kept in `.env` (a literal address with a password is **E401**). `?ssl-mode=required` encrypts without checking the certificate, `verify-full` also checks it; `?pool=10` changes the pool size (default 5).
 * **Sign-in.** `caching_sha2_password` (the MySQL 8 default; over an unencrypted connection the password is sent encrypted with the server's RSA key) and `mysql_native_password`.
 * **Queries.** `where` and `list` run in MySQL as in PostgreSQL ([Queries and indexes](#queries-and-indexes), [Sorting and paging](#sorting-and-paging)), with values sent as prepared-statement parameters. Sessions use `READ COMMITTED`, like PostgreSQL, and `transaction` blocks work the same way.
-* **Indexes.** `index on` is not created in MySQL yet (queries still run in the database), and `unique on` is checked by the app, not by a database index, so two requests at exactly the same moment could both pass.
+* **Indexes.** `index on` creates a functional index (named `Orders__status`) when the server starts. MySQL can't index long text, so a text field's index holds its first 255 characters: a `where` with `field is value` on the first field of an index looks rows up in it, and the full value still decides. `unique on` creates a unique index on a hash of the whole value (`Orders__u_email`), so two requests at the same moment can't both save the same email; empty text and `nothing` may repeat. Saved rows that already share a value stop startup with `some saved Order items share the same email. Fix those rows first.`
 
 ## MongoDB stores
 
