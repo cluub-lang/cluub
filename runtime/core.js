@@ -220,6 +220,21 @@ export function createLimiter(now = () => Date.now()) {
     clear() { hits.clear(); },
   };
 }
+// "30 seconds", "2 minutes", "500 ms" (app setting timeout) -> milliseconds, or null.
+export function parseDuration(v) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|minutes?)\s*$/i.exec(String(v ?? ''));
+  if (!m) return null;
+  const n = Number(m[1]) * (/^m(s|illi)/i.test(m[2]) ? 1 : /^s/i.test(m[2]) ? 1000 : 60000);
+  return n > 0 ? Math.round(n) : null;
+}
+// "https://admin.example.com, https://app.example.com" or "*" (app setting cors) -> {any, origins}, or null.
+export function parseCors(v) {
+  const list = String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!list.length) return null;
+  if (list.includes('*')) return { any: true, origins: new Set() };
+  const origins = list.filter((o) => /^https?:\/\/[^/\s?#]+$/i.test(o)).map((o) => o.toLowerCase());
+  return origins.length ? { any: false, origins: new Set(origins) } : null;
+}
 const waitText = (s) => s < 90 ? `${s} second${s === 1 ? '' : 's'}` : s < 5400 ? `${Math.round(s / 60)} minutes` : `${Math.round(s / 3600)} hours`;
 export const tooMany = (what, wait) => new CluubRuntimeError(`${what}. Try again in ${waitText(wait)}.`, 429, { code: 'rate_limited', retryAfter: wait });
 

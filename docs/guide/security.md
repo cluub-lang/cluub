@@ -53,7 +53,7 @@ We verified each of these with `curl` against `cluub start`:
 | Static file paths | normalized, and they must stay inside `dist/public` (otherwise `403`) |
 | `.clb` sources, `.env`, `dist/server.js`, `storage/` | never served |
 
-Bodies are read as bytes and decoded once, so non-ASCII text (`café crème`) arrives intact. The JSON-only rule matters for CSRF: a browser can't send `Content-Type: application/json` to another site without a CORS preflight, which the server never approves. So a hostile page can't trigger your POST, PUT, PATCH or DELETE routes with a form or a simple `fetch`. The CSP has no `'unsafe-inline'`. The app boots from `/_cluub/boot.js`, and we confirmed in a browser that pages render under this policy with no console errors.
+Bodies are read as bytes and decoded once, so non-ASCII text (`café crème`) arrives intact. The JSON-only rule matters for CSRF: a browser can't send `Content-Type: application/json` to another site without a CORS preflight, which the server only approves for the sites listed in `cors`. So a hostile page can't trigger your POST, PUT, PATCH or DELETE routes with a form or a simple `fetch`. CSRF tokens add a second check (below). The CSP has no `'unsafe-inline'`. The app boots from `/_cluub/boot.js`, and we confirmed in a browser that pages render under this policy with no console errors.
 
 ### Error messages don't leak internals in production
 
@@ -88,9 +88,11 @@ Cluub has password sign-in with reset links, sign-in with Google, GitHub, Micros
 
 **Mitigation:** for several processes, also rate-limit in the proxy (the [nginx example](/guide/deployment#behind-a-reverse-proxy-nginx) does). Set a spending limit with your AI provider, and put `require text.count <= N` on prompt inputs (the `ai-chat` template does).
 
-### No CORS configuration
+### CORS and CSRF
 
-The server sends no `Access-Control-Allow-*` headers. Browsers block other origins from calling or reading your api, which is the safe default and part of the CSRF protection above. You can't open the api to another frontend without a proxy that adds the headers, and adding them weakens that protection.
+**CORS.** By default the server sends no `Access-Control-Allow-*` headers, so browsers block other sites from calling or reading your api. To let another frontend call it (an admin app on its own domain, a dev server on `localhost:5173`), list it: `cors "https://admin.example.com, http://localhost:5173"` in `app.clb`. Those origins get `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true`, and their preflight requests are answered; every other origin gets nothing (preflight: 403). `cors "*"` opens the api to every site, without cookies, which only suits public, read-only apis.
+
+**CSRF tokens.** Every browser gets a random `cluub_csrf` cookie (readable by the page, `SameSite=Lax`). A request that changes something (`POST`, `PUT`, `PATCH`, `DELETE`, uploads) from a signed-in browser must repeat it in the `X-Cluub-Csrf` header, or it gets **403** with code `csrf`. Cluub's own pages do this for you; a page on another site can neither read the cookie nor set the header. A browser that is signed in but has no token yet (a session from before this check) gets the cookie with its first 403 and the page sends the request again once. Another frontend listed in `cors` reads its token from `GET /_cluub/csrf` (`{"token": "..."}`) and sends it in the header. Requests without a session cookie (signing in, public routes, server-to-server calls) need no token.
 
 ### No HTTPS termination
 

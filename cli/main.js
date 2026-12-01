@@ -150,10 +150,15 @@ console.log(\`Running at http://localhost:\${srv.port}\`);
 `);
   fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from '/_cluub/runtime/client.js';
 import program from '/_cluub/app.client.js';
-const request = async (method, url, body, extra = {}) => {
+// Requests that change something carry the CSRF token from the cluub_csrf cookie (the server checks it
+// for signed-in visitors). A first request without the cookie gets one with its 403, and is sent again.
+const csrf = () => /(?:^|;\\s*)cluub_csrf=([^;]+)/.exec(document.cookie)?.[1] || '';
+const request = async (method, url, body, extra = {}, retry = true) => {
+  const token = method === 'GET' ? {} : { 'x-cluub-csrf': csrf() };
   const res = method === 'UPLOAD'
-    ? await fetch(url, { method: 'POST', headers: { ...extra, 'content-type': body.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(body.name) }, body: body.bytes })
-    : await fetch(url, { method, headers: { ...extra, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    ? await fetch(url, { method: 'POST', headers: { ...extra, ...token, 'content-type': body.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(body.name) }, body: body.bytes })
+    : await fetch(url, { method, headers: { ...extra, ...token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 403 && retry && res.headers.get('x-cluub-csrf') === 'retry') return request(method, url, body, extra, false);
   if (res.headers.get('x-cluub-stream')) return { status: res.status, stream: (async function* () { const d = new TextDecoder(); for await (const b of res.body) yield d.decode(b, { stream: true }); })() };
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };

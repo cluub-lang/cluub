@@ -49,6 +49,9 @@ app ShopApp
   ai "claude"              # claude | openai | gemini | ollama, or "claude:claude-sonnet-5-5"
   aiKeys "server"          # whose keys pay: "server" (.env), "user" (each end user's own key) or "either"
   rateLimit "100 per minute"   # api requests per visitor (429 + Retry-After); CLUUB_TRUST_PROXY=1 behind a proxy
+  loginLimit "5 per minute"    # sign-in routes per visitor (default 10 per minute)
+  timeout "30 seconds"         # an api request that takes longer answers 503
+  cors "https://admin.example.com"  # other sites that may call the api
   aiLimit "20 per hour"        # AI calls per signed-in user (else per visitor)
   aiBudget "2000 per day"      # AI calls for the whole app (end users' own keys don't count)
 ```

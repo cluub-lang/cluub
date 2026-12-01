@@ -35,9 +35,12 @@ Each setting is a name followed by a value on one line. `app Name` with no setti
 | `theme "Brand"` | The [theme](/reference/theme) the app starts with (a visitor's own choice from `use theme` wins). | No | the built-in light/dark theme |
 | `maxUpload "10 MB"` | The largest file an [`upload`](/reference/view-elements#upload) may send (`KB`, `MB` or `GB`). Larger ones get **413**. | No | `"10 MB"` |
 | `lang "fr"` | The language of the pages: the `lang` attribute of the built `index.html`. | No | `"en"` |
+| `loginLimit "5 per minute"` | Requests to sign-in routes allowed per visitor address, counted apart from `rateLimit`. A sign-in route is one whose body, or a service action it calls, does `sign in` or `checkPassword`, plus `oauth` routes. Over the limit: **429** `Too many sign-in attempts. Try again in 40 seconds.` | No | `"10 per minute"` |
+| `timeout "30 seconds"` | The longest an api request may take before the server answers **503** with code `timeout` (`ms`, `seconds` or `minutes`). The work itself keeps running; a streamed reply only has to start in time. | No | no limit |
+| `cors "https://admin.example.com"` | Other sites whose pages may call the api, separated by commas (scheme, host and port, no path). Their requests get `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials`, and preflight `OPTIONS` requests are answered. `"*"` lets every site call the api, without cookies. Others get no CORS headers (preflight: **403**). See [CORS and CSRF](/guide/security#cors-and-csrf). | No | none (same origin only) |
 | `aiBudget "2000 per day"` | `ask ai` and `stream ai` calls allowed for the whole app. Calls paid with an end user's own key (`aiKeys "user"` or `"either"`) don't count. | No | no limit |
 
-No other settings exist. Any other name, or a badly written value for `aiKeys`, a limit or `maxUpload`, gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
+No other settings exist. Any other name, or a badly written value for `aiKeys`, a limit, `maxUpload`, `timeout` or `cors`, gives warning [W108](/reference/errors#w108) (`Unknown app setting "prot"; it will be ignored.` with a "Did you mean" hint) and is ignored.
 
 ## Limits
 
@@ -53,7 +56,8 @@ Each limit is a whole number, `per`, and `second`, `minute`, `hour` or `day`; an
 * **Over a limit** the request fails with status **429** and code `rate_limited`: `You've reached the limit of AI requests. Try again in 40 minutes.` (`aiLimit`), `This app has reached its limit of AI requests. ...` (`aiBudget`) or `Too many requests. ...` (`rateLimit`). The response has a `Retry-After` header with the seconds to wait, and a page shows the message as a toast.
 * **Who counts as a visitor.** `aiLimit` counts per signed-in user, else per address. Behind a proxy or load balancer every request comes from the proxy's address, so set `CLUUB_TRUST_PROXY=1` to use the first address in `X-Forwarded-For` instead. Only do this when the proxy sets that header, because a client can send its own.
 * **Memory only.** Counts live in the server process: a restart resets them, and several server processes each count separately. For a hard spending cap also set one with your AI provider.
-* **Tests.** `aiLimit` and `aiBudget` apply in tests too, and every test starts with fresh counts, so you can test them. `rateLimit` applies only to the real server.
+* **Sign-in attempts.** `loginLimit` (10 a minute unless set) counts requests to sign-in routes per address on its own, so guessing passwords is slow even when `rateLimit` is generous.
+* **Tests.** `aiLimit` and `aiBudget` apply in tests too, and every test starts with fresh counts, so you can test them. `rateLimit`, `loginLimit` and `timeout` apply only to the real server.
 
 ## Behaviour
 
@@ -96,7 +100,7 @@ The model comes from the `:model` part if given, else `aiModel` (when the provid
 | [E105](/reference/errors#e105) | `I don't know what "claude" is.` | Quote text values: `ai "claude"`. |
 | [E301](/reference/errors#e301) | `An app belongs in the "project root (app.clb)" folder, but "ShopApp" is in config/app.clb.` | Move it to `app.clb` at the root. |
 | [E401](/reference/errors#e401) | `This looks like a secret key written directly in the code.` | Put the key in `.env`. |
-| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload`, `theme`. |
+| [W108](/reference/errors#w108) | `Unknown app setting "prot"; it will be ignored.` (hint: `Did you mean "port"?`) | Fix the setting name, or remove it. Known settings: `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `loginLimit`, `maxUpload`, `timeout`, `cors`, `theme`. |
 
 ## Examples
 
@@ -141,7 +145,7 @@ With `SUPPORT_AI=openai` in `.env`, every `ask ai` uses OpenAI's `gpt-4.1-mini`.
 * **`PORT` beats the app's `port`.** On a host that sets `PORT`, the `port` setting has no effect; that is intended.
 * **An unknown provider in `ai`** is only reported at runtime, when an AI call fails with `Unknown AI provider "gpt". Use one of: claude, openai, gemini, ollama.`
 * **The file name is not enforced exactly.** E301 only checks that the app is at the root; but the CLI finds projects by `app.clb`, so always use that name.
-* **No other configuration** (database URLs, CORS, logging levels, feature flags) is read from the app. Read such values in services with `env.X`.
+* **No other configuration** (database URLs, logging levels, feature flags) is read from the app. Read such values in services with `env.X`.
 * **The compiler can build without an app** (the name defaults to `CluubApp`), which is what the playground does, but the CLI cannot.
 
 ## See also

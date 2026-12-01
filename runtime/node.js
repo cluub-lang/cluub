@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -216,6 +216,7 @@ export function loadEnv(root) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const CSP = "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const MAX_BODY = 1_000_000; // bytes
+const CSRF_PATH = '/_cluub/csrf';
 
 // Load generated npm imports (codegen's npmModule) for tests: written under node_modules so
 // bare package names resolve from the project, like dist/npm.mjs does for the server.
@@ -256,6 +257,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (!quiet) console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when the server restarts.${c('0')}`);
   } else if (usesAuth && R.authSecret.length < 32) throw new Error('CLUUB_SECRET is too short. Use at least 32 random characters.');
   const rateLimit = parseLimit(settings.rateLimit), requestLimits = createLimiter();
+  // loginLimit: sign-in routes (they sign someone in or check a password) per visitor address; 10 a minute unless set.
+  const loginLimit = parseLimit(settings.loginLimit) || { max: 10, ms: 60000 };
+  const timeout = parseDuration(settings.timeout), cors = parseCors(settings.cors);
   const trustProxy = ['1', 'true'].includes(String(env.CLUUB_TRUST_PROXY || ''));
   const backend = createBackend(prog, R, {
     dev,
@@ -276,6 +280,16 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const reloadClients = new Set();
   const publicDir = path.join(dist, 'public');
 
+  // The api answer, or 503 when it takes longer than the app's `timeout` (the work itself can't be stopped).
+  const dispatch = (...a) => {
+    const work = backend.dispatch(...a);
+    if (!timeout) return work;
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 503, timedOut: true, body: { error: { code: 'timeout', message: 'The server took too long to answer. Please try again.' } } }), timeout); timer.unref?.(); });
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  };
+  const isApiPath = (p) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || backend.routes.some((r) => r.re.test(p));
+
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -285,6 +299,44 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     try { url = new URL(req.url, 'http://localhost'); pathname = decodeURIComponent(url.pathname); }
     catch { send(res, 400, { error: { code: 'bad_url', message: 'The request address is not valid.' } }); return; }
     const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
+    const secure = req.socket.encrypted || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
+    const api = isApiPath(cleanPath);
+
+    // CORS (app setting cors): only the listed origins may call the api from their pages.
+    if (api && cors) {
+      const origin = String(req.headers.origin || '').toLowerCase();
+      const allowed = origin && (cors.any || cors.origins.has(origin));
+      res.setHeader('vary', 'Origin');
+      if (allowed) {
+        res.setHeader('access-control-allow-origin', cors.any ? '*' : req.headers.origin);
+        if (!cors.any) res.setHeader('access-control-allow-credentials', 'true');
+        res.setHeader('access-control-expose-headers', 'retry-after, x-cluub-stream, x-cluub-csrf');
+      }
+      if (req.method === 'OPTIONS') {
+        if (!allowed) { send(res, 403, { error: { code: 'cors', message: 'This origin may not call the api.' } }); return; }
+        res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-allow-headers': 'content-type, x-cluub-csrf, x-cluub-ai-key, x-cluub-ai-provider, x-file-name', 'access-control-max-age': '600' });
+        res.end(); return;
+      }
+    }
+    // CSRF: every browser gets a random cluub_csrf cookie; a signed-in request that changes something must
+    // repeat it in the x-cluub-csrf header, which another site's page can't read or set.
+    const cookie = String(req.headers.cookie || '');
+    let csrfToken = /(?:^|;\s*)cluub_csrf=([A-Za-z0-9_-]{16,128})(?:;|$)/.exec(cookie)?.[1] || null;
+    if (!csrfToken && (api || req.method === 'GET')) {
+      csrfToken = nodeCrypto.randomBytes(24).toString('base64url');
+      res.setHeader('set-cookie', [`cluub_csrf=${csrfToken}; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`]);
+    }
+    if (cleanPath === CSRF_PATH && req.method === 'GET') { res.setHeader('cache-control', 'no-store'); send(res, 200, { token: csrfToken }); return; }
+    if (api && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && /(?:^|;\s*)cluub_session=/.test(cookie)) {
+      const sent = String(req.headers['x-cluub-csrf'] || '');
+      const fresh = !/(?:^|;\s*)cluub_csrf=/.test(cookie);
+      if (!sent || sent !== csrfToken) {
+        if (fresh) res.setHeader('x-cluub-csrf', 'retry'); // the browser now has the cookie: try once more
+        send(res, 403, { error: { code: 'csrf', message: 'This request is missing its security token. Reload the page and try again.' } });
+        if (!quiet) console.log(`${color(403)}${req.method} ${url.pathname} 403 (CSRF token)${c('0')}`);
+        return;
+      }
+    }
 
     // Uploads: the raw file is the body; its name travels in x-file-name.
     if (cleanPath === UPLOAD_PATH && req.method === 'POST') {
@@ -295,7 +347,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       let name = 'file';
       try { name = decodeURIComponent(String(req.headers['x-file-name'] || 'file')); } catch { /* keep "file" */ }
       const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(bytes) };
-      const r = await backend.dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
+      const r = await dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
       send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
@@ -317,11 +369,12 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     if (cleanPath === ME_PATH || backend.routes.some((r) => r.re.test(cleanPath))) {
       const ip = clientIp(req, trustProxy);
-      // rateLimit: api requests per visitor address.
-      const wait = rateLimit ? requestLimits.take(ip, rateLimit) : 0;
+      // rateLimit: api requests per visitor address. loginLimit: sign-in routes, counted on their own.
+      const login = backend.routes.some((r) => (r.login || r.oauth === 'start') && r.method === req.method && r.re.test(cleanPath));
+      const wait = (rateLimit ? requestLimits.take(ip, rateLimit) : 0) || (login ? requestLimits.take(`login:${ip}`, loginLimit) : 0);
       if (wait) {
         res.setHeader('retry-after', String(wait));
-        send(res, 429, { error: tooMany('Too many requests', wait).toJSON() });
+        send(res, 429, { error: tooMany(login ? 'Too many sign-in attempts' : 'Too many requests', wait).toJSON() });
         if (!quiet) console.log(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
         return;
       }
@@ -340,14 +393,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         }
       }
       const proto = req.socket.encrypted ? 'https' : trustProxy && req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-      const r = await backend.dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip, host: req.headers.host, proto });
+      const r = await dispatch(req.method, url.pathname + url.search, body, { ...ctxFromHeaders(req.headers), ip, host: req.headers.host, proto });
       if (r.status === 429 && r.body?.error?.retryAfter) res.setHeader('retry-after', String(r.body.error.retryAfter));
-      const cookies = [...(r.cookies || [])];
+      if (r.timedOut && !quiet) console.error(`${c('31')}✗ ${req.method} ${url.pathname}: no answer within the app's timeout (${timeout} ms)${c('0')}`);
+      const cookies = [...(res.getHeader('set-cookie') || []), ...(r.cookies || [])];
       if (r.session !== undefined) {
-        const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+        const flag = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
         cookies.push(r.session
-          ? `cluub_session=${r.session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`
-          : `cluub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+          ? `cluub_session=${r.session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${flag}`
+          : `cluub_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${flag}`);
       }
       if (cookies.length) res.setHeader('set-cookie', cookies);
       if (r.redirect) {

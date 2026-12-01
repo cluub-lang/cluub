@@ -301,12 +301,32 @@ class Gen {
 
   guard(g, cx) { return g ? `{role: ${g.role ? `() => (${this.expr(g.role, cx)})` : 'null'}}` : 'null'; }
 
+  // A sign-in route: its body, or a service action it calls (directly or through other services),
+  // signs someone in or checks a password. The server gives these routes the app's `loginLimit`.
+  signsIn(body) {
+    const seen = new Set();
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return false;
+      if (Array.isArray(n)) return n.some(walk);
+      if (n.kind === 'SignIn' || n.kind === 'SignInWith') return true;
+      if (n.kind === 'Call' && n.callee?.kind === 'Name' && n.callee.name === 'checkPassword') return true;
+      if (n.kind === 'Call' && n.callee?.kind === 'Member' && n.callee.obj?.kind === 'Name') {
+        const svc = this.decls.find((d) => d.kind === 'Service' && d.name === n.callee.obj.name);
+        const action = svc?.actions?.find((x) => x.name === n.callee.prop);
+        const key = `${svc?.name}.${action?.name}`;
+        if (action && !seen.has(key)) { seen.add(key); if (walk(action.body)) return true; }
+      }
+      return Object.entries(n).some(([k, v]) => k !== 'ref' && k !== 'decl' && k !== 'resolved' && k !== 'owner' && walk(v));
+    };
+    return walk(body);
+  }
+
   api(d) {
     const cx = { mode: 'api' };
     const routes = d.routes.map((r) => {
       if (r.method === 'OAUTH') return `  {method:"OAUTH", name:${S(r.name)}, provider:${S(r.provider)}, path:${S(joinPath(d.baseText, r.pathText))}, params:[], guard:null, redirect:${r.redirect ? this.expr(r.redirect, cx) : '"/"'},\n   handler: async (d, {profile}) => {\n${this.block(r.body, cx, 3)}   }}`;
       const ps = r.allParams || routeParams(r, d.baseText);
-      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
+      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},${this.signsIn(r.body) ? ' login:true,' : ''}\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
     });
     return `apis.push({name:${S(d.name)}, base:${S(d.baseText)}, guard:${this.guard(d.guard, cx)}, uses:${S(d.uses.map((u) => u.name))}, routes:[\n${routes.join(',\n')}\n]});\n`;
   }

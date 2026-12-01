@@ -318,7 +318,7 @@ test "a model body is validated"
 * **The JSON body must be an object.** Parameters are read as `body.name`; a top-level array cannot be received.
 * **Lists in the query string are not parsed.** `with tags: list of text` on a `get` fails with `tags must be a list (got "a")`. Use `post` for lists.
 * **No headers, cookies or status codes** are available to route code: sessions come through `sign in` and `user`, files through `file` parameters ([uploads](/reference/view-elements#upload)), and `fail "..." status N` is the only way to choose a status. There is no custom status for success.
-* **No CORS headers** are sent; the frontend is served from the same origin.
+* **No CORS headers** are sent unless the app lists other sites with [`cors`](/reference/app#members-options); the frontend is served from the same origin.
 * **`-> type` is not enforced.** The returned value is serialised as it is.
 * **Tests can call routes by name** (`TodoApi.list()`), with the same parameter checks as HTTP; see [test](/reference/test).
 

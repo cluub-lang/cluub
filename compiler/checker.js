@@ -34,7 +34,7 @@ export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '-
 export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors'];
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
@@ -437,7 +437,14 @@ class Checker {
       if (k === 'aiKeys' && !(v.kind === 'Str' && ['server', 'user', 'either'].includes(v.parts.map((p) => p.text ?? '').join('')))) {
         this.warn('W108', 'aiKeys must be "server", "user" or "either".', '"server" uses your key from .env, "user" requires each end user\'s own key, "either" prefers the user\'s key.', v.key || d);
       }
-      if (['rateLimit', 'aiLimit', 'aiBudget'].includes(k) && v.kind === 'Str' && v.parts.every((p) => p.text !== undefined)
+      const literal = v.kind === 'Str' && v.parts.every((p) => p.text !== undefined) ? v.parts.map((p) => p.text).join('') : null;
+      if (k === 'timeout' && literal !== null && !/^\s*\d+(\.\d+)?\s*(ms|milliseconds?|s|seconds?|minutes?)\s*$/i.test(literal))
+        this.warn('W108', 'timeout must look like "30 seconds"; it will be ignored.', 'Use a number followed by ms, seconds or minutes.', v.key || d);
+      if (k === 'cors' && literal !== null) {
+        const bad = literal.split(',').map((x) => x.trim()).filter((o) => o !== '*' && !/^https?:\/\/[^/\s?#]+$/i.test(o));
+        if (bad.length || !literal.trim()) this.warn('W108', `cors lists origins like "https://admin.example.com"${bad.length ? `, not "${bad[0]}"` : ''}.`, 'Separate origins with commas; an origin is the scheme and host (and port), with no path. "*" allows every origin without cookies.', v.key || d);
+      }
+      if (['rateLimit', 'aiLimit', 'aiBudget', 'loginLimit'].includes(k) && v.kind === 'Str' && v.parts.every((p) => p.text !== undefined)
         && !/^\s*[1-9]\d*\s*(?:per|\/)\s*(second|minute|hour|day)s?\s*$/i.test(v.parts.map((p) => p.text).join(''))) {
         this.warn('W108', `${k} must look like "20 per hour"; it will be ignored.`, 'Use a whole number, then "per" and one of second, minute, hour or day.', v.key || d);
       }

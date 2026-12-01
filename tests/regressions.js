@@ -1442,7 +1442,7 @@ test "npm functions"
       const r = await httpFetch(`http://127.0.0.1:${port}/api/auth/google`, { redirect: 'manual' });
       const loc = new URL(r.headers.get('location'));
       const good = refused.includes('CLUUB_URL') && r.status === 302 && loc.hostname === 'accounts.google.com'
-        && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && /^cluub_oauth=.+HttpOnly/.test(r.headers.get('set-cookie') || '');
+        && loc.searchParams.get('redirect_uri') === `http://127.0.0.1:${port}/api/auth/google/callback` && r.headers.getSetCookie().some((x) => /^cluub_oauth=.+HttpOnly/.test(x));
       good ? ok('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production') : bad('oauth over HTTP: redirect, state cookie, CLUUB_URL required in production', JSON.stringify({ refused, status: r.status, loc: String(loc) }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
   }
@@ -2478,7 +2478,8 @@ page Keys at "/account/admin/keys" inside Admin
     const base = `http://127.0.0.1:${srv.server.address().port}`;
     try {
       const reg = await httpFetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password: 'correct horse' }) });
-      const setCookie = reg.headers.get('set-cookie') || '';
+      const setCookie = reg.headers.getSetCookie().find((x) => x.startsWith('cluub_session=')) || '';
+      const csrf = reg.headers.getSetCookie().find((x) => x.startsWith('cluub_csrf='))?.split(';')[0] || '';
       const cookie = setCookie.split(';')[0];
       const me = await httpFetch(`${base}/api/auth/me`, { headers: { cookie } });
       const who = await (await httpFetch(`${base}/_cluub/me`, { headers: { cookie } })).json();
@@ -2487,11 +2488,58 @@ page Keys at "/account/admin/keys" inside Admin
       const [body, sig] = cookie.slice('cluub_session='.length).split('.');
       const forged = Buffer.from(JSON.stringify({ id: '1', role: 'admin', exp: Date.now() + 1e9 })).toString('base64url');
       const tampered = await httpFetch(`${base}/api/admin`, { headers: { cookie: `cluub_session=${forged}.${sig}` } });
-      const out = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
-      const good = meOk && refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
+      // CSRF: a signed-in POST without the token is refused; a first one without the cookie is told to retry.
+      const noToken = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}` } });
+      const wrongToken = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}`, 'x-cluub-csrf': 'nope-nope-nope-nope' } });
+      const noCookie = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+      const csrfOk = noToken.status === 403 && (await noToken.json()).error.code === 'csrf' && !noToken.headers.get('x-cluub-csrf') && wrongToken.status === 403
+        && noCookie.status === 403 && noCookie.headers.get('x-cluub-csrf') === 'retry' && /^cluub_csrf=/.test(noCookie.headers.get('set-cookie') || '')
+        && csrf.length > 20 && (await (await httpFetch(`${base}/_cluub/csrf`, { headers: { cookie: csrf } })).json()).token === csrf.split('=')[1];
+      const out = await httpFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie: `${cookie}; ${csrf}`, 'x-cluub-csrf': csrf.split('=')[1] } });
+      const good = csrfOk && meOk && refused.includes('CLUUB_SECRET') && /HttpOnly/.test(setCookie) && /SameSite=Lax/.test(setCookie) && me.status === 200 && body
         && tampered.status === 401 && /Max-Age=0/.test(out.headers.get('set-cookie') || '');
-      good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me', JSON.stringify({ who, nobody, refused, setCookie, me: me.status, tampered: tampered.status }));
+      good ? ok('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me') : bad('auth over HTTP: signed HttpOnly cookie, forgery rejected, secret required, /_cluub/me', JSON.stringify({ csrfOk, who, nobody, refused, setCookie, me: me.status, tampered: tampered.status, out: out.status }));
     } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // Request protection over HTTP: cors origins and preflight, timeout answers 503, loginLimit on sign-in
+  // routes only (found through the service that checks the password), settings checked at compile time.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-protect-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    const src = `app Guarded\n  cors "https://admin.example.com, http://localhost:5173"\n  timeout "300 ms"\n  loginLimit "2 per minute"\n\n${AUTH_APP}\napi SlowApi at "/api/slow"\n  get wait at "/"\n    sleep(1000)\n    return "late"\n  get quick at "/quick"\n    return "fast"\n`;
+    const r = compile({ 'main.clb': src });
+    const res = { compiled: r.ok, loginRoutes: (r.server.match(/login:true/g) || []).length };
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), r.server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'k'.repeat(40)}\n`);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}`;
+    try {
+      const pre = await httpFetch(`${base}/api/auth/login`, { method: 'OPTIONS', headers: { origin: 'https://admin.example.com', 'access-control-request-method': 'POST' } });
+      res.preflight = pre.status === 204 && pre.headers.get('access-control-allow-origin') === 'https://admin.example.com' && pre.headers.get('access-control-allow-credentials') === 'true' && /x-cluub-csrf/.test(pre.headers.get('access-control-allow-headers'));
+      const other = await httpFetch(`${base}/api/auth/login`, { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
+      const plain = await httpFetch(`${base}/api/slow/quick`, { headers: { origin: 'https://evil.example' } });
+      res.refused = other.status === 403 && !plain.headers.get('access-control-allow-origin') && plain.status === 200;
+      const quick = await httpFetch(`${base}/api/slow/quick`, { headers: { origin: 'http://localhost:5173' } });
+      res.allowed = quick.headers.get('access-control-allow-origin') === 'http://localhost:5173';
+      const t0 = Date.now();
+      const slow = await httpFetch(`${base}/api/slow`);
+      res.timeout = slow.status === 503 && (await slow.json()).error.code === 'timeout' && Date.now() - t0 < 900;
+      const login = () => httpFetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'x@example.com', password: 'nope' }) });
+      const tries = [];
+      for (let i = 0; i < 3; i++) tries.push((await login()).status);
+      const third = await login();
+      res.loginLimit = tries.join(',') === '400,400,429' && third.status === 429 && /sign-in attempts/.test((await third.json()).error.message);
+      res.othersFree = (await httpFetch(`${base}/api/slow/quick`)).status === 200;
+    } catch (e) { res.error = e.message; }
+    finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    const warns = compile({ 'main.clb': 'app A\n  timeout "soon"\n  cors "https://a.example/path"\n  loginLimit "lots"\n' }).diagnostics.filter((d) => d.code === 'W108').length;
+    res.warnings = warns === 3;
+    Object.entries(res).every(([k, v]) => k === 'loginRoutes' ? v === 2 : v === true)
+      ? ok('request protection: cors, timeout, loginLimit on sign-in routes') : bad('request protection: cors, timeout, loginLimit on sign-in routes', JSON.stringify(res));
   }
   // SQLite stores: data survives a restart, ids keep counting, stores share one file, bad rows are named.
   // node:sqlite needs Node 22.13+; older Nodes (still supported for everything else) skip this case.

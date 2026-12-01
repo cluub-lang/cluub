@@ -10,6 +10,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - `npm create cluub` and `cluub new --db` offer MySQL and MongoDB (with a `db.compose.yml` to run them locally), and `cluub build --docker` adds a MySQL or MongoDB service for apps saved there.
 - MySQL stores create their `index on` indexes, and `unique on` is a database index, so two requests at the same moment can no longer both save the same value.
 - MongoDB stores work in `transaction` blocks (on a replica set or Atlas), accept `mongodb+srv://` addresses and lists of replica set hosts, and connect to the primary.
+- App settings `cors` (other sites that may call the api), `timeout` (an api request that takes longer answers 503) and `loginLimit` (sign-in attempts per address, 10 a minute by default).
+
+### Security
+
+- CSRF tokens for cookie sessions: a signed-in request that changes something must carry the `cluub_csrf` cookie's value in the `X-Cluub-Csrf` header. Cluub's pages send it; other clients that use the session cookie must too (`GET /_cluub/csrf` gives the token).
 
 ## [0.1.0-beta.4] - 2026-12-01
 
