@@ -359,11 +359,11 @@ class Parser {
     d.guard = this.guard();
     const handlers = { about: () => { d.about = this.aboutLine(); }, uses: (u) => { d.uses.push(...this.usesLine(u)); } };
     for (const m of METHODS) handlers[m] = (mt) => { const r = this.routeHead(mt, m); r.body = this.statements(); d.routes.push(r); };
-    // `oauth google at "/google" [then go to "/"]`: sign-in with Google or GitHub. The body runs with
+    // `oauth google at "/google" [then go to "/"]`: sign-in with Google, GitHub, Microsoft, Okta or SAML. The body runs with
     // `profile` once the provider confirmed who the visitor is.
     handlers.oauth = (ot) => {
       const r = this.node('Route', ot, { method: 'OAUTH', params: [], returns: null, guard: null, redirect: null });
-      const pt = this.peek(); r.provider = this.name('a sign-in provider (google or github)'); r.name = r.provider; r.providerAt = pt;
+      const pt = this.peek(); r.provider = this.name('a sign-in provider (google, github, microsoft, okta or saml)'); r.name = r.provider; r.providerAt = pt;
       this.word('at', `Write \`oauth ${r.provider} at "/${r.provider}"\`.`);
       r.path = this.expr(); r.pathText = this.rawPath(r.path, ot);
       if (this.eat('then')) { this.word('go', 'Write `then go to "/"`.'); this.word('to', 'Write `then go to "/"`.'); const rt = this.peek(); r.redirect = this.expr(); r.redirectAt = rt; }

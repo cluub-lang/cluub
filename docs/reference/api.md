@@ -46,7 +46,7 @@ api Name at "/base/path"
 | `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. | No | required |
 | `-> type` | Documents the response type. | No | none |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |
-| `oauth google at "/google" [then go to "/path"]` | Sign-in with Google, GitHub, Microsoft or Okta (`oauth github`, `oauth microsoft`, `oauth okta`). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
+| `oauth google at "/google" [then go to "/path"]` | Sign-in with Google, GitHub, Microsoft or Okta (`oauth github`, `oauth microsoft`, `oauth okta`), or SAML single sign-on (`oauth saml`, see [SAML single sign-on](#saml-single-sign-on)). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
 
 ## Guards: `for signed in`, `for role`
 
@@ -99,13 +99,13 @@ api AuthApi at "/api/auth"
 ```
 
 * **Two addresses.** `GET /api/auth/google` sends the visitor to Google. Google sends them back to `GET /api/auth/google/callback`, which runs the route body with `profile` and then redirects to the `then go to` path (default `/`). Link to the first one from a page: `link "Sign in with Google" to "/api/auth/google"`.
-* **`profile`** has `provider` (`"google"`, `"github"`, `"microsoft"` or `"okta"`), `id` (the account id at the provider, as text), `email` (only when the provider has verified it, else `nothing`), `name` and `picture`. Match accounts on `id`; an email address can change hands.
+* **`profile`** has `provider` (`"google"`, `"github"`, `"microsoft"`, `"okta"` or `"saml"`), `id` (the account id at the provider, as text), `email` (only when the provider has verified it, else `nothing`), `name` and `picture`. Match accounts on `id`; an email address can change hands.
 * **The body decides.** It runs like any route body, so it can look the user up, create an account, refuse with `fail`, and `sign in` the account (through a service). Nobody is signed in unless the body does it.
 * **Setup.** Create an OAuth app in the [Google Cloud console](https://console.cloud.google.com/apis/credentials) or under GitHub **Settings → Developer settings → OAuth Apps**, with the callback address `https://your-site/api/auth/google/callback`. Put its keys in `.env`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`). Set `CLUUB_URL` to your public address, such as `https://shop.example.com`; production refuses to start without it. In development the address comes from the request (`http://localhost:3000`).
 * **Security.** Cluub uses the authorization code flow with PKCE. The state and the PKCE verifier travel in a signed, HttpOnly cookie that lasts 10 minutes and is only sent to the callback address, so a reply that doesn't match the browser that started the sign-in is refused. Tokens from the provider are used once to read the profile and never stored.
 * **When it fails** (the visitor cancels, the state doesn't match, or the provider refuses the code) the visitor is sent to the `then go to` path with `?signin=failed`, and the dev server log says why. Without the client id and secret the first address answers 503 with a message naming the missing variables.
 * **Microsoft and Okta** work the same way (`oauth microsoft at "/microsoft"`, `oauth okta at "/okta"`); see [Microsoft and Okta](#microsoft-and-okta).
-* **Rules** (**E125**): `google`, `github`, `microsoft` or `okta`, a fixed path without `{parameters}`, an api without a guard, and a fixed `then go to` path.
+* **Rules** (**E125**): `google`, `github`, `microsoft`, `okta` or `saml`, a fixed path without `{parameters}`, an api without a guard, and a fixed `then go to` path.
 * **Tests.** Generated tests skip `oauth` routes. In your own tests, `sign in with google as {id: "g-1", email: "ada@example.com"}` runs the route body with that profile, as if Google had answered.
 
 ### Microsoft and Okta
@@ -116,6 +116,36 @@ api AuthApi at "/api/auth"
 | `okta` | `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` and `OKTA_ISSUER`: your authorization server, such as `https://dev-123.okta.com/oauth2/default` (or the org address, `https://dev-123.okta.com`) | when Okta says it is verified |
 
 Both use OpenID Connect with PKCE, exactly like Google; the callback address is the route's path plus `/callback`. Without `OKTA_ISSUER` the first address answers 503 naming the missing variable.
+
+### SAML single sign-on
+
+`oauth saml` signs visitors in through your organization's SAML 2.0 identity provider (Okta, Microsoft Entra ID, Keycloak, Google Workspace, OneLogin, ADFS, ...):
+
+```cluub
+api SsoApi at "/api/sso"
+  oauth saml at "/saml" then go to "/account"
+    log "SAML sign-in for {profile.id}"
+```
+
+| Address | What it does |
+|---|---|
+| `GET /api/sso/saml` | sends the visitor to the identity provider with an `AuthnRequest` (HTTP-Redirect binding) |
+| `POST /api/sso/saml/callback` | the Assertion Consumer Service (ACS): the identity provider posts its signed `SAMLResponse` here (HTTP-POST binding, a form) |
+| `GET /api/sso/saml/metadata` | the app's service provider metadata (XML), for setting the app up in the identity provider |
+
+| Variable | Meaning |
+|---|---|
+| `SAML_IDP_SSO_URL` | the identity provider's single sign-on address (HTTP-Redirect binding) |
+| `SAML_IDP_CERT` | the identity provider's signing certificate: PEM, or the bare base64 text from its metadata. Several PEM certificates are allowed while the provider rotates keys |
+| `SAML_IDP_ENTITY_ID` | the identity provider's entity id (Issuer). Optional but recommended: assertions from any other issuer are refused |
+| `SAML_SP_ENTITY_ID` | the app's entity id (Audience). Default: `CLUUB_URL` + the route path + `/metadata`, such as `https://shop.example.com/api/sso/saml/metadata` |
+
+* **`profile`**: `provider` is `"saml"`, `id` is the assertion's NameID, `email` is the NameID when its format is an email address, else the `email` / `mail` (or the standard claim) attribute, and `name` comes from `displayName` / `name` or `givenName` + `surname`. `picture` is `nothing`. `attributes` holds every attribute of the assertion by `Name` (and `FriendlyName`), with its first value: `profile.attributes.department`. The identity provider is the one your organization configured, so its email is passed on as given.
+* **What is checked** before the body runs: the XML signature (RSA-SHA256 or RSA-SHA512 with exclusive canonicalization) against `SAML_IDP_CERT` only, never a certificate inside the message; exactly one assertion, read only from the signed element; `Destination` and `Recipient` (the callback address), `Audience` (`SAML_SP_ENTITY_ID`), `Issuer` (`SAML_IDP_ENTITY_ID`), `NotBefore` / `NotOnOrAfter` (3 minutes of clock skew), `InResponseTo` against the request in the visitor's cookie, the `Success` status, and replays (each assertion is accepted once). See [Security](/guide/security#saml-sign-in).
+* **Not supported yet:** encrypted assertions (turn encryption off for the app; the connection is already HTTPS), signed `AuthnRequest`s (turn "sign requests" off), sign-ins started at the identity provider (IdP-initiated: there is no request to answer, so they are refused), and single logout. `sign out` ends the Cluub session only.
+* **Cookie.** The request id travels in a signed, HttpOnly cookie for 10 minutes, sent only to the callback address. Because the identity provider posts from its own site, the cookie is `SameSite=None; Secure` over HTTPS; on plain `http://` in development it has no `SameSite`, which most browsers still send with that post.
+* **Setup** for Okta, Microsoft Entra ID and Keycloak: see [SAML single sign-on](/guide/auth#saml-single-sign-on).
+* **Tests:** `sign in with saml as {id: "ada@contoso.com", email: "ada@contoso.com", attributes: {department: "Ops"}}`.
 
 ## Behaviour
 

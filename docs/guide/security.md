@@ -46,6 +46,7 @@ We verified each of these with `curl` against `cluub start`:
 | Body larger than 1,000,000 bytes | `413 too_large`, and the connection is closed |
 | Body without `Content-Type: application/json` (for example `text/plain`) | `415 bad_content_type` |
 | Body that isn't valid JSON | `400 bad_json` |
+| The one form-encoded exception: an identity provider posting `SAMLResponse` to an `oauth saml` callback | accepted only there, up to 256 KB; it must carry a valid signed answer to this browser's own request (see [SAML sign-in](#saml-sign-in)) |
 | Malformed percent-encoding in the URL (`/%E0%A4%A`) | `400 bad_url` |
 | Wrong method on a known path | `405`, naming the allowed methods (`Use GET or POST.`) |
 | Every response | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY` |
@@ -68,6 +69,23 @@ Bodies are read as bytes and decoded once, so non-ASCII text (`café crème`) ar
 
 The full error is always printed in the server log, for example `✗ TodoApi.summary: No API key for claude. Run "cluub ai set claude" (or add ANTHROPIC_API_KEY=... to .env). Never put keys in code.` Under `cluub dev`, a bug also prints its first stack lines. Messages you write with `fail` are meant for users, so they're always shown. Don't put internal details in them.
 
+### SAML sign-in
+
+An `oauth saml` route ([SAML single sign-on](/guide/auth#saml-single-sign-on)) trusts nothing in a `SAMLResponse` until it is checked, and every refusal names the reason in the server log (never the response itself). The regression tests use a real response recorded from Keycloak and tampered copies of it for each kind of attack:
+
+| Check | What a forged or wrong answer gets |
+|---|---|
+| Strict XML: no `DOCTYPE`, no `ENTITY` declarations, no processing instructions, only the five built-in entities, namespaces resolved, at most 256 KB | refused before anything is read (no XXE, no entity expansion) |
+| The XML signature (enveloped, exclusive c14n, RSA-SHA256 or RSA-SHA512, SHA-256 or SHA-512 digests) verified with `SAML_IDP_CERT` only; a certificate inside the message is ignored | a changed NameID or attribute, a missing signature, or a signature by any other key is refused |
+| Exactly one `Assertion`, directly inside the `Response`, no two elements with the same `ID`, and the identity read only from the element the signature covers | signature wrapping (an extra unsigned assertion, the signed one moved elsewhere, a duplicate ID) is refused |
+| `Destination` and `Recipient` = the callback address, `Audience` = `SAML_SP_ENTITY_ID`, `Issuer` = `SAML_IDP_ENTITY_ID` (when set) | an answer meant for another app or from another issuer is refused |
+| `NotBefore` / `NotOnOrAfter`, with 3 minutes of clock skew | expired or early assertions are refused |
+| `InResponseTo` = the request id in this browser's signed, HttpOnly cookie, and `RelayState` when present | an answer to someone else's sign-in (login CSRF) is refused |
+| Each assertion id is remembered until it expires | a replayed answer is refused |
+| `Success` status; `EncryptedAssertion` | other statuses and encrypted assertions are refused with a clear message |
+
+The callback accepts the form-encoded post that the SAML HTTP-POST binding requires; the checks above are what stand in for the JSON-only CSRF rule there. Replays are remembered in memory, per process: with several processes behind a load balancer, a captured answer could be replayed once on another process within its few minutes of validity, and the `InResponseTo` cookie check still applies.
+
 ### File stores write atomically and load safely
 
 A store saved to JSON writes a temporary file and renames it over the real one, so a crash or power loss mid-write never leaves a half-written file. Stores load when the server starts, every record is validated against the model, and a broken file stops startup with a clear message instead of serving bad data.
@@ -76,11 +94,11 @@ A store saved to JSON writes a temporary file and renames it over the real one, 
 
 Here is what Cluub 0.1 does **not** do, and what to do instead.
 
-### No SAML sign-in yet
+### SAML: no encrypted assertions, single logout or IdP-initiated sign-in
 
-Cluub has password sign-in with reset links, sign-in with Google, GitHub, Microsoft and Okta, signed session cookies and role guards on apis and pages ([Sign-in and roles](/guide/auth)); routes without a guard are public. There is no SAML sign-in.
+Cluub has password sign-in with reset links, sign-in with Google, GitHub, Microsoft and Okta, SAML single sign-on, signed session cookies and role guards on apis and pages ([Sign-in and roles](/guide/auth)); routes without a guard are public. SAML sign-in does not support encrypted assertions, signed authentication requests, sign-ins started at the identity provider or single logout.
 
-**Mitigation:** guard every api route that returns private data. For SAML, put a proxy such as oauth2-proxy or Cloudflare Access in front of the app. Rate-limit the login route in your proxy.
+**Mitigation:** guard every api route that returns private data. Turn assertion encryption off for the app (HTTPS already protects the answer in transit) and start sign-ins from the app. Rate-limit the login route in your proxy.
 
 ### Rate limits are per process
 
@@ -120,7 +138,7 @@ Values are checked when a model is created, when an api receives parameters and 
 
 1. `cluub build`, then `cluub start` or `node dist/start.mjs`. Never `cluub dev`.
 2. TLS and gzip in a reverse proxy. `rateLimit`, plus `aiLimit` and `aiBudget` if the app calls AI with your key.
-3. `for signed in` / `for role` on every api route with private data, `CLUUB_SECRET` set (32+ random characters), and `CLUUB_URL` set if you use Google, GitHub, Microsoft or Okta sign-in.
+3. `for signed in` / `for role` on every api route with private data, `CLUUB_SECRET` set (32+ random characters), and `CLUUB_URL` set if you use Google, GitHub, Microsoft, Okta or SAML sign-in.
 4. Secrets in environment variables (they override `.env`). Never commit `.env`; it's in `.gitignore` by default.
 5. A supervisor that restarts the process.
 6. Backups of `storage/` (JSON, SQLite and uploaded files) or of your PostgreSQL database and S3 bucket.

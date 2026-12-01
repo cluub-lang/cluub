@@ -122,6 +122,64 @@ test "Google sign-in creates one account"
   expect Accounts.count() is 1
 ```
 
+## SAML single sign-on
+
+Companies often sign their staff in through a SAML 2.0 identity provider (Okta, Microsoft Entra ID, Keycloak, Google Workspace, ADFS). Add an `oauth saml` route; it works like the others, and `profile.id` is the user's NameID:
+
+```cluub
+model Member
+  email: text
+  name: text
+  ssoId: text
+  department: text
+
+store Members holds Member saved in sqlite "storage/app.db"
+
+service SsoService
+  uses Members
+  action signInWith(id: text, email: text, name: text, department: text) -> Member
+    let found = Members.where(m => m.ssoId is id).first
+    if found is not nothing
+      sign in found
+      return found
+    let member = Members.add(Member(email: email, name: name, ssoId: id, department: department))
+    sign in member
+    return member
+
+api SsoApi at "/api/sso"
+  uses SsoService
+  oauth saml at "/saml" then go to "/account"
+    SsoService.signInWith(profile.id, profile.email, profile.name, profile.attributes.department)
+```
+
+Link to `/api/sso/saml` from the sign-in page. The app has three addresses: `/api/sso/saml` (starts the sign-in), `/api/sso/saml/callback` (the **ACS URL**, where the identity provider posts its answer) and `/api/sso/saml/metadata` (the app's metadata, which most providers can import).
+
+Set these in `.env` or the environment, never in code:
+
+| Variable | Value |
+|---|---|
+| `CLUUB_URL` | your public address, such as `https://shop.example.com` (required in production) |
+| `SAML_IDP_SSO_URL` | the provider's single sign-on URL |
+| `SAML_IDP_CERT` | the provider's signing certificate (PEM, or the base64 text from its metadata) |
+| `SAML_IDP_ENTITY_ID` | the provider's entity id / issuer (recommended) |
+| `SAML_SP_ENTITY_ID` | optional: the app's entity id, by default `https://shop.example.com/api/sso/saml/metadata` |
+
+In the identity provider, create a SAML app with the **ACS URL** `https://shop.example.com/api/sso/saml/callback` and the **entity id / audience** `https://shop.example.com/api/sso/saml/metadata`, signed responses or assertions with RSA-SHA256, and no encryption:
+
+* **Okta:** Applications → Create App Integration → SAML 2.0. "Single sign-on URL" is the ACS URL, "Audience URI (SP Entity ID)" the entity id, "Name ID format" EmailAddress. Add attribute statements such as `email`, `firstName`, `lastName`. Then from **View SAML setup instructions** copy the "Identity Provider Single Sign-On URL" to `SAML_IDP_SSO_URL`, the "Identity Provider Issuer" to `SAML_IDP_ENTITY_ID` and the X.509 certificate to `SAML_IDP_CERT`.
+* **Microsoft Entra ID:** Enterprise applications → New application → Create your own → Non-gallery, then Single sign-on → SAML. "Identifier (Entity ID)" is the entity id, "Reply URL (ACS URL)" the ACS URL. From "SAML Certificates" download **Certificate (Base64)** for `SAML_IDP_CERT`; from "Set up" copy the **Login URL** to `SAML_IDP_SSO_URL` and the **Microsoft Entra Identifier** to `SAML_IDP_ENTITY_ID`. Entra sends the email in the `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` attribute and the name in `.../identity/claims/displayname`; Cluub reads both.
+* **Keycloak:** Clients → Create client → SAML, with "Client ID" set to the entity id and "Valid redirect URIs" / "Assertion Consumer Service POST Binding URL" set to the ACS URL. On the client's **Keys** tab turn **Client signature required** off; under **Signature and Encryption** keep "Sign documents" or "Sign assertions" on (RSA_SHA256, exclusive canonicalization) and encryption off. Add mappers (User Property → `email`, `firstName`, `lastName`). `SAML_IDP_SSO_URL` is `https://keycloak.example.com/realms/<realm>/protocol/saml`, `SAML_IDP_ENTITY_ID` is `https://keycloak.example.com/realms/<realm>`, and the certificate is in `/realms/<realm>/protocol/saml/descriptor`.
+
+Every answer is checked before your route body runs: the signature against `SAML_IDP_CERT`, the audience, the addresses, the times, the request it answers and replays. A refused answer sends the visitor to the `then go to` path with `?signin=failed`, and the server log says why. Encrypted assertions, sign-ins started at the identity provider and single logout are not supported yet; see [SAML single sign-on](/reference/api#saml-single-sign-on) for the details.
+
+Test it like the others:
+
+```text
+test "SAML sign-in keeps the department"
+  sign in with saml as {id: "ada@contoso.com", email: "ada@contoso.com", name: "Ada", attributes: {department: "Ops"}}
+  expect Members.all().first.department is "Ops"
+```
+
 ## Password reset
 
 Send a link with a signed token, and accept a new password only with a valid one:
@@ -168,7 +226,7 @@ A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when th
 
 ## Not there yet
 
-* SAML single sign-on, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
+* Encrypted SAML assertions, SAML single logout and sign-ins started at the identity provider, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).
 
 ## See also
 

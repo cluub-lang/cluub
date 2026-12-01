@@ -15,6 +15,7 @@ const closePostgres = () => Promise.all([closePg(), closeMysql(), closeMongo()])
 import { createMailer } from './email.js';
 import { createFileStorage } from './files.js';
 import nodeCrypto from 'node:crypto';
+import { createSaml } from './saml.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -216,6 +217,7 @@ export function loadEnv(root) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const CSP = "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const MAX_BODY = 1_000_000; // bytes
+const MAX_SAML_BODY = 256 * 1024; // a posted SAMLResponse (form-encoded)
 
 // Load generated npm imports (codegen's npmModule) for tests: written under node_modules so
 // bare package names resolve from the project, like dist/npm.mjs does for the server.
@@ -247,8 +249,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   if (prog.app.files) R.files = createFileStorage(env, root);
   const maxUpload = parseSize(settings.maxUpload, 10 * 1024 * 1024);
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
-  // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
-  if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
+  // Sign-in with an identity provider sends visitors back to CLUUB_URL; in production it must be set.
+  if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with an identity provider (Google, GitHub, Microsoft, Okta or SAML), so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
   const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
@@ -261,6 +263,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     dev,
     fetchImpl: globalThis.fetch,
     storeFactory: storeFactoryFor(root, sqlite),
+    saml: createSaml(),
     onError: (e, where) => console.error(`${c('31')}✗ ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}${c('0')}${dev && e.stack && !e.status ? '\n' + e.stack.split('\n').slice(1, 4).join('\n') : ''}`),
   });
   // Load file stores now, so a broken data file stops startup with a clear message
@@ -326,11 +329,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         return;
       }
       let body = null;
+      // The one exception to JSON-only bodies: the identity provider posts a SAML reply as a form
+      // (HTTP-POST binding). The signed response, bound to this browser's request cookie, is the proof.
+      const samlReply = req.method === 'POST' && backend.routes.some((r) => r.oauth === 'callback' && r.provider === 'saml' && r.re.test(cleanPath));
       if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) {
-        const buf = await readBody(req, MAX_BODY);
-        if (!buf) { tooLarge(req, res, 'Request body is larger than 1 MB.'); return; }
+        const buf = await readBody(req, samlReply ? MAX_SAML_BODY : MAX_BODY);
+        if (!buf) { tooLarge(req, res, `Request body is larger than ${samlReply ? '256 KB' : '1 MB'}.`); return; }
         const raw = buf.toString('utf8');
-        if (raw) {
+        if (raw && samlReply && /^application\/x-www-form-urlencoded\b/i.test(req.headers['content-type'] || '')) body = Object.fromEntries(new URLSearchParams(raw));
+        else if (raw) {
           // JSON only: browsers can't send this content type cross-site without
           // permission (CORS preflight), which blocks cross-site request forgery.
           if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
@@ -353,6 +360,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       if (r.redirect) {
         if (r.error && !quiet) console.log(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
         res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
+      } else if (r.text !== undefined) {
+        res.writeHead(r.status, { 'content-type': r.contentType || 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(r.text);
       } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
       else send(res, r.status, r.body);
       if (!quiet) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);

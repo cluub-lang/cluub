@@ -4,6 +4,9 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- **SAML 2.0 single sign-on**: `oauth saml at "/saml"` signs visitors in through Okta, Microsoft Entra ID, Keycloak or any SAML identity provider, configured with `SAML_IDP_SSO_URL`, `SAML_IDP_CERT` and `SAML_IDP_ENTITY_ID`. It serves the app's metadata at `/saml/metadata`, accepts the identity provider's form post at `/saml/callback`, and verifies the XML signature against the configured certificate (exclusive c14n, RSA-SHA256), the audience, addresses, times, `InResponseTo` and replays before the route body runs with `profile` (including `profile.attributes`). Encrypted assertions, IdP-initiated sign-in and single logout are not supported yet. No new dependencies.
+
 ## [0.1.0-beta.4] - 2026-12-01
 
 A documentation release, so the npm pages match the docs site and GitHub.

@@ -96,7 +96,7 @@ Yes. A store can live in memory, in a JSON file, in SQLite (`saved in sqlite "st
 
 ### Does it support authentication?
 
-Yes. Passwords (`hashPassword` / `checkPassword`), signed session cookies (`sign in`, `sign out`, `user`), sign-in with Google, GitHub, Microsoft and Okta (`oauth google at "/google"`), password reset links (`makeToken` / `checkToken` and `send email`), and guards on apis and pages (`for signed in`, `for role "admin"`). See [Sign-in and roles](/guide/auth). SAML isn't supported; put a gateway in front for that.
+Yes. Passwords (`hashPassword` / `checkPassword`), signed session cookies (`sign in`, `sign out`, `user`), sign-in with Google, GitHub, Microsoft and Okta (`oauth google at "/google"`), SAML single sign-on (`oauth saml at "/saml"`), password reset links (`makeToken` / `checkToken` and `send email`), and guards on apis and pages (`for signed in`, `for role "admin"`). See [Sign-in and roles](/guide/auth). SAML isn't supported; put a gateway in front for that.
 
 ### File uploads, live updates, streaming AI replies, email?
 

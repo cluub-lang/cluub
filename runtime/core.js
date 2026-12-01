@@ -756,7 +756,8 @@ export function clbLocation(e) {
 }
 
 // ---------- backend: container + api dispatcher ----------
-export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = true, onError } = {}) {
+// `saml` (runtime/saml.js createSaml(), Node only) handles `oauth saml` routes.
+export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = true, onError, saml = null } = {}) {
   const deps = {};
   const get = (name) => {
     if (deps[name]) return deps[name];
@@ -800,10 +801,15 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
   };
   // Static path segments win over {params}: /todos/stats is matched before /todos/{id}.
   const score = (p) => p.split('/').map((seg) => (seg.startsWith('{') ? '1' : '0')).join('');
-  // An oauth route answers at its path (start) and at path/callback (the provider's reply).
-  const routes = prog.apis.flatMap((api) => api.routes.flatMap((r) => r.method !== 'OAUTH' ? [{ ...r, api, re: pathRegex(r.path) }]
-    : [{ ...r, api, method: 'GET', oauth: 'start', re: pathRegex(r.path.replace(/\/$/, '') || '/') },
-      { ...r, api, method: 'GET', oauth: 'callback', path: `${r.path.replace(/\/$/, '')}/callback`, re: pathRegex(`${r.path.replace(/\/$/, '')}/callback`) }]))
+  // An oauth route answers at its path (start) and at path/callback (the provider's reply). SAML: the identity
+  // provider POSTs its reply (HTTP-POST binding), and path/metadata describes the app for the identity provider.
+  const oauthRoutes = (r, api) => {
+    const base = r.path.replace(/\/$/, '');
+    const at = (oauth, method, path) => ({ ...r, api, method, oauth, oauthBase: base, path, re: pathRegex(path) });
+    return [at('start', 'GET', base || '/'), at('callback', r.provider === 'saml' ? 'POST' : 'GET', `${base}/callback`),
+      ...(r.provider === 'saml' ? [at('metadata', 'GET', `${base}/metadata`)] : [])];
+  };
+  const routes = prog.apis.flatMap((api) => api.routes.flatMap((r) => r.method !== 'OAUTH' ? [{ ...r, api, re: pathRegex(r.path) }] : oauthRoutes(r, api)))
     .sort((a, b) => a.path.split('/').length - b.path.split('/').length || score(a.path).localeCompare(score(b.path)));
 
   async function dispatch(method, rawUrl, body, ctx = null) {
@@ -826,7 +832,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const m = path.match(r.re);
       if (!m) continue;
       if (r.method !== method) { allowed.add(r.method); continue; }
-      if (r.oauth) return oauthRoute(r, url, ctx);
+      if (r.oauth) return oauthRoute(r, url, body, ctx);
       try {
         if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
         checkGuard(r.api.guard, ctx?.user || null);
@@ -856,18 +862,25 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     return { status: 404, body: { error: { code: 'not_found', message: `No api route matches ${method} ${path}` } } };
   }
 
-  async function oauthRoute(r, url, ctx) {
+  async function oauthRoute(r, url, body, ctx) {
     const origin = String(R.env.CLUUB_URL || `${ctx?.proto || 'http'}://${ctx?.host || 'localhost'}`).replace(/\/+$/, '');
-    const callback = r.oauth === 'callback' ? r.path : `${r.path.replace(/\/$/, '')}/callback`;
+    const callback = `${r.oauthBase}/callback`, isSaml = r.provider === 'saml', https = origin.startsWith('https:');
     const opts = { env: R.env, secret: R.authSecret, redirectUri: origin + callback };
-    const flags = `; Path=${callback}; HttpOnly; SameSite=Lax${origin.startsWith('https:') ? '; Secure' : ''}`;
+    // SAML: the identity provider posts the reply from its own site, so the cookie must travel cross-site
+    // (SameSite=None, which browsers only accept with Secure; over plain http in development it has no SameSite).
+    const sameSite = isSaml ? (https ? '; SameSite=None' : '') : '; SameSite=Lax';
+    const flags = `; Path=${callback}; HttpOnly${sameSite}${https ? '; Secure' : ''}`;
+    const sp = { env: R.env, secret: R.authSecret, acsUrl: origin + callback, spEntityId: String(R.env.SAML_SP_ENTITY_ID || `${origin}${r.oauthBase}/metadata`).trim() };
     try {
+      if (isSaml && !saml) throw new CluubRuntimeError('Sign-in with SAML needs the Node server (cluub dev or cluub start).', 501, { code: 'oauth_setup' });
+      if (r.oauth === 'metadata') return { status: 200, text: saml.metadata(sp), contentType: 'application/samlmetadata+xml; charset=utf-8' };
       if (!R.authSecret) throw new CluubRuntimeError('Sign-in needs CLUUB_SECRET to be set.', 500);
       if (r.oauth === 'start') {
-        const s = await oauthStart(r.provider, opts);
+        const s = isSaml ? saml.start(sp) : await oauthStart(r.provider, opts);
         return { status: 302, redirect: s.location, cookies: [`cluub_oauth=${s.cookie}; Max-Age=600${flags}`] };
       }
-      const profile = await oauthFinish(r.provider, { ...opts, query: url.searchParams, cookie: ctx?.oauth, fetchImpl: fetchImpl || globalThis.fetch });
+      const profile = isSaml ? saml.finish({ ...sp, form: body || {}, cookie: ctx?.oauth })
+        : await oauthFinish(r.provider, { ...opts, query: url.searchParams, cookie: ctx?.oauth, fetchImpl: fetchImpl || globalThis.fetch });
       const d = {};
       for (const u of r.api.uses) d[u] = get(u);
       if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
@@ -877,7 +890,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       return out;
     } catch (e) {
       const er = errorResponse(e, `${r.api.name}.${r.name}`, dev, onError);
-      if (r.oauth === 'start') return er;
+      if (r.oauth !== 'callback') return er;
       // The visitor arrives here from the provider, so send them back into the app instead of showing JSON.
       const to = r.redirect || '/';
       return { status: 302, redirect: `${to}${to.includes('?') ? '&' : '?'}signin=failed`, cookies: [`cluub_oauth=; Max-Age=0${flags}`], error: er.body?.error };
