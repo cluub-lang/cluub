@@ -2628,6 +2628,21 @@ page Keys at "/account/admin/keys" inside Admin
     const good = ['npx cluub check', 'npx cluub test', 'npx cluub build', 'contents: read'].every((x) => gh.includes(x)) && !gh.includes('docker build')
       && ghd.includes('needs: test') && ghd.includes('docker build') && gl.includes('npx cluub test') && gl.includes('docker build');
     good ? ok('cluub ci: github and gitlab pipelines') : bad('cluub ci: github and gitlab pipelines', gh + ghd + gl);
+    // Azure Pipelines, and the deploy step on main for each provider; YAML flow lists hold no colons
+    // (`services: [docker:28-dind]` doesn't parse in older YAML libraries).
+    const az = ciFiles({ provider: 'azure', docker: true })['azure-pipelines.yml'];
+    const all = ['github', 'gitlab', 'azure'].map((provider) => Object.values(ciFiles({ provider, docker: true, deploy: true }))[0]);
+    let noDocker = ''; try { ciFiles({ deploy: true }); } catch (e) { noDocker = e.message; }
+    const res = {
+      azure: ['NodeTool@0', "versionSpec: '24.x'", 'npx cluub check', 'npx cluub test', 'dependsOn: test', 'docker build'].every((x) => az.includes(x)) && !az.includes('Docker@2'),
+      github: /packages: write/.test(all[0]) && /ghcr\.io/.test(all[0]) && /github\.ref == 'refs\/heads\/main'/.test(all[0]) && /DEPLOY_HOOK_URL: \$\{\{ secrets\.DEPLOY_HOOK_URL \}\}/.test(all[0]),
+      gitlab: /\$CI_REGISTRY_IMAGE:latest/.test(all[1]) && /CI_DEFAULT_BRANCH/.test(all[1]) && /stages: \[test, image, deploy\]/.test(all[1]),
+      azureDeploy: /Docker@2/.test(all[2]) && /containerRegistry: cluub-registry/.test(all[2]) && /refs\/heads\/main/.test(all[2]) && /ne\(variables\['Build.Reason'\], 'PullRequest'\)/.test(all[2]),
+      hook: all.every((y) => /case "\$DEPLOY_HOOK_URL" in http\*\)/.test(y)),
+      noColonFlow: [gl, ...all].every((y) => !/\[[^\]\n]*:[^\]\n]*\]/.test(y.replace(/\$\{\{[^}]*\}\}/g, '').replace(/'[^'\n]*'/g, '').replace(/variables\[[^\]]*\]/g, ''))),
+      needsDocker: /cluub build --docker/.test(noDocker),
+    };
+    Object.values(res).every(Boolean) ? ok('cluub ci: azure pipelines and a deploy step on main') : bad('cluub ci: azure pipelines and a deploy step on main', JSON.stringify(res));
   }
   // The server answers GET /health unless an api route claims it.
   {

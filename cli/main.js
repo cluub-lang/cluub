@@ -14,7 +14,7 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab'];
+  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy'];
   if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
@@ -51,7 +51,7 @@ ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)
   cluub ai remove <provider>                        Delete a key from .env
 
 ${bold('Ship')}
-  cluub ci [--gitlab]                               Write a CI pipeline (GitHub Actions or GitLab CI)
+  cluub ci [--gitlab | --azure] [--deploy]          Write a CI pipeline (GitHub Actions, GitLab CI or Azure Pipelines)
   cluub build [--docker]                            Compile to dist/ (--docker: add Dockerfile + compose)
   cluub start [--port 3000]                         Run the built app
   cluub backup [--out folder]                       Save every saved store (and uploads) as JSON
@@ -360,8 +360,9 @@ async function ciCmd() {
   const root = findRoot();
   const { writeCiFiles } = await import('./ci.js');
   const docker = fs.existsSync(path.join(root, 'Dockerfile'));
-  const { written, kept } = writeCiFiles(root, { provider: flags.gitlab ? 'gitlab' : 'github', docker });
-  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(check, test, build${docker ? ', Docker image' : ''})`)}. Commit it and push.`);
+  const { written, kept } = writeCiFiles(root, { provider: flags.gitlab ? 'gitlab' : flags.azure ? 'azure' : 'github', docker, deploy: !!flags.deploy });
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(check, test, build${docker ? ', Docker image' : ''}${flags.deploy ? ', deploy on main' : ''})`)}. Commit it and push.`);
+  if (written.length && flags.deploy) console.log(dim(`  The deploy step pushes the image to ${flags.gitlab ? "the project's GitLab registry" : flags.azure ? 'the "cluub-registry" service connection' : 'ghcr.io'} and calls DEPLOY_HOOK_URL when that secret is set.`));
   if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete it to regenerate.`));
   if (!fs.existsSync(path.join(root, 'package.json'))) console.log(yellow('! The pipeline installs Cluub from package.json. Run `npm init -y` and `npm install -D @cluub-lang/cluub`.'));
 }

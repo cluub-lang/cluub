@@ -13,6 +13,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - App settings `cors` (other sites that may call the api), `timeout` (an api request that takes longer answers 503) and `loginLimit` (sign-in attempts per address, 10 a minute by default).
 - Observability: `GET /ready` (503 when a database can't be reached or the server is stopping), `CLUUB_LOG=json` structured logs, Prometheus metrics at `/metrics` (with `CLUUB_METRICS_TOKEN`), and OpenTelemetry traces (`OTEL_EXPORTER_OTLP_ENDPOINT`, W3C `traceparent`).
 - `node dist/start.mjs` and `cluub start` shut down cleanly on `SIGTERM`, letting requests in flight finish.
+- `cluub ci --azure` writes an Azure Pipelines file, and `cluub ci --deploy` adds a deploy step on `main`: push the Docker image to GitHub Packages, the GitLab registry or an Azure service connection, then call `DEPLOY_HOOK_URL`.
+
+### Fixed
+
+- The GitLab pipeline from `cluub ci --gitlab` lists its Docker service as a block list, which older YAML parsers also read.
 
 ### Security
 

@@ -57,7 +57,7 @@ No packages to install, for you or for Cluub:
 | **AI** | `ask ai` with typed answers (`-> Model`), tools (`with tools Service.action`), streaming (`stream ai`), usage limits; Claude, OpenAI, Gemini, Ollama; recorded replies for tests |
 | **UI** | a built-in UI kit (`table`, `modal`, `drawer`, `tabs`, `menu`, `date`, `autocomplete`, `combobox`, `chart` (bar, line, area, pie, donut), `field` with server errors), pages inside pages (any depth), query strings, components with their own state, named slots and scoped styles (`css`), `fields` forms from a model, themes with design tokens, utility classes, code splitting in builds |
 | **App features** | file uploads (disk or S3), email (Resend, Postmark, SMTP), live updates over WebSockets, npm packages through typed `client` functions |
-| **Shipping** | generated tests, `cluub ci` (GitHub Actions, GitLab CI), `cluub build --docker` (with a PostgreSQL service when needed), `/health`, rate limits, source maps back to `.clb` lines |
+| **Shipping** | generated tests, `cluub ci` (GitHub Actions, GitLab CI, Azure Pipelines, with an optional deploy step), `cluub build --docker` (with a database service when needed), `/health` and `/ready`, JSON logs, Prometheus metrics, OpenTelemetry traces, rate limits, CORS and CSRF protection, source maps back to `.clb` lines |
 
 ## Get started
 
