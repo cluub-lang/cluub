@@ -12,4 +12,8 @@ Include the affected version, a minimal `.clb` program or steps to reproduce, an
 
 ## Scope notes
 
-Cluub never ships or proxies AI keys; keys are the user's own (`cluub ai set`, or end-user keys with `aiKeys "user"`). Cluub 0.x has no built-in authentication; see https://cluub-lang.github.io/guide/security for what is and isn't protected.
+Cluub never ships or proxies AI keys; keys are the user's own (`cluub ai set`, or end-user keys with `aiKeys "user"`). See https://cluub-lang.github.io/guide/security for what is and isn't protected, and https://cluub-lang.github.io/guide/threat-model for the threat model.
+
+## Verifying a release
+
+Releases published by the `Release` workflow carry npm provenance: `npm audit signatures` checks it, and npmjs.com shows where each version was built. Each GitHub release has a CycloneDX SBOM per package (`node scripts/sbom.mjs` makes the same files locally). Commits and tags are signed.

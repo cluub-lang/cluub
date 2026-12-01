@@ -1733,6 +1733,22 @@ test "npm functions"
     };
     Object.values(res).every(Boolean) ? ok('deprecations: W109 and cluub migrate rewrite code, not text') : bad('deprecations: W109 and cluub migrate rewrite code, not text', JSON.stringify({ res, r }));
   }
+  // SBOM: CycloneDX for each package, every published file hashed, no runtime dependencies for the
+  // language, and create-cluub depending only on it at the same version.
+  {
+    const { sbom } = await import('../scripts/sbom.mjs');
+    const pathm = await import('node:path'), { fileURLToPath } = await import('node:url');
+    const root = pathm.resolve(pathm.dirname(fileURLToPath(import.meta.url)), '..');
+    const main = sbom(root, { files: ['package.json', 'cli/cluub.js'] });
+    const create = sbom(pathm.join(root, 'packages', 'create-cluub'), { files: ['index.js'] });
+    const v = main.metadata.component.version;
+    const res = {
+      main: main.bomFormat === 'CycloneDX' && main.specVersion === '1.5' && main.metadata.component.purl === `pkg:npm/%40cluub-lang/cluub@${v}`
+        && main.components.length === 2 && main.components.every((c) => c.type === 'file' && /^[0-9a-f]{64}$/.test(c.hashes[0].content)) && main.dependencies[0].dependsOn.length === 0,
+      create: create.components.some((c) => c.purl === `pkg:npm/%40cluub-lang/cluub@${v}`) && create.dependencies[0].dependsOn[0] === `pkg:npm/%40cluub-lang/cluub@${v}`,
+    };
+    Object.values(res).every(Boolean) ? ok('SBOM: CycloneDX per package, files hashed, no runtime dependencies') : bad('SBOM: CycloneDX per package, files hashed, no runtime dependencies', JSON.stringify(res));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

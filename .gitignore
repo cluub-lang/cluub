@@ -9,3 +9,4 @@ storage/
 
 # Scratch projects made while trying `npm create cluub` in the package folder
 packages/create-cluub/*/
+sbom/

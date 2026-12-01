@@ -1,0 +1,51 @@
+name: Release
+# Publishes both packages to npm with provenance (a signed statement, shown on npmjs.com, that the tarball
+# was built from this repository by this workflow), and attaches CycloneDX SBOMs to the GitHub release.
+# Run it by hand for a tag that is already pushed: Actions > Release > Run workflow, tag v0.1.0-beta.5.
+# Needs npm "trusted publishing" set up for both packages (npmjs.com > package > Settings > Trusted
+# publishing: GitHub Actions, cluub-lang/cluub, workflow release.yml), or an NPM_TOKEN secret.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to publish, for example v0.1.0-beta.5
+        required: true
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'cluub-lang/cluub'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attach the SBOMs to the GitHub release
+      id-token: write   # npm provenance and trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches both package versions
+        run: |
+          v="${TAG#v}"
+          test "$(node -p "require('./package.json').version")" = "$v"
+          test "$(node -p "require('./packages/create-cluub/package.json').version")" = "$v"
+        env:
+          TAG: ${{ inputs.tag }}
+      - run: npm test
+      - run: npm install -g npm@latest   # trusted publishing needs npm 11.5 or newer
+      - name: Publish @cluub-lang/cluub, then create-cluub
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish --provenance --access public --tag latest
+          cd packages/create-cluub && npm publish --provenance --access public --tag latest
+      - name: Attach SBOMs to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          node scripts/sbom.mjs sbom
+          gh release upload "$TAG" sbom/*.cdx.json --clobber

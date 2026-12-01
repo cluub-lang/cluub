@@ -143,6 +143,7 @@ export default defineConfig({
         { text: 'Production', items: [
           { text: 'Deployment', link: '/guide/deployment' },
           { text: 'Security', link: '/guide/security' },
+          { text: 'Threat model', link: '/guide/threat-model' },
           { text: 'Performance', link: '/guide/performance' },
           { text: 'Accessibility', link: '/guide/accessibility' },
         ] },

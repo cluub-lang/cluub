@@ -14,7 +14,7 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 | **Scaling** | Streaming AI and live updates over WebSockets. Rate limits, live updates and JSON / SQLite stores work within one server process. | Clustering (with rate limits and live updates shared across processes), caching, background jobs and scheduled tasks. |
 | **Indexes** | `index on` and `unique on`, written by hand. | Indexes created from the queries in the code, and batching of several small api calls from one page into one round trip. |
 | **Tests** | Generated tests for models, services, apis, pages and buttons; headless full-stack UI tests. | Fuzz and property tests for the compiler, a conformance suite, mutation testing of generated tests and coverage reports. |
-| **Supply chain** | No runtime dependencies; signed commits and release tags. | npm provenance, an SBOM, a threat model and an independent security audit. |
+| **Supply chain** | No runtime dependencies; signed commits and release tags; a release workflow with npm provenance; a CycloneDX SBOM per package; a [threat model](/guide/threat-model). | The first release published with provenance (needs npm trusted publishing set up for both packages); an independent security audit. |
 | **Editor support** | Syntax highlighting (TextMate grammar in `editors/`); `cluub dev` re-checks on every save. | A language server and VS Code extension with inline errors, completion, hover docs and rename. |
 | **Dev loop** | `cluub dev` rebuilds and reloads the page on every save. | Incremental compilation and hot updates that keep page state. |
 
