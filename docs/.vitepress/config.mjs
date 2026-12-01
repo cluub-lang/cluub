@@ -138,6 +138,7 @@ export default defineConfig({
           { text: 'Testing strategy (QA)', link: '/guide/testing-strategy' },
           { text: 'Errors & suggestions', link: '/guide/errors' },
           { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+          { text: 'Debugging', link: '/guide/debugging' },
         ] },
         { text: 'Production', items: [
           { text: 'Deployment', link: '/guide/deployment' },

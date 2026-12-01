@@ -231,6 +231,22 @@ export async function loadNpmImports(root, code) {
   }
 }
 
+// Stack traces of the server program name .clb files and lines: Node applies the source map that
+// instantiate() embeds (Node 20+; older versions show generated lines, and messages still name the .clb line).
+export function enableSourceMaps() { process.setSourceMapsEnabled?.(true); }
+
+// dist/server.js with its source map (dist/server.js.map), under a stable name: its file URL. The map's
+// .clb paths are relative to it, so stack frames and debuggers find the real files in the project, and a
+// rebuild in `cluub dev` replaces the program (and its map) instead of adding one.
+export function loadServerProgram(dist, R) {
+  enableSourceMaps();
+  const file = path.join(dist, 'server.js');
+  const code = fs.readFileSync(file, 'utf8');
+  let map = null;
+  try { map = JSON.parse(fs.readFileSync(`${file}.map`, 'utf8')); } catch { /* built without a map */ }
+  return { code, prog: instantiate(code, R, { name: pathToFileURL(file).href, map }) };
+}
+
 export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()) }) {
   const env = loadEnv(root);
   const settings = {};
@@ -238,7 +254,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // npm packages imported by clients: a real ES module next to server.js, resolved from the project's node_modules.
   const npmFile = path.join(dist, 'npm.mjs');
   if (fs.existsSync(npmFile)) R.npm = (await import(`${pathToFileURL(npmFile).href}?v=${buildId}`)).default;
-  const prog = instantiate(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'), R);
+  const { code: serverCode, prog } = loadServerProgram(dist, R);
   Object.assign(settings, prog.app.settings);
   const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
   // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
@@ -249,7 +265,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
   // Sign-in with Google or GitHub sends visitors back to CLUUB_URL; in production it must be set.
   if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with Google or GitHub, so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
-  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(fs.readFileSync(path.join(dist, 'server.js'), 'utf8'));
+  const usesAuth = usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(serverCode);
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();

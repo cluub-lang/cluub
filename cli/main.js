@@ -1,7 +1,7 @@
 // The Cluub command line. Zero dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compile, formatAll, generateTests, explain, CODES, sourceMap } from '../compiler/index.js';
 import { createProject } from './new.js';
 
@@ -15,7 +15,10 @@ const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
   const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab'];
-  if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
+  if (rest[i].startsWith('--') && rest[i].includes('=')) { const [k, ...v] = rest[i].slice(2).split('='); flags[k] = v.join('='); }
+  // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
+  else if (rest[i] === '--inspect') flags.inspect = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
+  else if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
 
@@ -34,11 +37,13 @@ ${bold('Start')}
   cluub new <name> [--template app|ai-chat|blank|showcase]   Create a project
               [--db json|sqlite|postgres]          Where the stores keep their data (default json)
   cluub dev [--port 3000]                           Run with live reload
+  cluub dev --inspect[=9229]                        Also open the debugger (breakpoints in .clb files)
   cluub make "<what you want>"                      Let AI write or change code for you
 
 ${bold('Quality')}
   cluub check                                       Find errors and get suggestions
   cluub test [filter] [--no-generate]               Generate and run tests (frontend + backend)
+  cluub test --inspect[=9229] [filter]              Wait for a debugger, then run the tests
   cluub test --record-ai                            Run tests against the real AI and save replies
                                                     in tests/ai-replies.json (replayed by \`cluub test\`)
   cluub explain [--for po|ba|qa|dev] [--out file]   Explain the project in plain English
@@ -110,6 +115,9 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.rmSync(dist, { recursive: true, force: true });
   for (const d of [path.join(pub, '_cluub', 'runtime'), path.join(pub, '_cluub', 'compiler'), path.join(dist, 'runtime'), path.join(dist, 'compiler')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(dist, 'server.js'), result.server);
+  // The server's source map, with the .clb text: stack traces and debuggers name .clb lines. It stays
+  // outside public/, so it is never served.
+  fs.writeFileSync(path.join(dist, 'server.js.map'), JSON.stringify(sourceMap(result.server, { file: 'server.js', sources: result.sources, sourceRoot: '../' })));
   if (result.npm) {
     fs.writeFileSync(path.join(dist, 'npm.mjs'), result.npm);
     let deps = {};
@@ -249,6 +257,8 @@ async function start() {
 
 async function dev() {
   const root = findRoot();
+  // Shown after every rebuild, which clears the screen.
+  const debugNote = await openInspector({ wait: false });
   const { startServer } = await import('../runtime/node.js');
   let port = Number(flags.port || 0);
   let srv = null;
@@ -262,7 +272,7 @@ async function dev() {
     if (srv) await srv.close();
     srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, buildId: String(Date.now()) });
     port = srv.port;
-    console.log(`${green('✓')} ${first ? 'Started' : 'Rebuilt'} in ${r.ms}ms ${dim(`(${summary(r)})`)}\n  ${cyan(`http://localhost:${port}`)}  ${dim('· watching for changes · Ctrl+C to stop')}`);
+    console.log(`${green('✓')} ${first ? 'Started' : 'Rebuilt'} in ${r.ms}ms ${dim(`(${summary(r)})`)}\n  ${cyan(`http://localhost:${port}`)}  ${dim('· watching for changes · Ctrl+C to stop')}${debugNote ? `\n${debugNote}` : ''}`);
   };
   await rebuild(true);
   let timer = null;
@@ -288,7 +298,10 @@ async function test() {
   r = compileProject(root, { withGenerated: true });
   if (!report(r, { quiet: true })) process.exit(1);
   const { runTests } = await import('../runtime/testing.js');
-  const { loadEnv, loadNpmImports } = await import('../runtime/node.js');
+  const { loadEnv, loadNpmImports, enableSourceMaps } = await import('../runtime/node.js');
+  enableSourceMaps();
+  await openInspector({ wait: true });
+
   const npm = await loadNpmImports(root, r.npm);
   let lastFile = null;
   // Recorded AI replies make AI features deterministic in tests (see docs/guide/ai.md).
@@ -301,6 +314,8 @@ async function test() {
   if (flags['record-ai']) console.log(dim('Recording: AI calls go to the real provider (this uses your API key).'));
   const res = await runTests({
     serverCode: r.server, clientCode: r.client, env: loadEnv(root), filter: args[0],
+    // Named as if in dist/, like the server of `cluub dev`, so the .clb paths resolve the same way.
+    ...programMaps(root, r),
     aiReplies, recordAI: !!flags['record-ai'], npm, onAIReply: (entry) => recorded.push(entry),
     onResult: (t) => {
       if (t.file !== lastFile) { console.log(`\n${bold(t.file)}`); lastFile = t.file; }
@@ -318,6 +333,41 @@ async function test() {
     console.log(`${green('✓')} Saved ${recorded.length} AI repl${recorded.length === 1 ? 'y' : 'ies'} in tests/ai-replies.json. Plain \`cluub test\` now replays them.`);
   } else if (aiReplies) console.log(dim(`Replayed recorded AI replies from tests/ai-replies.json.`));
   if (res.failed) process.exit(1);
+}
+
+// Source maps of the test programs: stack traces and `cluub test --inspect` name .clb lines.
+function programMaps(root, r) {
+  const at = (f) => pathToFileURL(path.join(root, 'dist', f)).href;
+  return {
+    serverName: at('test-server.js'), serverMap: sourceMap(r.server, { file: 'test-server.js', sources: r.sources, sourceRoot: '../' }),
+    clientName: at('test-client.js'), clientMap: sourceMap(r.client, { file: 'test-client.js', sources: r.sources, sourceRoot: '../' }),
+  };
+}
+
+// `--inspect[=port]`: open the Node inspector on 127.0.0.1 (default port 9229), so Chrome DevTools or
+// VS Code can attach and stop at breakpoints in .clb files. wait: hold until a debugger attaches.
+// Returns the attach instructions (null without --inspect).
+async function openInspector({ wait }) {
+  if (!flags.inspect) return null;
+  const inspector = await import('node:inspector');
+  const port = flags.inspect === true ? 9229 : Number(flags.inspect);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--inspect needs a port number, for example --inspect=9229 (got "${flags.inspect}").`);
+  if (!inspector.url()) {
+    try { inspector.open(port, '127.0.0.1'); } catch (e) { throw new Error(`Could not open the debugger on port ${port}: ${e.message}. Try another port: --inspect=9230.`); }
+  }
+  const url = inspector.url();
+  if (!url) throw new Error(`Could not open the debugger on port ${port} (is it in use? Try --inspect=9230).`);
+  const at = new URL(url.replace(/^ws/, 'http')).port;
+  // Node itself prints "Debugger listening on ws://..." on stderr.
+  const note = `${green('✓')} Debugger open on ${cyan(`127.0.0.1:${at}`)}
+  ${dim('VS Code:')} Run and Debug → attach to port ${at} (https://cluub-lang.github.io/guide/debugging)
+  ${dim('Chrome:')}  chrome://inspect → Configure… → add 127.0.0.1:${at} → inspect
+  ${dim('Set breakpoints in your .clb files.')}`;
+  if (wait) {
+    console.log(`${note}\n${dim('Waiting for a debugger to attach…')}`);
+    inspector.waitForDebugger();
+  }
+  return note;
 }
 
 // `cluub ci`: a pipeline that runs check, test and build (and the Docker build when there is a Dockerfile).

@@ -2336,6 +2336,74 @@ page Keys at "/account/admin/keys" inside Admin
       && !sourceMap(r.client, { sources: null }).sourcesContent;
     good ? ok('source maps: statements and view elements map to their .clb lines') : bad('source maps: statements and view elements map to their .clb lines', JSON.stringify({ at, sources: map.sources }));
   }
+  // Server source maps: `cluub build` writes dist/server.js.map; Node's stack traces of the server name the
+  // .clb file and line (services, apis, nested lambdas, store calls, code after a """ block), the friendly
+  // (at file:line) messages still work, and the inspector gets the map, so a breakpoint on a .clb line stops
+  // there, again after a rebuild under the same name.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process');
+    const { sourceMap } = await import('../compiler/index.js');
+    const { createBackendR, instantiate, createBackend, sourceMapLocation, clbLocation } = await import('../runtime/core.js');
+    const { startServer, enableSourceMaps } = await import('../runtime/node.js');
+    const inspector = await import('node:inspector');
+    const files = {
+      'app.clb': 'app Probe\n',
+      'models/item.clb': 'model Item\n  title: text, required\n',
+      'data/items.clb': 'store Items holds Item\n',
+      'services/orders.clb': 'service Orders\n  uses Items\n\n  action boom() -> text\n    let x = nothing\n    return x.title\n\n  action prompt() -> text\n    let p = """\n      first line\n      second line\n      """\n    let y = nothing\n    return y.name\n\n  action nested() -> list of text\n    Items.add(Item(title: "a"))\n    let all = Items.all()\n    return all.map(i => i.missing.deeper)\n\n  action missing() -> Item\n    return Items.get("nope")\n\n  action count() -> number\n    let n = Items.all().count\n    return n + 1\n',
+      'api/orders-api.clb': 'api OrdersApi at "/api/orders"\n  uses Orders\n\n  get boom at "/boom"\n    return Orders.boom()\n\n  get prompt at "/prompt"\n    return Orders.prompt()\n\n  get nested at "/nested"\n    return Orders.nested()\n\n  get direct at "/direct"\n    let z = nothing\n    return z.field\n',
+    };
+    const res = {};
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub maps-')); // a space in the path, on purpose
+    const logged = [];
+    const error = console.error;
+    try {
+      for (const [f, src] of Object.entries(files)) { fsm.mkdirSync(pathm.dirname(pathm.join(dir, f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), src); }
+      const built = cp.spawnSync(process.execPath, [(await import('node:url')).fileURLToPath(new URL('../cli/cluub.js', import.meta.url)), 'build'], { cwd: dir, encoding: 'utf8' });
+      if (built.status !== 0) throw new Error(`cluub build failed: ${built.stdout}${built.stderr}`);
+      const map = JSON.parse(fsm.readFileSync(pathm.join(dir, 'dist', 'server.js.map'), 'utf8'));
+      const code = fsm.readFileSync(pathm.join(dir, 'dist', 'server.js'), 'utf8');
+      // Every statement mark maps to its own .clb line.
+      const lines = code.split('\n'); let marks = 0, wrong = [];
+      lines.forEach((l, i) => { for (const m of l.matchAll(/\/\*@(.+?:\d+)\*\//g)) { marks++; const got = sourceMapLocation(map, i + 1, m.index + 1); if (got !== m[1]) wrong.push(`${m[1]} -> ${got}`); } });
+      res.map = { status: built.status, marks, wrong, root: map.sourceRoot, content: map.sources.every((s) => map.sourcesContent[map.sources.indexOf(s)] === files[s]), public: fsm.existsSync(pathm.join(dir, 'dist', 'public', 'server.js.map')) };
+      // The real server: messages and stack frames name the .clb lines.
+      console.error = (...a) => logged.push(a.join(' '));
+      const srv = await startServer({ root: dir, dist: pathm.join(dir, 'dist'), port: 0, quiet: true, dev: true });
+      try {
+        for (const p of ['boom', 'prompt', 'nested', 'direct']) res[p] = (await (await httpFetch(`http://127.0.0.1:${srv.port}/api/orders/${p}`)).json()).error.message;
+      } finally { await srv.close(); console.error = error; }
+      const frame = (file, line) => logged.some((l) => l.includes(`${pathm.join(dir, file)}:${line}:`));
+      res.frames = { boom: frame('services/orders.clb', 6) && frame('api/orders-api.clb', 5), prompt: frame('services/orders.clb', 14), nested: frame('services/orders.clb', 19), direct: frame('api/orders-api.clb', 15) };
+      // In process, as `cluub test` runs it: a store call's error, and the inspector.
+      enableSourceMaps();
+      const name = (await import('node:url')).pathToFileURL(pathm.join(dir, 'dist', 'test-server.js')).href;
+      const tmap = sourceMap(code, { file: 'test-server.js', sources: files, sourceRoot: '../' });
+      const s = new inspector.Session(); s.connect();
+      const post = (m, p) => new Promise((ok2, no) => s.post(m, p, (e, v) => (e ? no(e) : ok2(v))));
+      const parsed = [], paused = [];
+      s.on('Debugger.scriptParsed', ({ params }) => { if (params.url === name) parsed.push(params.sourceMapURL || ''); });
+      s.on('Debugger.paused', ({ params }) => { paused.push(params.callFrames[0].functionName); s.post('Debugger.resume'); });
+      try {
+        await post('Debugger.enable');
+        // The generated position of services/orders.clb:26 (`let n = ...`), from the map, as a debugger finds it.
+        const target = lines.findIndex((l) => l.includes('/*@services/orders.clb:26*/'));
+        await post('Debugger.setBreakpointByUrl', { url: name, lineNumber: target + 2, columnNumber: lines[target].indexOf('/*@') });
+        for (let build = 0; build < 2; build++) {
+          const R = createBackendR({});
+          const be = createBackend(instantiate(code, R, { name, map: tmap }), R);
+          await be.get('Orders').count();
+          try { await be.get('Orders').missing(); } catch (e) { res.store = { frame: e.stack.includes(`${pathm.join(dir, 'services', 'orders.clb')}:22:`), at: clbLocation(e) }; }
+        }
+      } finally { await post('Debugger.disable').catch(() => {}); s.disconnect(); }
+      res.inspector = { parsed: parsed.length, inline: parsed.every((u) => u.startsWith('data:application/json;base64,')), paused };
+    } catch (e) { res.error = e.message; } finally { console.error = error; fsm.rmSync(dir, { recursive: true, force: true }); }
+    const good = res.map?.status === 0 && res.map.marks > 10 && !res.map.wrong.length && res.map.root === '../' && res.map.content && !res.map.public
+      && res.boom?.endsWith('(at services/orders.clb:6)') && res.prompt?.endsWith('(at services/orders.clb:14)') && res.nested?.endsWith('(at services/orders.clb:19)') && res.direct?.endsWith('(at api/orders-api.clb:15)')
+      && Object.values(res.frames || {}).every(Boolean) && res.store?.frame && res.store.at === 'services/orders.clb:22'
+      && res.inspector?.parsed === 2 && res.inspector.inline && res.inspector.paused.join() === 'count,count';
+    good ? ok('server source maps: stack traces, messages and breakpoints name .clb lines') : bad('server source maps: stack traces, messages and breakpoints name .clb lines', JSON.stringify({ res, logged: logged.slice(0, 6) }));
+  }
   // cluub build --docker: multi-stage, non-root Dockerfile and a hardened compose file; user files are kept.
   {
     const { dockerFiles, writeDockerFiles, DOCKER_MARK } = await import('../cli/docker.js');

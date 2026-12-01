@@ -46,4 +46,6 @@ error E105 ui/pages/shop.clb:14:12
 
 In production, AI and outside-API errors also reach users as a short, safe message (*"The AI service is not available right now. Please try again."*); the details go to the server log. Messages from `require`, `fail` and validation are always shown.
 
+In development the server log names the `.clb` line of a bug (`(at services/orders.clb:12)`), and its stack trace lists `.clb` files and lines instead of generated JavaScript. To stop on a line and look at the values, run `cluub dev --inspect` and set a breakpoint in the `.clb` file: see [Debugging](/guide/debugging).
+
 In the browser, these messages appear automatically as a toast. You don't write any error-handling code unless you want to (`try … catch`).

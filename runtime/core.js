@@ -702,14 +702,25 @@ export function makeR(extra = {}) {
 
 // Generated programs get a sourceURL, so stack frames name them; clbLocation() maps a frame back to
 // the nearest /*@file:line*/ statement marker written by codegen.
+// opts.name: the sourceURL (default cluub-program-N.js). A stable name (the server uses the file URL of
+// dist/server.js) lets a rebuilt program replace the old one everywhere it is remembered, and lets
+// debugger breakpoints bind again. opts.map: a source map of `code` (compiler/sourcemap.js), embedded
+// as a data URL; Node (with source maps enabled) then names .clb lines in stack traces, and debuggers
+// show the .clb files and stop at breakpoints set in them.
 const programs = new Map();
 let programCount = 0;
-export function instantiate(code, R) {
-  const name = `cluub-program-${++programCount}.js`;
-  programs.set(name, code.split('\n'));
+const base64 = (s) => (typeof Buffer !== 'undefined' ? Buffer.from(s, 'utf8').toString('base64')
+  : btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('')));
+export function instantiate(code, R, { name = null, map = null } = {}) {
+  name ||= `cluub-program-${++programCount}.js`;
+  programs.delete(name);
+  programs.set(name, { lines: code.split('\n'), files: new Set(Array.from(code.matchAll(/\/\*@(.+?):\d+\*\//g), (m) => m[1])) });
   if (programs.size > 20) programs.delete(programs.keys().next().value);
+  let tail = `\n//# sourceURL=${name}`;
+  // new Function puts two lines ("function anonymous(R" and ") {") before the code.
+  if (map) tail += `\n//# sourceMappingURL=data:application/json;base64,${base64(JSON.stringify({ ...map, mappings: `;;${map.mappings}` }))}`;
   // eslint-disable-next-line no-new-func
-  const prog = new Function('R', `${code}\n//# sourceURL=${name}`)(R);
+  const prog = new Function('R', `${code}${tail}`)(R);
   R.models = prog.models;
   return prog;
 }
@@ -743,13 +754,28 @@ export function sourceMapLocation(map, line, col) {
 }
 
 // "services/order-service.clb:12" for an error thrown by generated code, or null.
+// Frames come in two forms: "cluub-program-3.js:41:12" (no source map applied: walk back to the
+// nearest mark) and "/home/me/shop/services/orders.clb:12:1" (Node applied the source map).
 export function clbLocation(e) {
-  for (const m of String(e?.stack || '').matchAll(/(cluub-program-\d+\.js):(\d+):\d+/g)) {
-    const lines = programs.get(m[1]);
-    if (!lines) continue;
-    for (let i = Number(m[2]) - 3; i >= 0 && i < lines.length; i--) {
-      const marks = [...lines[i].matchAll(/\/\*@(.+?:\d+)\*\//g)];
-      if (marks.length) return marks[marks.length - 1][1];
+  for (const frame of String(e?.stack || '').split('\n')) {
+    if (!/^\s*at /.test(frame)) continue;
+    const clb = frame.match(/([^\s()]+\.clb):(\d+):\d+/);
+    if (clb) {
+      let where = clb[1];
+      try { if (where.startsWith('file:')) where = decodeURI(where.slice(where.startsWith('file:///') ? 7 : 5)); } catch { /* keep it */ }
+      where = where.replace(/\\/g, '/');
+      let best = null;
+      for (const { files } of programs.values()) for (const f of files) if ((where === f || where.endsWith(`/${f}`)) && f.length > (best?.length || 0)) best = f;
+      if (best) return `${best}:${clb[2]}`;
+    }
+    for (const [name, { lines }] of programs) {
+      const at = frame.lastIndexOf(`${name}:`);
+      const m = at >= 0 && frame.slice(at + name.length).match(/^:(\d+):\d+/);
+      if (!m) continue;
+      for (let i = Number(m[1]) - 3; i >= 0 && i < lines.length; i--) {
+        const marks = [...lines[i].matchAll(/\/\*@(.+?:\d+)\*\//g)];
+        if (marks.length) return marks[marks.length - 1][1];
+      }
     }
   }
   return null;

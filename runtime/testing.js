@@ -25,17 +25,19 @@ function findParent(nodes, target, tag, stack = []) {
 // aiReplies: recorded replies ([{ prompt, system?, reply }]) answered before the fake AI.
 // npm: the loaded npm imports ({ "package": module }) for clients with `extern` functions.
 // recordAI: call the real provider instead of the fake AI and report each reply to onAIReply.
+// serverName/serverMap, clientName/clientMap: sourceURL and source map of each program (see instantiate),
+// so stack traces and debuggers (`cluub test --inspect`) name the .clb lines.
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json' };
 const guessType = (name) => TYPES[String(name).split('.').pop().toLowerCase()] || 'application/octet-stream';
 
-export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl, npm = null } = {}) {
+export async function runTests({ serverCode, clientCode, env = {}, filter = null, onResult, aiReplies = null, recordAI = false, onAIReply = null, fetchImpl, npm = null, serverName = null, serverMap = null, clientName = null, clientMap = null } = {}) {
   const settings = {};
   const R = createBackendR({ env, settings, fakeAI: !recordAI, aiReplies: recordAI ? null : aiReplies, onAIReply, fetchImpl });
   R.authSecret ||= `test-${Math.random()}-${Date.now()}`; // tokens work in tests without CLUUB_SECRET
   R.npm = npm; // npm packages imported by clients: { "package": module }
-  const prog = instantiate(serverCode, R);
+  const prog = instantiate(serverCode, R, { name: serverName, map: serverMap });
   Object.assign(settings, prog.app.settings);
-  const clientProg = clientCode ? instantiate(clientCode, makeR({ h })) : null;
+  const clientProg = clientCode ? instantiate(clientCode, makeR({ h }), { name: clientName, map: clientMap }) : null;
   const results = [];
   const started = Date.now();
 

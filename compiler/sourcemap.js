@@ -1,6 +1,6 @@
-// Source maps for the browser bundle. Generated code carries `/*@file:line*/` marks before each
-// statement and view element; this turns them into a standard (v3) source map, so browser dev tools
-// show the .clb files and error stacks can be traced back to them. Pure and browser-safe.
+// Source maps for the browser bundle and the server program. Generated code carries `/*@file:line*/`
+// marks before each statement and view element; this turns them into a standard (v3) source map, so dev
+// tools and debuggers show the .clb files and error stacks can be traced back to them. Pure and browser-safe.
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 export function vlq(n) {
@@ -11,7 +11,8 @@ export function vlq(n) {
 
 // code: generated JavaScript. lineOffset: lines written before it in the output file.
 // sources: { "ui/pages/chat.clb": "page Chat ..." } to embed the .clb text (sourcesContent), or null.
-export function sourceMap(code, { file, lineOffset = 0, sources = null } = {}) {
+// sourceRoot: prefix of the .clb paths, relative to the generated file ("../" for dist/server.js).
+export function sourceMap(code, { file, lineOffset = 0, sources = null, sourceRoot = null } = {}) {
   const names = [], index = new Map();
   const src = (f) => { if (!index.has(f)) { index.set(f, names.length); names.push(f); } return index.get(f); };
   const lines = [];
@@ -34,7 +35,7 @@ export function sourceMap(code, { file, lineOffset = 0, sources = null } = {}) {
     }
     lines.push(segs.join(','));
   }
-  const map = { version: 3, file, sources: names, names: [], mappings: lines.join(';') };
+  const map = { version: 3, file, ...(sourceRoot ? { sourceRoot } : {}), sources: names, names: [], mappings: lines.join(';') };
   if (sources) map.sourcesContent = names.map((n) => sources[n] ?? null);
   return map;
 }

@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- **Server stack traces name `.clb` lines.** The server program carries a source map (`dist/server.js.map`, with the `.clb` text, never served), so Node's stack traces in `cluub dev`, `cluub start`, `node dist/start.mjs` and `cluub test` show frames like `services/orders.clb:12:1` instead of generated JavaScript (Node 20+). The `(at file:line)` messages work as before.
+- **Step debugging:** `cluub dev --inspect[=port]` opens the Node debugger on `127.0.0.1` (9229 by default) and `cluub test --inspect` waits for one before running the tests; breakpoints set in `.clb` files in VS Code or Chrome DevTools stop there, and survive rebuilds. See the new [Debugging](/guide/debugging) guide, with a `.vscode/launch.json` to copy.
+
 ## [0.1.0-beta.4] - 2026-12-01
 
 A documentation release, so the npm pages match the docs site and GitHub.
