@@ -90,6 +90,10 @@ The callback accepts the form-encoded post that the SAML HTTP-POST binding requi
 
 A store saved to JSON writes a temporary file and renames it over the real one, so a crash or power loss mid-write never leaves a half-written file. Stores load when the server starts, every record is validated against the model, and a broken file stops startup with a clear message instead of serving bad data.
 
+### Data permissions vs route guards
+
+`for signed in` and `for role "admin"` on an api or route decide who may call it at all. `allow` lines on a store decide, item by item, who may read, add, update and remove its data, and they are checked on the server on every store call made in a request, so a new route that forgets an ownership check can't leak or change other users' items. Once a store has an `allow` line, anything not allowed is refused; other users' items are left out of reads and look not found, and refused writes fail with 403. Seeds, upgrades and backups run without a request and skip them. See [store permissions](/reference/store#permissions).
+
 ## What is not there yet
 
 Here is what Cluub 0.1 does **not** do, and what to do instead.

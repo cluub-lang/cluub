@@ -56,6 +56,52 @@ api AdminApi at "/api/admin" for role "admin"
     return 1
 `;
 
+const PERM_APP = (saved) => `model Address
+  city: text
+
+model Order
+  item: text, required
+  ownerId: text
+  note: text
+  home: Address?
+
+store Orders holds Order${saved}
+  allow read when item.ownerId is user.id or user.role is "admin"
+  allow add when user is not nothing
+  allow update when item.ownerId is user.id or item.home.city is "Paris"
+  allow remove when item.ownerId is user.id
+  seed
+    Order(item: "seeded", ownerId: "9")
+
+model Log
+  text: text
+
+store Logs holds Log
+  allow read
+
+store Codes holds Log
+  allow read when number(item.text) > 0
+  allow add
+
+service OrderService
+  uses Orders
+  action rename(id: text, item: text) -> Order
+    return Orders.update(id, {item: item})
+  action mine() -> list of Order
+    return Orders.all()
+  action one(id: text) -> Order
+    return Orders.get(id)
+
+api OrderApi at "/api/orders"
+  uses OrderService
+  get all at "/"
+    return OrderService.mine()
+  get one at "/{id}"
+    return OrderService.one(id)
+  put rename at "/{id}" with item: text
+    return OrderService.rename(id, item)
+`;
+
 const OAUTH_APP = `model Account
   email: text
   name: text
@@ -593,6 +639,61 @@ service ContactService
 test "typed results"
   expect ContactService.one("x").email has "@"
   expect ContactService.many("x").count is 1
+`,
+  'store permissions: allow read / add / update / remove, deny by default, seeds bypass': PERM_APP('') + `
+test "each user sees and changes only their own orders"
+  expect Orders.count() is 0
+  expect Orders.all().count is 0
+  expect Orders.add(Order(item: "x")) fails with "permission to add to Orders"
+  sign in {id: "1"}
+  let a = Orders.add(Order(item: "a", ownerId: "1"))
+  sign in {id: "2"}
+  let b = Orders.add(Order(item: "b", ownerId: "2"))
+  let c = Orders.add(Order(item: "c", ownerId: "2", note: "x"))
+  expect Orders.all().count is 2
+  expect Orders.count() is 2
+  expect Orders.where(o => o.item is "a").count is 0
+  expect Orders.list(take: 1).first.item is "b"
+  expect Orders.list(where: o => o.note is "x").count is 1
+  expect Orders.find(a.id) is nothing
+  expect Orders.get(a.id) fails with "not found"
+  expect Orders.update(a.id, {item: "z"}) fails with "not found"
+  expect Orders.remove(a.id) fails with "not found"
+  expect Orders.update(b.id, {ownerId: "1"}) fails with "permission to update Orders"
+  expect Orders.update(b.id, {item: "b2"}).item is "b2"
+  expect Orders.clear() fails with "permission to clear Orders"
+  Orders.remove(c.id)
+  sign in {id: "3", role: "admin"}
+  expect Orders.count() is 3
+  expect Orders.where(o => o.item is "seeded").count is 1
+  expect Orders.remove(a.id) fails with "permission to remove Orders"
+  sign out
+  expect Orders.all().count is 0
+
+test "nested fields, deny by default and a condition that fails"
+  sign in {id: "1"}
+  let p = Orders.add(Order(item: "p", ownerId: "5", home: Address(city: "Paris")))
+  expect Orders.update(p.id, {item: "q"}) fails with "not found"
+  sign in {id: "5"}
+  expect Orders.update(p.id, {ownerId: "6"}).ownerId is "6"
+  expect Logs.add(Log(text: "x")) fails with "permission to add to Logs"
+  Codes.add(Log(text: "abc"))
+  Codes.add(Log(text: "2"))
+  expect Codes.all().count is 1
+
+test "the api answers 403 and 404 for other users' orders"
+  sign in {id: "1"}
+  let a = Orders.add(Order(item: "a", ownerId: "1"))
+  sign in {id: "2"}
+  let one = request get "/api/orders/{a.id}"
+  expect one.status is 404
+  let all = request get "/api/orders"
+  expect all.body.count is 0
+  let b = Orders.add(Order(item: "b", ownerId: "2"))
+  sign in {id: "3", role: "admin"}
+  let rename = request put "/api/orders/{b.id}" with {item: "z"}
+  expect rename.status is 403
+  expect rename.body.error.code is "forbidden"
 `,
   'auth: passwords, sign in, sign out and guards': AUTH_APP + `
 test "guards follow the session"
@@ -1278,6 +1379,11 @@ page Home at "/"
   'E115: a route on the SAML callback path': ['E115', 'api A at "/a"\n  post other at "/saml/callback"\n    return\n  oauth saml at "/saml"\n    return\n'],
   'E115: a route on the SAML metadata path': ['E115', 'api A at "/a"\n  get other at "/saml/metadata"\n    return\n  oauth saml at "/saml"\n    return\n'],
   'E125: a misspelled saml provider': ['E125', 'api A at "/a"\n  oauth sml at "/s"\n    return\n'],
+  'E131: an unknown store operation': ['E131', MODEL + '  allow reed\n'],
+  'E131: an operation allowed twice': ['E131', MODEL + '  allow read\n  allow add, read when user.role is "admin"\n'],
+  'E131: a permission that reads a user field other than id and role': ['E131', MODEL + '  allow read when item.title is user.email\n'],
+  'E109: a permission that reads a field the model lacks': ['E109', MODEL + '  allow read when item.titel is "x"\n', 'title'],
+  'E109: a permission that reads a nested field the model lacks': ['E109', 'model A\n  city: text\nmodel O\n  home: A?\nstore Os holds O\n  allow read when item.home.cty is "x"\n', 'city'],
   'E115: two routes with the same method and path': ['E115', `service S
   action a() -> text
     return "a"
@@ -3385,6 +3491,57 @@ service SupportBot
     const orders = (uses) => ({ 'main.clb': `service OrderService\n  action all() -> number\n    return 1\n\napi OrderApi at "/api/orders"\n  uses OrderService\n  get list at "/"\n    return OrderService.all()\n\npage P at "/"\n${uses}  state n = 0\n  when loaded\n    n = OrderAp.list()\n  view\n    text "{n}"\n` });
     const withUses = run(orders('  uses OrderApi\n')), without = run(orders(''));
     expect('fix: never makes the error count go up', [withUses.files['main.clb']?.includes('n = OrderApi.list()'), withUses.diagnostics.filter((d) => d.severity === 'error').length, Object.keys(without.files), without.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)], [true, 0, [], ['E105']]);
+  }
+
+  // ---------- store permissions: SQLite pushes the read rule into SQL with the same answers ----------
+  {
+    const { createBackendR, instantiate, createBackend, runInContext, sqlWhere } = await import('../runtime/core.js');
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const code = (saved) => { const r = compile({ 'main.clb': PERM_APP(saved) }); if (!r.ok) throw new Error(formatAll(r.diagnostics, r.sources)); return r.server; };
+    const users = [null, { id: '1', role: 'user' }, { id: '2', role: 'user' }, { id: '3', role: 'admin' }];
+    const answers = async (be, R) => {
+      const out = [];
+      for (const [i, u] of [[0, '1'], [1, '1'], [2, '2'], [3, '2']]) await runInContext({ user: { id: u, role: 'user' } }, () => be.get('Orders').add({ item: `i${i}`, ownerId: u, note: i % 2 ? 'odd' : 'even' }));
+      for (const user of users) await runInContext({ user }, async () => {
+        const s = be.get('Orders');
+        const all = (await s.all()).map((o) => o.id).join(',');
+        const odd = (await s.where((o) => o.note === 'odd', { field: 'note', op: 'is', value: () => 'odd' })).map((o) => o.id).join(',');
+        const page = (await s.list({ sortBy: (o) => o.item, sortField: 'item', descending: true, take: 2 })).map((o) => o.id).join(',');
+        const found = (await s.find('2'))?.id || '-';
+        // A loose part under `not` / `or` is dropped from the SQL together with its parameter.
+        const loose = (await s.where((o) => !o.item.includes('1') || o.note === 'odd', { or: [{ not: { field: 'item', op: 'has', value: () => '1' } }, { field: 'note', op: 'is', value: () => 'odd' }] })).length;
+        out.push(`${user?.id || 'none'}:${all}|${odd}|${page}|${await s.count()}|${found}|${loose}`);
+      });
+      out.push(`system:${(await be.get('Orders').all()).length}`);
+      return out.join(' ');
+    };
+    const mem = (() => { const R = createBackendR({}); return createBackend(instantiate(code(''), R), R); })();
+    await mem.seedStores();
+    const res = { mem: await answers(mem) };
+    // The read rule as SQL: the owner's rows for a user, every row for an admin, none when signed out.
+    const prog = instantiate(code(''), createBackendR({}));
+    const dl = { yes: '1', no: '0', col: (f) => f, has: (c, p) => `has(${c},${p})`, param: (v) => JSON.stringify(v) };
+    res.sql = [];
+    for (const user of users) await runInContext({ user }, async () => { res.sql.push(sqlWhere(prog.stores.Orders.readQuery, prog.models.Order, dl)); });
+    if (await import('node:sqlite').then(() => true, () => false)) {
+      const sqlite = await import('node:sqlite');
+      const { SqliteStore } = await import('../runtime/node.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-perm-'));
+      try {
+        const R = createBackendR({}); const p = instantiate(code(' saved in sqlite "p.db"'), R);
+        const be = createBackend(p, R, { storeFactory: (name, M, file, engine, ups, spec) => new SqliteStore(name, M, file, dir, sqlite, ups, spec) });
+        await be.seedStores();
+        res.sqlite = await answers(be);
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    } else res.sqlite = res.mem;
+    const want = { sql: ['(0 OR 0)', '(COALESCE(ownerId = "1", 0) OR 0)', '(COALESCE(ownerId = "2", 0) OR 0)', '1'] };
+    res.mem === res.sqlite && JSON.stringify(res.sql) === JSON.stringify(want.sql) && res.mem.startsWith('none:|||0|-|0 1:2,3|3|3,2|2|2|2 2:4,5|5|5,4|2|-|2 3:1,2,3,4,5|3,5|1,5|5|2|5 system:5')
+      ? ok('store permissions: SQLite filters reads in SQL and answers like memory') : bad('store permissions: SQLite filters reads in SQL and answers like memory', JSON.stringify(res));
+    const { explain } = await import('../compiler/explain.js');
+    const { parse } = await import('../compiler/parser.js');
+    const ex = explain(parse(PERM_APP(''), 'main.clb').decls, 'ba');
+    ex.includes('| Orders | read | `item.ownerId is user.id or user.role is "admin"` |') && ex.includes('| Logs | add | never')
+      ? ok('cluub explain lists store permissions') : bad('cluub explain lists store permissions', ex);
   }
 
   // ---------- npm create cluub --fix ----------

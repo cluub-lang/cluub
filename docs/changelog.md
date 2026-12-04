@@ -4,6 +4,14 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Store permissions: `allow read when item.ownerId is user.id or user.role is "admin"`, `allow add`, `allow update, remove when ...` on a store say who may do what to its items. The server checks them on every store call in a request or test (reads leave out other users' items, `get` / `find` answer not found, refused writes fail with 403), database stores put the read rule in the query, seeds and upgrades skip them, and `cluub explain` lists them. New diagnostic **E131**.
+
+### Fixed
+
+- Database `where` / `list`: a condition part that can't run in SQL under `or` or `not` (like `not (o.item has "x")`) no longer leaves its value behind as an extra query parameter, which made SQLite fail with "column index out of range".
+
 ## [0.1.0-beta.5] - 2026-12-01
 
 Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.

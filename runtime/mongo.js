@@ -223,6 +223,7 @@ export function mongoWhere(q, M) {
     if (q.and) { const [a, b] = q.and.map(build); return { filter: { $and: [a.filter, b.filter] }, exact: a.exact && b.exact }; }
     if (q.or) { const [a, b] = q.or.map(build); return a === ANY || b === ANY ? ANY : { filter: { $or: [a.filter, b.filter] }, exact: a.exact && b.exact }; }
     if (q.not) { const a = build(q.not); return a.exact ? { filter: { $nor: [a.filter] }, exact: true } : ANY; }
+    if (q.op === 'const') { let v; try { v = q.value(); } catch { return ANY; } return typeof v === 'boolean' ? { filter: v ? {} : NONE, exact: true } : ANY; }
     const kind = q.field === 'id' ? 'text' : fieldKind(M, q.field);
     if (!kind) return ANY;
     const p = path(q.field);
