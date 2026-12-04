@@ -22,6 +22,7 @@
 | `cluub test --mutate[=N] [--min-score X]` | Mutation testing: make small changes to service and api code (flip `is`/`is not`, `<`/`>=`, `and`/`or`, `+`/`-`, `true`/`false`, drop a `require`, return `nothing`), run the generated and your own tests against each, and list every change no test noticed with its `.clb` file and line, plus a mutation score. `=N` tries at most N changes. Exits with 0 (a report) unless `--min-score X` is given and the score is below X % ([Mutation testing](/guide/testing-strategy#mutation-testing)) |
 | `cluub test --record-ai` | Run the tests against the real AI provider and save every reply in `tests/ai-replies.json` ([recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)) |
 | `cluub explain [--for po\|ba\|qa\|dev] [--out file]` | Plain-English overview of the project |
+| `cluub lsp` | Run the language server for editors (LSP 3.17 over stdin/stdout): inline errors, completion, hover, go to definition, references, rename, formatting, quick fixes and fix all (`source.fixAll.cluub`). The VS Code extension starts it for you. See [Editors](/guide/editors) |
 | `cluub make "<request>" [--using claude\|openai\|gemini\|ollama]` | AI writes or changes code; files are written only if the project compiles |
 | `cluub build` | Compile to `dist/` (`dist/server.js` + `dist/public/`) |
 | `cluub start [--port 3000]` | Run the built app (`PORT` env var also works) |

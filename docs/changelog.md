@@ -10,6 +10,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - A conformance suite (`tests/conformance/`, 75 small programs by area of the [specification](/reference/specification#the-conformance-suite), each with passing `test` blocks or a `# expect: E105` line) and a compiler fuzzer (`node tests/fuzz.js --seed N --count 5000`) that checks generated and randomly broken programs; both run in `npm test`.
 - `cluub test --coverage`: which backend `.clb` lines the tests ran, as a table per file and `coverage/lcov.info` for CI tools. New projects ignore `coverage/`.
 - `cluub test --mutate[=N] [--min-score X]`: mutation testing of service and api code; lists each change the tests don't notice with its file and line, and a mutation score.
+- `cluub lsp`, a language server for editors: inline errors for the whole project (with links to the error codes), completion, hover docs, go to definition, find references, project-wide rename, formatting, quick fixes and fix all (`source.fixAll.cluub`, for fix on save). See [Editors](/guide/editors).
+- A VS Code extension in `editors/vscode/` (no dependencies) that runs the project's `cluub lsp`, sets 2-space indentation for `.clb` files and allows breakpoints in them; `node editors/vscode/package.mjs` builds the `.vsix`.
 
 ### Fixed
 

@@ -74,7 +74,8 @@ function occurrences(file, src, name) {
   return { found, names };
 }
 
-function rename(files, from, to) {
+// Exported for the language server (`cluub lsp` rename). Returns null when the rename is unsafe.
+export function rename(files, from, to) {
   if (!IDENT.test(to) || DECL_KEYWORDS.includes(to) || BUILTINS[to] || BUILTIN_TYPES.includes(to)) return null;
   const out = {};
   let count = 0;
@@ -214,4 +215,34 @@ export function fix(files, opts = {}) {
     if (text !== original || moved.has(f)) out[f] = text;
   }
   return { files: out, applied: applied.map(({ file, line, code, title }) => ({ file, line, code, title })), moves, diagnostics: res.diagnostics };
+}
+
+// Every single fix `fix` could make right now, each on its own, for an editor's quick fixes:
+// [{ file, line, code, codes, title, files: { changed path: text }, move }]. Lexer fixes (tabs,
+// symbol operators) are made for the whole file at once. Like `fix`, a fix is offered only when it
+// lowers the number of errors (or, with no error change, of warnings).
+export function quickFixes(files, opts = {}) {
+  const cur = {};
+  for (const [f, s] of Object.entries(files)) cur[f] = s.replace(/\r\n/g, '\n');
+  const out = [];
+  for (const f of Object.keys(cur)) {
+    const applied = [];
+    let next;
+    try { next = lexFixes(f, cur[f], applied); } catch { continue; }
+    if (next !== cur[f] && applied.length) out.push({ file: f, line: applied[0].line, code: applied[0].code, codes: [...new Set(applied.map((a) => a.code))], title: applied.length === 1 ? applied[0].title : `${applied.length} fixes in this file`, files: { [f]: next }, move: null });
+  }
+  const res = compile(cur, opts);
+  const score = counts(res);
+  const seen = new Set();
+  for (const c of candidates(res, cur)) {
+    if (seen.has(c.key)) continue;
+    seen.add(c.key);
+    let next = null;
+    try { next = c.apply(cur); } catch { next = null; }
+    if (!next || !better(counts(compile(next.files, opts)), score)) continue;
+    const changed = {};
+    for (const [f, s] of Object.entries(next.files)) if (s !== cur[f]) changed[f] = s;
+    out.push({ file: c.file, line: c.line, code: c.code, codes: [c.code], title: c.title + (next.note || ''), files: changed, move: next.move || null });
+  }
+  return out;
 }
