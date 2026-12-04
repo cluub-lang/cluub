@@ -7,6 +7,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ### Added
 
 - A conformance suite (`tests/conformance/`, 75 small programs by area of the [specification](/reference/specification#the-conformance-suite), each with passing `test` blocks or a `# expect: E105` line) and a compiler fuzzer (`node tests/fuzz.js --seed N --count 5000`) that checks generated and randomly broken programs; both run in `npm test`.
+- `cluub test --coverage`: which backend `.clb` lines the tests ran, as a table per file and `coverage/lcov.info` for CI tools. New projects ignore `coverage/`.
+- `cluub test --mutate[=N] [--min-score X]`: mutation testing of service and api code; lists each change the tests don't notice with its file and line, and a mutation score.
 
 ### Fixed
 

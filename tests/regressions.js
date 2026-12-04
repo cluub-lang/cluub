@@ -1332,6 +1332,46 @@ export async function runRegressions(ok, bad) {
       ? ok('fuzz properties: generated programs pass, broken ones report clean diagnostics, invalid ones are caught')
       : bad('fuzz properties', JSON.stringify({ failures: failures.map((f) => f.problems), broken, invalid }));
   }
+  // Mutation testing: a weak test lets a flipped comparison survive, a strong one kills it.
+  {
+    const { runMutation, findMutants } = await import('../compiler/mutate.js');
+    const svc = 'service Shipping\n  action cost(total: number) -> number\n    require total >= 0, "No negative totals"\n    if total > 100\n      return 0\n    return 10\n';
+    const weak = { 'services/shipping.clb': svc, 'tests/shipping.test.clb': 'test "cheap orders pay"\n  expect Shipping.cost(10) is 10\n' };
+    const strong = { ...weak, 'tests/shipping.test.clb': weak['tests/shipping.test.clb'] + '\ntest "big orders ship free"\n  expect Shipping.cost(150) is 0\n  expect Shipping.cost(100) is 10\n\ntest "no negatives"\n  expect Shipping.cost(-1) fails with "No negative"\n' };
+    const changes = findMutants(weak, compile(weak).decls).map((m) => `${m.line}:${m.change}`);
+    const w = await runMutation({ files: weak, runTests });
+    const s = await runMutation({ files: strong, runTests });
+    const survivedWeak = w.results.filter((x) => x.status === 'survived').map((x) => `${x.file}:${x.line} ${x.change}`);
+    (changes.join('|') === '3:removed this `require`|3:`>=` → `<`|4:`>` → `<=`|5:returns `nothing` instead|6:returns `nothing` instead'
+      && survivedWeak.includes('services/shipping.clb:5 returns `nothing` instead') && survivedWeak.includes('services/shipping.clb:3 removed this `require`')
+      && s.survived === 0 && s.killed === 5 && s.score === 100 && w.score < 100)
+      ? ok(`mutation testing: weak tests let ${w.survived} of ${w.total} mutants survive (${w.score}%), strong tests kill all ${s.killed}`)
+      : bad('mutation testing', JSON.stringify({ changes, survivedWeak, strong: s }));
+  }
+  // `cluub test --coverage` maps V8 coverage to .clb lines: a branch never taken is uncovered, LCOV names .clb files;
+  // `--mutate --min-score` fails below the score.
+  {
+    const os = await import('node:os'), fsm = await import('node:fs'), pathm = await import('node:path'), cp = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const cli = pathm.join(pathm.dirname(fileURLToPath(import.meta.url)), '..', 'cli', 'cluub.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-cov-'));
+    try {
+      const write = (f, s) => { fsm.mkdirSync(pathm.dirname(pathm.join(dir, f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), s); };
+      write('app.clb', 'app Cov\n');
+      write('services/shipping.clb', 'service Shipping\n  about "Shipping costs"\n  action cost(total: number) -> number\n    about "What an order pays for shipping"\n    if total > 100\n      return 0\n    return 10\n');
+      write('tests/shipping.test.clb', 'test "cheap orders pay"\n  expect Shipping.cost(10) is 10\n');
+      const run = (...a) => cp.spawnSync(process.execPath, [cli, 'test', '--no-generate', ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+      const c = run('--coverage');
+      const lcov = fsm.existsSync(pathm.join(dir, 'coverage/lcov.info')) ? fsm.readFileSync(pathm.join(dir, 'coverage/lcov.info'), 'utf8') : '';
+      const m = run('--mutate', '--min-score', '90');
+      const m2 = run('--mutate=1');
+      const want = 'TN:\nSF:services/shipping.clb\nDA:5,1\nDA:6,0\nDA:7,1\nLF:3\nLH:2\nend_of_record\n';
+      (c.status === 0 && lcov === want && /services\/shipping\.clb\s+2\/3\s+66\.7\s+6/.test(c.stdout)
+        && m.status === 1 && /Mutation score: 66.7%/.test(m.stdout) && /services\/shipping\.clb:6\s+returns `nothing`/.test(m.stdout) && m2.status === 0 && /of 1\b/.test(m2.stdout))
+        ? ok('cluub test --coverage: an untaken branch is uncovered, LCOV names .clb files; --mutate --min-score fails below it')
+        : bad('cluub test --coverage and --mutate', JSON.stringify({ c: c.stdout + c.stderr, lcov, m: m.status + m.stdout + m.stderr, m2: m2.stdout }));
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
   // Expect inside try/catch must still fail the test.
   {
     const r = compile({ 'main.clb': 'test "swallowed?"\n  try\n    expect 1 is 2\n  catch problem\n    log problem.message\n' });
