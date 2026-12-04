@@ -1305,6 +1305,33 @@ export async function runRegressions(ok, bad) {
     if (r.diagnostics.some((d) => d.code === code && (!hintHas || d.hint.includes(hintHas)))) ok(name);
     else bad(name, `expected ${code}, got: ${r.diagnostics.map((d) => d.code).join(', ') || 'nothing'}`);
   }
+  // Found by the fuzzer: a member of a number literal (`9.x`) compiled to `9.x`, which is not JavaScript.
+  {
+    const r = compile({ 'main.clb': 'service Calc\n  action go() -> number\n    let o = {a: 1}\n    o.a = 9.count\n    return 2.count\n\ntest "number members"\n  expect Calc.go() is 0\n' });
+    let parses = r.ok;
+    try { new Function('R', r.server); } catch { parses = false; }
+    const res = parses ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+    res?.passed === 1 ? ok('a member of a number literal (9.count) compiles to valid JavaScript') : bad('a member of a number literal (9.count) compiles to valid JavaScript', parses ? res.results.map((x) => x.error?.message).join() : 'the server code does not parse');
+  }
+  // Found by the fuzzer: a lone \r ends a line for the lexer, so the formatter must read it the same way
+  // (it treated \r as a space: formatting twice changed the file again, or refused to format at all).
+  {
+    const { format } = await import('../compiler/index.js');
+    const src = 'service Calc\r\r\n\r  action go() -> number\r    return 1\r';
+    let got;
+    try { const once = format(src); got = once === format(once) && once === 'service Calc\n\n  action go() -> number\n    return 1\n' ? 'ok' : JSON.stringify(once); } catch (e) { got = e.message; }
+    got === 'ok' ? ok('format reads a lone \\r as a line end, like the lexer') : bad('format reads a lone \\r as a line end, like the lexer', got);
+  }
+  // The fuzzer's properties hold at a tiny count (the full fixed-seed round runs in tests/run.js).
+  {
+    const { runFuzz, checkProgram } = await import('./fuzz.js');
+    const failures = await runFuzz({ seed: 42, count: 2, mutants: 3 });
+    const broken = await checkProgram({ 'main.clb': 'service Calc\n  action go(\n' });
+    const invalid = await checkProgram({ 'main.clb': 'service Calc\n  action go()\n    return nope\n' }, { valid: true });
+    (!failures.length && !broken.length && invalid.some((p) => p.includes('does not compile')))
+      ? ok('fuzz properties: generated programs pass, broken ones report clean diagnostics, invalid ones are caught')
+      : bad('fuzz properties', JSON.stringify({ failures: failures.map((f) => f.problems), broken, invalid }));
+  }
   // Expect inside try/catch must still fail the test.
   {
     const r = compile({ 'main.clb': 'test "swallowed?"\n  try\n    expect 1 is 2\n  catch problem\n    log problem.message\n' });

@@ -75,6 +75,9 @@ class Gen {
   constructor(decls) { this.decls = decls; this.autoIdx = autoIndexes(decls); }
 
   // ---------- expressions ----------
+  // The object of a `.member`: a number literal gets parentheses (`9.x` is not JavaScript, `(9).x` is).
+  objExpr(o, cx) { const js = this.expr(o, cx); return o.kind === 'Num' ? `(${js})` : js; }
+
   expr(e, cx) {
     switch (e.kind) {
       case 'Num': return String(e.value);
@@ -95,7 +98,8 @@ class Gen {
         if (e.prop === 'count') return `__count(${o})`;
         if (e.prop === 'first') return `__first(${o})`;
         if (e.prop === 'last') return `__last(${o})`;
-        return `${o}${cx.safe ? '?.' : '.'}${e.prop}`;
+        // `9.name` is not JavaScript: a number literal before `.` needs parentheses.
+        return `${e.obj.kind === 'Num' ? `(${o})` : o}${cx.safe ? '?.' : '.'}${e.prop}`;
       }
       case 'Index': return `${this.expr(e.obj, cx)}${cx.safe ? '?.' : ''}[${this.expr(e.index, cx)}]`;
       case 'Binary': {
@@ -167,7 +171,7 @@ class Gen {
     if (e.resolved) {
       const vals = e.resolved.filled.map((a) => (a ? this.expr(a.value, cx) : 'undefined'));
       while (vals.length && vals[vals.length - 1] === 'undefined') vals.pop();
-      const callee = e.callee.kind === 'Member' ? `${this.expr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
+      const callee = e.callee.kind === 'Member' ? `${this.objExpr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
       // Store.list(where:, sortBy:, ...): one options object; the where condition also goes as a query and a
       // plain `o => o.field` sort as its field name, so database stores can sort and page in SQL.
       if (e.callee.kind === 'Member' && e.callee.prop === 'list' && e.callee.obj.ref?.decl?.kind === 'Store') {
@@ -189,7 +193,7 @@ class Gen {
     const args = e.args.map((a) => this.expr(a.value, cx)).join(', ');
     const c = e.callee;
     if (c.kind === 'Member' && METHOD_MAP[c.prop] && !(c.obj.ref?.kind === 'dep')) {
-      return `${this.expr(c.obj, cx)}${cx.safe ? '?.' : '.'}${METHOD_MAP[c.prop]}(${args})`;
+      return `${this.objExpr(c.obj, cx)}${cx.safe ? '?.' : '.'}${METHOD_MAP[c.prop]}(${args})`;
     }
     if (c.kind === 'Member' && ['count', 'first', 'last'].includes(c.prop) && !e.args.length) return `__${c.prop}(${this.expr(c.obj, cx)})`;
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;

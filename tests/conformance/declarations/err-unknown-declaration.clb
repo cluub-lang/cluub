@@ -1,0 +1,3 @@
+# expect: E011
+modle Thing
+  name: text

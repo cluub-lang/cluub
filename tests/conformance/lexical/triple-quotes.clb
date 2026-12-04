@@ -1,0 +1,7 @@
+test "triple-quoted text is dedented"
+  let topic = "tea"
+  let prompt = """
+    Write a haiku about {topic}.
+      Keep it calm.
+    """
+  expect prompt is "Write a haiku about tea.\n  Keep it calm."

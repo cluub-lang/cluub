@@ -1,0 +1,5 @@
+# expect: E003
+test "dedent to nowhere"
+  if true
+    let a = 1
+   let b = 2

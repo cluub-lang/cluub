@@ -1,0 +1,9 @@
+# expect: E204
+page Home at "/"
+  state answer = ""
+
+  action go()
+    answer = ask ai "Hello"
+
+  view
+    button "Go", on click go

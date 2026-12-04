@@ -1,0 +1,12 @@
+component Greeting
+  takes name: text
+  view
+    text "Hello {name}"
+
+page Home at "/"
+  view
+    Greeting name: "Ada"
+
+test "components take properties"
+  render Home
+  expect screen has "Hello Ada"

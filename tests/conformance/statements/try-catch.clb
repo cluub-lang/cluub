@@ -1,0 +1,18 @@
+service Risky
+  action risky(n: number) -> number
+    if n < 0
+      fail "negative"
+    return n
+
+service Safe
+  uses Risky
+  action guarded(n: number) -> text
+    try
+      Risky.risky(n)
+      return "ok"
+    catch
+      return "caught: {error.message}"
+
+test "try and catch"
+  expect Safe.guarded(1) is "ok"
+  expect Safe.guarded(-1) is "caught: negative"

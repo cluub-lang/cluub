@@ -1,0 +1,9 @@
+service Echo
+  action say(t: text) -> text
+    return """
+      {t}
+      done
+      """
+
+test "windows line endings"
+  expect Echo.say("x") is "x\ndone"

@@ -4,6 +4,15 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- A conformance suite (`tests/conformance/`, 75 small programs by area of the [specification](/reference/specification#the-conformance-suite), each with passing `test` blocks or a `# expect: E105` line) and a compiler fuzzer (`node tests/fuzz.js --seed N --count 5000`) that checks generated and randomly broken programs; both run in `npm test`.
+
+### Fixed
+
+- A member of a number literal (`9.count`) compiled to JavaScript that does not parse. Found by the fuzzer.
+- `cluub fmt` read a lone carriage return (`\r`) as a space while the compiler reads it as a line end, so formatting such a file changed it again on a second run or refused to format it. Found by the fuzzer.
+
 ## [0.1.0-beta.5] - 2026-12-01
 
 Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.
