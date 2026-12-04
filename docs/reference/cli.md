@@ -20,6 +20,7 @@
 | `cluub test --inspect[=9229] [filter]` | Open the debugger, wait until one attaches, then run the tests, so breakpoints in tests, services and apis stop ([Debugging](/guide/debugging#breakpoints-in-tests)) |
 | `cluub test --record-ai` | Run the tests against the real AI provider and save every reply in `tests/ai-replies.json` ([recorded replies](/reference/ask-ai#recorded-replies-deterministic-ai-tests)) |
 | `cluub explain [--for po\|ba\|qa\|dev] [--out file]` | Plain-English overview of the project |
+| `cluub lsp` | Run the language server for editors (LSP 3.17 over stdin/stdout): inline errors, completion, hover, go to definition, references, rename, formatting, quick fixes and fix all (`source.fixAll.cluub`). The VS Code extension starts it for you. See [Editors](/guide/editors) |
 | `cluub make "<request>" [--using claude\|openai\|gemini\|ollama]` | AI writes or changes code; files are written only if the project compiles |
 | `cluub build` | Compile to `dist/` (`dist/server.js` + `dist/public/`) |
 | `cluub start [--port 3000]` | Run the built app (`PORT` env var also works) |
