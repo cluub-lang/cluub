@@ -33,6 +33,7 @@ for (const k of ['template', 'db', 'port', 'out', 'for']) {
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
   backup: backupCmd, restore: restoreCmd, migrate: migrateCmd, fmt: fmtCmd, fix: fixCmd,
+  lsp: async () => (await import('./lsp.js')).startServer(),
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -58,6 +59,7 @@ ${bold('Quality')}
   cluub test --record-ai                            Run tests against the real AI and save replies
                                                     in tests/ai-replies.json (replayed by \`cluub test\`)
   cluub explain [--for po|ba|qa|dev] [--out file]   Explain the project in plain English
+  cluub lsp                                         Language server for editors (stdio)
 
 ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)')}
   cluub ai                                          Show which provider keys are set

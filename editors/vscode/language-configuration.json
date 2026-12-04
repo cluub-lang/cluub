@@ -1,0 +1,30 @@
+{
+  "comments": {
+    "lineComment": "#"
+  },
+  "brackets": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""]
+  ],
+  "folding": {
+    "offSide": true
+  },
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(app|model|store|client|service|api|page|component|layout|theme|test|action|view|if|else|when|for|try|catch|row|column|card|box|header|footer|nav|section|grid|list|form|modal|drawer|tabs|tab|menu|get|post|put|patch|delete)\\b[^#]*$|^\\s*[^#]*(\\(|\\[|\\{)\\s*$",
+    "decreaseIndentPattern": "^\\s*(else|catch)\\b|^\\s*[\\)\\]\\}]"
+  }
+}
