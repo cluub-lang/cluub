@@ -1,0 +1,5 @@
+# expect: E104
+service Checkout
+  uses Nowhere
+  action go()
+    return 1

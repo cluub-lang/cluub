@@ -1,0 +1,16 @@
+page Lists at "/"
+  state items = ["a", "b"]
+
+  view
+    for item in items
+      text "Item {item}"
+    if items is empty
+      text "Nothing"
+    else
+      text "Some"
+
+test "for and if in a view"
+  render Lists
+  expect screen has "Item a"
+  expect screen has "Item b"
+  expect screen has "Some"

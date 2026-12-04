@@ -1,0 +1,6 @@
+model Account
+  email: email, required
+
+test "email is checked"
+  expect Account(email: "not an email") fails
+  expect Account(email: "ada@example.com").email is "ada@example.com"

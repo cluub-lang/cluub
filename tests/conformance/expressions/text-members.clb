@@ -1,0 +1,3 @@
+test "text functions"
+  expect "milk".upper() is "MILK"
+  expect "Hello".count is 5

@@ -1,0 +1,8 @@
+test "lambdas and list functions"
+  let todos = [{title: "Milk", done: true}, {title: "Eggs", done: false}]
+  let open = todos.where(t => not t.done)
+  expect open.count is 1
+  expect todos.map(t => t.title) is ["Milk", "Eggs"]
+  expect todos.sortBy(t => t.title).first.title is "Eggs"
+  let add = (a, b) => a + b
+  expect add(2, 3) is 5

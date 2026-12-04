@@ -1,0 +1,8 @@
+service Billing
+  action charge(customerId: text, amount: number, note: text = "")
+    return "{customerId}:{amount}:{note}"
+
+test "positional, named and default arguments"
+  expect Billing.charge("c1", 20) is "c1:20:"
+  expect Billing.charge(amount: 20, customerId: "c1") is "c1:20:"
+  expect Billing.charge("c1", note: "gift", amount: 5) is "c1:5:gift"

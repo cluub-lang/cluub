@@ -1,0 +1,9 @@
+model Customer
+  name: text, required
+  tier: text = "free"
+  visits: number = 0
+
+test "defaults are filled in"
+  let c = Customer(name: "Ada")
+  expect c.tier is "free"
+  expect c.visits is 0

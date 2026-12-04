@@ -1,0 +1,6 @@
+test "keywords are contextual"
+  let type = "admin"
+  type = "user"
+  let view = 2
+  expect type is "user"
+  expect view is 2

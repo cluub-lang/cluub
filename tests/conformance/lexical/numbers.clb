@@ -1,0 +1,5 @@
+test "numbers with underscores and decimals"
+  expect 1_000 is 1000
+  expect 3.25 + 0.75 is 4
+  expect -5 + 2 is -3
+  expect 10 % 3 is 1

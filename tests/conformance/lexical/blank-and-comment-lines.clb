@@ -1,0 +1,6 @@
+test "blank lines and comment-only lines do not affect indentation"
+  let a = 1
+
+      # an over-indented comment is fine
+
+  expect a is 1

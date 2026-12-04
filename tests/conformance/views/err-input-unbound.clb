@@ -1,0 +1,4 @@
+# expect: E112
+page Home at "/"
+  view
+    input "text"

@@ -1,0 +1,5 @@
+test "interpolation"
+  let name = "Ada"
+  let items = [1, 2]
+  expect "Hi {name}, you have {items.count} items" is "Hi Ada, you have 2 items"
+  expect "{1 + 2}" is "3"

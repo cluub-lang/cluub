@@ -1,0 +1,45 @@
+model Note
+  text: text, required
+
+store Notes holds Note
+
+service NoteService
+  uses Notes
+  action add(text: text) -> Note
+    return Notes.add(Note(text: text))
+  action all() -> list of Note
+    return Notes.all()
+
+api NoteApi at "/api/notes"
+  uses NoteService
+
+  get list at "/"
+    return NoteService.all()
+
+  post add at "/" with text: text
+    return NoteService.add(text)
+
+page Home at "/"
+  uses NoteApi
+  state draft = ""
+  state notes = []
+
+  when loaded
+    notes = NoteApi.list()
+
+  action save()
+    NoteApi.add(text: draft)
+    draft = ""
+    notes = NoteApi.list()
+
+  view
+    input draft, placeholder "Note"
+    button "Save", on click save
+    for n in notes
+      text n.text
+
+test "full stack: page, api, service, store"
+  render Home
+  type "Buy milk" into "Note"
+  click "Save"
+  expect screen has "Buy milk"

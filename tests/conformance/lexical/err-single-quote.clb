@@ -1,0 +1,3 @@
+# expect: E005
+test "single quotes"
+  let a = 'x'
