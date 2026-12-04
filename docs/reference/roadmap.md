@@ -11,7 +11,6 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 | **AI** | Claude, OpenAI, Gemini and Ollama; typed answers, tools, streaming, limits; recorded replies for tests; caching, parallel calls and a fast model for simple questions. All checked with the fake AI. | End-to-end tests against each live provider (needs API keys). |
 | **Scaling** | Streaming AI and live updates over WebSockets. Rate limits, live updates and JSON / SQLite stores work within one server process. | Clustering (with rate limits and live updates shared across processes), caching, background jobs and scheduled tasks. |
 | **Supply chain** | No runtime dependencies; signed commits and release tags; a release workflow with npm provenance; a CycloneDX SBOM per package; a [threat model](/guide/threat-model). | The first release published with provenance (needs npm trusted publishing set up for both packages); an independent security audit. |
-| **Editor support** | Syntax highlighting (TextMate grammar in `editors/`); `cluub dev` re-checks on every save; `cluub fmt`, `cluub fix` and `cluub dev --fix`; breakpoints in `.clb` files with `cluub dev --inspect`. | A language server and VS Code extension with inline errors, completion, hover docs, rename and fix on save. |
 | **Dev loop** | `cluub dev` rebuilds and reloads the page on every save. | Incremental compilation and hot updates that keep page state. |
 
 ## Not started
