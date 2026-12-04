@@ -10,6 +10,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `startServer({ port: 0 })` now takes any free port instead of falling back to 3000, which made the self-test crash when port 3000 was in use.
 - Database `where` / `list`: a condition part that can't run in SQL under `or` or `not` (like `not (o.item has "x")`) no longer leaves its value behind as an extra query parameter, which made SQLite fail with "column index out of range".
 
 ## [0.1.0-beta.5] - 2026-12-01

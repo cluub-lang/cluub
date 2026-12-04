@@ -165,7 +165,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './runtime/node.js';
 const dist = path.dirname(fileURLToPath(import.meta.url));
-const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: Number(process.env.PORT || 0) });
+const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: process.env.PORT ? Number(process.env.PORT) : undefined });
 console.log(\`Running at http://localhost:\${srv.port}\`);
 // Docker, Kubernetes and systemd stop with SIGTERM: finish the requests in flight, then exit.
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
@@ -299,7 +299,7 @@ async function start() {
   const dist = path.join(root, 'dist');
   if (!fs.existsSync(path.join(dist, 'server.js'))) throw new Error('Nothing built yet. Run `cluub build` first (or `cluub dev`).');
   const { startServer } = await import('../runtime/node.js');
-  const srv = await startServer({ root, dist, port: Number(flags.port || process.env.PORT || 0) });
+  const srv = await startServer({ root, dist, port: flags.port || process.env.PORT ? Number(flags.port || process.env.PORT) : undefined });
   console.log(`${green('✓')} Running at ${cyan(`http://localhost:${srv.port}`)}`);
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
@@ -320,7 +320,7 @@ async function dev() {
     for (const a of fixed) console.log(`${green('✓ fixed')} ${a.file}:${a.line} ${dim(a.code)} ${a.title}`);
     const ok = report(r);
     if (!ok) { console.log(dim('Waiting for you to fix the errors above…')); return; }
-    if (!port) port = Number(process.env.PORT || 0);
+    if (!port) port = process.env.PORT ? Number(process.env.PORT) : undefined; // undefined: the app's port, else 3000
     writeDist(root, r, { dev: true });
     if (srv) await srv.close();
     srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, buildId: String(Date.now()) });

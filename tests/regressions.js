@@ -2124,6 +2124,22 @@ service OrderService
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.values(res).every((v) => v === true) ? ok('cli flags: --fix=false, missing values, a filter that matches nothing') : bad('cli flags: --fix=false, missing values, a filter that matches nothing', JSON.stringify(res));
   }
+  // port 0 means "any free port" (tests run while something else holds 3000); no port means 3000.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), net = await import('node:net');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-port-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'api A at "/api/a"\n  get one at "/"\n    return 1\n' }).server);
+    const blocker = net.createServer(); let blocked = false;
+    await new Promise((r) => { blocker.once('error', r); blocker.listen(3000, () => { blocked = true; r(); }); });
+    let srv, port = null, err = '';
+    try { srv = await startServer({ root: dir, dist, port: 0, quiet: true }); port = srv.port; } catch (e) { err = e.message; }
+    finally { await srv?.close(); if (blocked) blocker.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    port > 0 && port !== 3000 ? ok('port 0 is any free port, even while 3000 is taken') : bad('port 0 is any free port, even while 3000 is taken', JSON.stringify({ port, err }));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {
