@@ -6,12 +6,10 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 
 | Area | Works today | Still to do |
 |---|---|---|
-| **Type checking** | Names, dependencies, fields in model calls, call arguments and layers are checked at compile time; values are checked when a model is created, an api receives parameters and a store saves. | A full static checker with inference: wrong field access, return types (`-> Todo`), page state, component properties and `nothing`-safety caught at compile time. |
 | **Uploads** | `file` and `upload` on disk or S3-compatible storage (round trip and listing tested against a fake), private files, cleanup of files nothing saved. | Testing against a real AWS S3, Cloudflare R2 or MinIO bucket (needs a bucket and keys). |
 | **AI** | Claude, OpenAI, Gemini and Ollama; typed answers, tools, streaming, limits; recorded replies for tests; caching, parallel calls and a fast model for simple questions. All checked with the fake AI. | End-to-end tests against each live provider (needs API keys). |
 | **Scaling** | Streaming AI and live updates over WebSockets. Rate limits, live updates and JSON / SQLite stores work within one server process. | Clustering (with rate limits and live updates shared across processes), caching, background jobs and scheduled tasks. |
 | **Supply chain** | No runtime dependencies; signed commits and release tags; a release workflow with npm provenance; a CycloneDX SBOM per package; a [threat model](/guide/threat-model). | The first release published with provenance (needs npm trusted publishing set up for both packages); an independent security audit. |
-| **Dev loop** | `cluub dev` rebuilds and reloads the page on every save. | Incremental compilation and hot updates that keep page state. |
 
 ## Not started
 
