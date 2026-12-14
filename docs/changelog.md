@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.6] - 2026-12-14
+
+Store permissions, a static type checker with inference, a language server and VS Code extension, hot updates that keep page state, workers with shared limits, background jobs, schedules and route caching, and test tooling (fuzzer, conformance suite, coverage, mutation testing).
+
 ### Added
 
 - `cluub dev` hot updates: a change to pages, components, layouts, themes or CSS swaps the new client program into open browsers, and each open page keeps its state (by page and state name), URL and scroll position. A change to models, stores, services, apis, app settings or `.env` restarts the server and then hot-updates the browsers. The page reloads only when the change can't be applied. The runtime's frontend has `replace(program)` for this.
