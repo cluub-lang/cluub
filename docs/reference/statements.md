@@ -203,6 +203,14 @@ notify "board"
 
 Services and tests only (**E201** elsewhere). Tells open pages with `when "board" changes` that something changed; nothing else is sent. Stores already notify under their own name, so use `notify` for changes that aren't a store write (a job finished, an outside service called back). Inside a `transaction` it waits until the transaction commits. See [Live updates](/reference/page#live-updates).
 
+## `run ... later`
+
+```text
+run Mailer.welcome(account) later
+```
+
+Services, apis and tests (**E201** elsewhere). Queues a call to a service action as a background job and goes on at once; the job runs after the answer is sent, as the same signed-in user, with up to 3 retries ([E139](/reference/errors#e139) when it is not a service action call). See [Background jobs](/reference/service#background-jobs-run-later).
+
 ## `send email`
 
 ```text
@@ -358,6 +366,10 @@ test "the api validates input"
 ```
 
 The path can include a query string (`request get "/api/orders?limit=5"`). The body is passed as parsed JSON, so the HTTP body size limit and JSON parsing do not apply.
+
+### `wait for jobs` and `run schedule`
+
+`wait for jobs` runs every job queued with `run ... later` (and the jobs those queue), retrying failures straight away; a job that still fails after 3 retries fails the test. `run schedule Reports` runs every `every` schedule of the service once; `run schedule Reports.cleanup` runs the schedule that runs `cleanup`. See [test](/reference/test#background-jobs-and-schedules).
 
 ### `screen`
 

@@ -400,6 +400,88 @@ page OrderBoard at "/orders"
 `;
 
 const programs = {
+  // Background jobs, schedules and route caching, as the test runner sees them.
+  'run ... later, every "..." and cache "..." in tests': `model Note
+  text: text, required
+
+store Notes holds Note
+
+service Mailer
+  uses Notes
+  action welcome(who: text)
+    Notes.add(Note(text: "hi {who}"))
+  action flaky(n: number)
+    let count = Notes.count()
+    if count < n
+      Notes.add(Note(text: "try"))
+      fail "not yet"
+    Notes.add(Note(text: "done"))
+
+service Reports
+  uses Notes
+  every "1 hour" run cleanup
+  every "day at 06:00"
+    Notes.add(Note(text: "daily"))
+  action cleanup()
+    Notes.add(Note(text: "clean"))
+
+service Signup
+  uses Mailer, Notes
+  action join(name: text) -> text
+    run Mailer.welcome(name) later
+    return name
+  action joinThenFail(name: text)
+    transaction
+      run Mailer.welcome(name) later
+      fail "no"
+  action all() -> list of Note
+    return Notes.all()
+  action enter(id: text)
+    sign in {id: id}
+
+api NoteApi at "/api/notes"
+  uses Signup
+  get list at "/" cache "30 seconds"
+    return Signup.all()
+  get mine at "/mine" for signed in cache "30 seconds"
+    return user.id
+  post join at "/join" with name: text
+    return Signup.join(name)
+  post enter at "/enter" with id: text
+    Signup.enter(id)
+
+test "a job runs after the call, and failed tries are retried"
+  Signup.join("ada")
+  expect Notes.count() is 0
+  wait for jobs
+  expect Notes.count() is 1
+  run Mailer.flaky(3) later
+  wait for jobs
+  expect Notes.all().last.text is "done"
+
+test "a job queued in a transaction that fails never runs"
+  expect Signup.joinThenFail("ada") fails with "no"
+  wait for jobs
+  expect Notes.count() is 0
+
+test "schedules run on demand in tests"
+  run schedule Reports.cleanup
+  expect Notes.count() is 1
+  run schedule Reports
+  expect Notes.count() is 3
+
+test "a cached route is cleared by any store change and kept per user"
+  let a = request get "/api/notes"
+  expect a.body.length is 0
+  Signup.join("x")
+  wait for jobs
+  let b = request get "/api/notes"
+  expect b.body.length is 1
+  request post "/api/notes/enter" with {id: "1"}
+  expect (request get "/api/notes/mine").body is "1"
+  request post "/api/notes/enter" with {id: "2"}
+  expect (request get "/api/notes/mine").body is "2"
+`,
   'store count() and list .count()': `${MODEL}
 service ItemService
   uses Items
@@ -1289,6 +1371,12 @@ test "given values are still checked"
 
 // Programs whose compile result must contain exactly these error/warning codes.
 const diagnostics = {
+  'E137: a schedule Cluub does not understand': ['E137', 'service A\n  every "sometimes"\n    log 1\n'],
+  'E137: a schedule naming an action that needs values': ['E137', 'service A\n  every "1 hour" run y\n  action y(n: number)\n    log n\n'],
+  'E138: cache on a post route': ['E138', 'api B at "/b"\n  post p at "/" cache "1 minute"\n    return 1\n'],
+  'W112: a cache time that is not a time': ['W112', 'api B at "/b"\n  get g at "/g" cache "soon"\n    return 1\n'],
+  'E139: run ... later on something that is not a service action': ['E139', 'model M\n  t: text\n\nstore Ms holds M\n\nservice A\n  uses Ms\n  action a()\n    run Ms.clear() later\n'],
+  'E120: wait for jobs outside a test': ['E120', 'service A\n  action a()\n    wait for jobs\n'],
   'E105: a state that uses a state declared below it': ['E105', 'page P at "/"\n  state a = b + 1\n  state b = 1\n  view\n    text "a={a}"\n'],
   'E117: api call inside a view': ['E117', `model T
   t: text
@@ -3873,6 +3961,162 @@ service SupportBot
     expect('incremental compiler: same result as compile(), unchanged files not parsed again', steps, [
       [['app.clb', 'models/item.clb', 'data/items.clb', 'ui/pages/home.clb'], true], [['ui/pages/home.clb'], true], [['ui/pages/home.clb'], true],
       [['ui/pages/home.clb'], true], [[], true], [['ui/pages/about.clb'], true]]);
+  }
+
+  // ---------- background jobs and route caching over HTTP ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const src = `model Note
+  text: text, required
+
+store Notes holds Note saved in "notes.json"
+
+service Work
+  uses Notes
+  action slow(text: text)
+    sleep(300)
+    Notes.add(Note(text: text))
+  action broken()
+    fail "the mail server is down"
+
+service NoteService
+  uses Notes, Work
+  action queue(text: text) -> text
+    run Work.slow(text) later
+    return "queued"
+  action breakIt() -> text
+    run Work.broken() later
+    return "queued"
+  action all() -> list of Note
+    return Notes.all()
+
+api NoteApi at "/api/notes"
+  uses NoteService
+  get list at "/" cache "1 minute"
+    return NoteService.all()
+  post queue at "/queue" with text: text
+    return NoteService.queue(text)
+  post broken at "/broken"
+    return NoteService.breakIt()
+`;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-jobs-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), 'x');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), 'CLUUB_JOB_RETRY_MS=5\nCLUUB_LOG=json\n');
+    const lines = [], log = console.log;
+    console.log = (x) => { lines.push(String(x)); };
+    const res = {};
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${srv.server.address().port}/api/notes`;
+    const post = (p, body) => httpFetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const a = await httpFetch(base);
+      res.first = [a.status, a.headers.get('cache-control'), !!a.headers.get('etag'), await a.json()];
+      res.notModified = (await httpFetch(base, { headers: { 'if-none-match': a.headers.get('etag') } })).status;
+      const t0 = Date.now();
+      res.queued = [await (await post('/queue', { text: 'a' })).json(), Date.now() - t0 < 250];
+      res.beforeJob = (await (await httpFetch(base)).json()).length;
+      await wait(450);
+      const after = await httpFetch(base);
+      res.afterJob = [(await after.json()).length, after.headers.get('etag') !== a.headers.get('etag')];
+      await post('/broken', {});
+      await wait(150);
+      const logged = lines.map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+      res.failure = [logged.filter((l) => l.msg === 'job retry' && l.where === 'job Work.broken').length, logged.filter((l) => l.msg === 'job failed' && l.where === 'job Work.broken' && l.level === 'error').length];
+      res.ready = (await (await httpFetch(`http://127.0.0.1:${srv.server.address().port}/ready`)).json()).jobs;
+      await post('/queue', { text: 'b' });
+      await srv.shutdown(5000);
+      res.drained = JSON.parse(fsm.readFileSync(pathm.join(dir, 'notes.json'), 'utf8')).map((n) => n.text);
+    } finally { console.log = log; await srv.close().catch(() => {}); fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { first: [200, 'private, max-age=0', true, []], notModified: 304, queued: ['queued', true], beforeJob: 0, afterJob: [1, true], failure: [3, 1], ready: 0, drained: ['a', 'b'] };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('jobs run after the answer, retry, log failures and finish before shutdown; cached routes send ETag and 304')
+      : bad('jobs run after the answer, retry, log failures and finish before shutdown; cached routes send ETag and 304', JSON.stringify(res));
+  }
+
+  // ---------- cluub start --workers 2: shared rate limits and live updates, one schedule runner, restarts ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process'), http = await import('node:http');
+    const src = `app Busy
+  rateLimit "5 per minute"
+
+service Pings
+  every "1 second"
+    log "tick {env.CLUUB_WORKER_ID}"
+  action ping() -> text
+    notify "pings"
+    return "ok"
+
+api PingApi at "/api/ping"
+  uses Pings
+  get one at "/"
+    return "pong"
+  post send at "/"
+    return Pings.ping()
+`;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-cluster-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), 'x');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+    fsm.writeFileSync(pathm.join(dir, '.env'), 'CLUUB_WORKER_HEADER=1\nCLUUB_TRUST_PROXY=1\n');
+    const node = new URL('../runtime/node.js', import.meta.url).href;
+    // A free port (port 0 means the app's default, 3000).
+    const free = await new Promise((r) => { const t = http.createServer().listen(0, () => { const p = t.address().port; t.close(() => r(p)); }); });
+    fsm.writeFileSync(pathm.join(dir, 'entry.mjs'), `import { runServer } from ${JSON.stringify(node)};
+const srv = await runServer({ root: ${JSON.stringify(dir)}, dist: ${JSON.stringify(dist)}, port: ${free}, workers: 2, quiet: true });
+if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () => srv.shutdown(2000).then(() => process.exit(0))); }
+`);
+    const child = cp.spawn(process.execPath, [pathm.join(dir, 'entry.mjs')], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } return null; };
+    const res = {};
+    try {
+      const port = Number((await until(() => /PORT (\d+)/.exec(out)))?.[1]);
+      if (!port) throw new Error(`the cluster did not start: ${out.slice(-800)}`);
+      // A new connection for each request, so the primary hands them to both workers in turn.
+      // get('/path', ip), or get('POST', ip) for POST /api/ping.
+      const get = (p, ip) => new Promise((resolve, reject) => {
+        const rq = http.request({ host: '127.0.0.1', port, path: p === 'POST' ? '/api/ping' : p, method: p === 'POST' ? 'POST' : 'GET', agent: false, headers: { 'x-forwarded-for': ip } }, (r) => { r.resume(); r.on('end', () => resolve({ status: r.statusCode, pid: r.headers['x-cluub-worker'] })); });
+        // A request the primary handed to a worker just as it was killed never gets an answer: give up on it.
+        rq.setTimeout(2000, () => rq.destroy(new Error('no answer')));
+        rq.on('error', reject); rq.end();
+      });
+      const limited = [];
+      for (let i = 0; i < 6; i++) limited.push(await get('/api/ping', '10.0.0.1'));
+      res.rate = [limited.map((x) => x.status).join(','), new Set(limited.map((x) => x.pid)).size];
+      // Live updates: four WebSockets spread over the workers all hear a notify made on one of them.
+      const sockets = await Promise.all([0, 1, 2, 3].map(() => new Promise((resolve, reject) => {
+        const rq = http.request({ host: '127.0.0.1', port, path: '/_cluub/live', agent: false, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', origin: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}` } });
+        rq.setTimeout(3000, () => rq.destroy(new Error('no upgrade')));
+        rq.on('response', (r) => reject(new Error(`live update refused: ${r.statusCode}`)));
+        rq.on('upgrade', (r, socket) => { rq.setTimeout(0); const s = { pid: r.headers['x-cluub-worker'], text: '' }; socket.on('data', (d) => { s.text += d.toString('latin1'); }); s.socket = socket; resolve(s); });
+        rq.on('error', reject); rq.end();
+      })));
+      await get('POST', '10.0.0.3');
+      await until(() => sockets.every((s) => s.text.includes('"changed":"pings"')), 3000);
+      res.live = [new Set(sockets.map((s) => s.pid)).size, sockets.every((s) => s.text.includes('"changed":"pings"'))];
+      for (const s of sockets) s.socket.destroy();
+      await until(() => (out.match(/tick/g) || []).length >= 2, 4000);
+      res.ticks = [...new Set(out.match(/tick \d+/g) || [])];
+      // A worker that dies is replaced.
+      const before = [...new Set(limited.map((x) => x.pid))];
+      process.kill(Number(before[0]), 'SIGKILL');
+      const fresh = await until(async () => { const r = await get('/health', '10.0.0.4').catch(() => null); return r && r.status === 200 && !before.includes(r.pid) ? r.pid : null; }, 6000);
+      res.replaced = !!fresh;
+    } finally {
+      child.kill('SIGTERM');
+      res.exit = await new Promise((r) => { const t = setTimeout(() => { child.kill('SIGKILL'); r('killed'); }, 8000); child.once('exit', (code) => { clearTimeout(t); r(code); }); });
+      fsm.rmSync(dir, { recursive: true, force: true });
+    }
+    const want = { rate: ['200,200,200,200,200,429', 2], live: [2, true], ticks: ['tick 1'], replaced: true, exit: 0 };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced')
+      : bad('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced', `${JSON.stringify(res)}\n${out.slice(-800)}`);
   }
 
   // ---------- cluub lsp: the language server, driven over stdio with real JSON-RPC messages ----------

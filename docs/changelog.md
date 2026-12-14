@@ -15,6 +15,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - `cluub test --mutate[=N] [--min-score X]`: mutation testing of service and api code; lists each change the tests don't notice with its file and line, and a mutation score.
 - `cluub lsp`, a language server for editors: inline errors for the whole project (with links to the error codes), completion, hover docs, go to definition, find references, project-wide rename, formatting, quick fixes and fix all (`source.fixAll.cluub`, for fix on save). See [Editors](/guide/editors).
 - A VS Code extension in `editors/vscode/` (no dependencies) that runs the project's `cluub lsp`, sets 2-space indentation for `.clb` files and allows breakpoints in them; `node editors/vscode/package.mjs` builds the `.vsix`.
+- `cluub start --workers N` (or `CLUUB_WORKERS`, `auto` for one per CPU core; also `node dist/start.mjs`) runs several worker processes on one port. Rate limits and live updates are shared through the primary process, schedules and the upload clean-up run in one worker, crashed workers are restarted, and `SIGTERM` drains them all. The server warns when memory or JSON-file stores would not be shared.
+- `run Service.action(args) later` queues a background job: it runs after the answer is sent, as the same user, with up to 3 retries; failures are logged, `/ready` and `/metrics` show the queue, and shutdown waits for running jobs. Tests run queued jobs with `wait for jobs`.
+- `every "1 hour" run cleanup` / `every "day at 06:00"` with a body: scheduled tasks in services (UTC, checked at compile time, E137), run in one process. Tests trigger them with `run schedule Reports`.
+- `cache "30 seconds"` on api `get` routes: answers kept per address and signed-in user until any store changes, with `ETag` and 304 replies (E138, W112).
 
 ### Fixed
 

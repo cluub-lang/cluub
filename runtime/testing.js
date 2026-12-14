@@ -1,7 +1,7 @@
 // Cluub test runner. Every test gets a fresh backend (empty in-memory stores,
 // fake AI or recorded AI replies, no network) and, when it renders a page, a headless frontend wired
 // straight to that backend. So UI tests are real full-stack tests.
-import { createBackendR, instantiate, clbLocation, runInContext, collect, saveUpload, createBus, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
+import { createBackendR, instantiate, clbLocation, runInContext, collect, saveUpload, createBus, createJobs, createBackend, CluubRuntimeError, ctxFromHeaders, __eq, __has, __oneOf, __t } from './core.js';
 import { createFrontend, h, textOf, findNode } from './client.js';
 import { makeR } from './core.js';
 
@@ -48,6 +48,9 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
     R.outbox.length = 0; // and an empty outbox
     R.clientFakes = new Map(); // and no faked client answers
     R.live = createBus(); // and no listeners left over from earlier tests
+    // Background jobs wait for `wait for jobs`, which runs them (retries straight away); the last failure fails the test.
+    let jobError = null;
+    R.jobs = createJobs({ manual: true, onError: (e, where) => { jobError ||= Object.assign(e, { where }); } });
     await backend.seedStores(); // seed blocks fill the fresh stores, as on a real start
     // The signed-in user for this test: set by `sign in` in the test itself, or by an api it calls.
     const session = { user: null };
@@ -71,6 +74,11 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
       dep: (name) => backend.get(name),
       oauth: (provider, profile) => backend.runOAuth(provider, profile, session),
       sentEmails: () => R.outbox.map((m) => ({ ...m })),
+      schedule: (service, action) => backend.runSchedule(service, action),
+      async waitForJobs() {
+        await R.jobs.drain();
+        if (jobError) { const e = jobError; jobError = null; throw new TestFailure(`A background job failed after 3 retries (${e.where}): ${e.message}`, clbLocation(e)); }
+      },
       fake: (client, route, mode, value) => { R.clientFakes.set(`${client}.${route}`, { mode, value, calls: [] }); },
       // sampleFile("cat.png"): a stored file to pass to services and apis.
       sampleFile: (name = 'sample.txt', text = `Sample file ${name}`) => saveUpload(R, { name, type: guessType(name), bytes: new TextEncoder().encode(String(text)) }, Infinity),

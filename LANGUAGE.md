@@ -136,6 +136,13 @@ service OrderService
     let customer = Customers.get(customerId)
     return Orders.add(Order(customerId: customer.id, total: total))
 ```
+Background jobs and schedules (server only; one process runs the schedules):
+```
+run Mailer.receipt(order) later      # returns at once; runs after the answer is sent, same user, 3 retries
+every "1 hour" run cleanup           # a service member: an action of this service, no values needed
+every "day at 06:00"                 # UTC; also "15 minutes", "2 days", "monday at 09:30"
+  Reports.sendDigest()
+```
 
 ### api (backend endpoints)
 ```
@@ -143,7 +150,7 @@ api OrderApi at "/api/orders"
   uses OrderService
   get list at "/"
     return OrderService.all()
-  get one at "/{id}"                 # {id} becomes a text parameter
+  get one at "/{id}" cache "30 seconds"   # {id} becomes a text parameter; cache: answer kept per user until a store changes
     return OrderService.get(id)
   post place at "/" with customerId: text, total: number
     return OrderService.place(customerId, total)
@@ -309,12 +316,15 @@ test "the api validates input"
   expect response.status is 400
 ```
 Every test gets fresh in-memory stores, a fake AI and no network.
+Jobs from `run ... later` wait until the test says `wait for jobs` (they run then, retries straight away);
+`run schedule Reports` (or `run schedule Reports.cleanup`) runs a service's `every` schedules once.
 `cluub test` also **generates** tests for every model rule, `require`, api route, page and button.
 
 ## 6. Statements
 `let x = value`, `x = value`, `return value`, `require cond, "message"` (fails with 400),
 `fail "message"` or `fail "message" status 404`, `if / else if / else`, `for x in list`,
-`while cond`, `try` … `catch problem` (problem.message, problem.status), `log value`, `go to "/path"`.
+`while cond`, `try` … `catch problem` (problem.message, problem.status), `log value`, `go to "/path"`,
+`run Service.action(args) later` (a background job, services and apis).
 
 ## 7. Expressions
 * Comparison: `is`, `is not`, `<`, `>`, `<=`, `>=`, `is greater than`, `is less than`, `is at least`,

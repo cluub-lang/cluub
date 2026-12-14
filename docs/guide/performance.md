@@ -99,11 +99,11 @@ Knowing what happens on each request and each click explains these numbers.
 
 ### Backend
 
-1. **One process, one event loop.** `cluub start` is a single Node `http` server. There is no clustering.
+1. **One process, one event loop.** `cluub start` is a single Node `http` server, unless you start several workers with `cluub start --workers N` (see [Deployment](/guide/deployment#several-processes-workers)).
 2. **Dispatch.** For each api request the dispatcher finds the matching route, validates every parameter against its declared type, gets the api's dependencies (created once and reused; file stores are loaded when the server starts), and calls the handler.
 3. **Stores hold everything in memory.** `Store.all()`, `find()`, `get()` and `where()` return **copies**: each record is rebuilt as a new model instance, which re-runs validation. That keeps callers from mutating stored data by accident, but it costs O(n) for `all()` and `where()`. `where()` copies every record, then filters.
 4. **File stores rewrite the whole file** on every `add`, `update`, `remove` and `clear`, with synchronous `writeFileSync` + `renameSync`.
-5. **Responses are `JSON.stringify`'d.** No compression, no ETag. Static files are streamed from disk with `cache-control: public, max-age=300`.
+5. **Responses are `JSON.stringify`'d.** No compression. Only routes with `cache "..."` send an ETag (and answer 304). Static files are streamed from disk with `cache-control: public, max-age=300`.
 
 ### Frontend
 
@@ -138,6 +138,19 @@ api TodoApi at "/api/todos"
 Use `Todos.count()` rather than `Todos.all().count`: `count()` reads the store's size directly, while `all()` copies every record first.
 
 **Keep the file store small, or move hot data to memory.** A store without `saved in` never touches the disk. For data that grows without limit (logs, chat history), clear or archive old records, or move the store to [SQLite, PostgreSQL, MySQL or MongoDB](/reference/store), where `where` and `list` (sorting and paging) run in the database and `index on` keeps them fast.
+
+**Cache costly reads.** `cache "1 minute"` on a `get` route keeps its answer per user until any store changes, so a dashboard that many people open runs its queries once:
+
+```cluub
+api StatsApi at "/api/stats"
+  uses StatsService
+  get summary at "/" cache "1 minute"
+    return StatsService.summary()
+```
+
+**Do slow work after answering.** `run Mailer.receipt(order) later` sends the answer first and runs the call in the background, with retries. Move work out of the request into `every "1 hour"` schedules when it doesn't need a visitor at all.
+
+**Use every core.** `cluub start --workers auto` runs one process per CPU core; use a database store (`saved in sqlite` or postgres) so they share data. See [Deployment](/guide/deployment#several-processes-workers).
 
 **Cache AI results.** An AI call takes seconds and costs money. Store the answer and check for it before you ask again.
 

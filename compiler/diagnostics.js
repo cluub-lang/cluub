@@ -107,6 +107,9 @@ export const CODES = {
   E134: 'Returned value does not match the declared type',
   E135: 'Value of the wrong type',
   E136: 'Operator used on the wrong type',
+  E137: 'Schedule is not valid',
+  E138: '`cache` on a route that is not an api `get`',
+  E139: '`run ... later` does not call a service action',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',
@@ -125,4 +128,5 @@ export const CODES = {
   W109: 'Deprecated syntax',
   W110: 'Comparison between unrelated types',
   W111: 'Value may be nothing',
+  W112: 'Cache time is not valid',
 };

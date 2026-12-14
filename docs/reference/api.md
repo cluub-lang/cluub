@@ -45,6 +45,7 @@ api Name at "/base/path"
 | `with p: type` | Extra parameters, read from the query string (`get`, `delete`) or the JSON body (`post`, `put`, `patch`). | No | none |
 | `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. | No | required |
 | `-> type` | Documents the response type. | No | none |
+| `cache "30 seconds"` | `get` routes: keeps the answer for that long, per address and signed-in user, until any store changes. See [Caching answers](#caching-answers-cache). | No | not cached |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |
 | `oauth google at "/google" [then go to "/path"]` | Sign-in with Google, GitHub, Microsoft or Okta (`oauth github`, `oauth microsoft`, `oauth okta`), or SAML single sign-on (`oauth saml`, see [SAML single sign-on](#saml-single-sign-on)). See [Sign-in with Google and GitHub](#sign-in-with-google-and-github). | No | none |
 
@@ -181,6 +182,17 @@ Only when every parameter is valid do the services get created and the body run.
 | A route matches the path but not the method | 405 | `POST is not allowed on /api/orders/1. Use GET or DELETE.` |
 
 Errors with status 500 or more are also printed on the server console. The Node server (`cluub dev`, `cluub start`) also answers 413 for bodies over 1 MB, 415 for a body that is not sent as `application/json`, and 400 `Request body must be valid JSON.` for broken JSON.
+
+### Caching answers: `cache`
+
+```cluub
+api ReportApi at "/api/reports"
+  uses ReportService
+  get summary at "/summary" for signed in cache "1 minute"
+    return ReportService.summary()
+```
+
+`cache "30 seconds"` (seconds, minutes or hours) on a `get` route keeps its JSON answer in the server's memory, separately for each address (path and query) and each signed-in user. Until the time runs out, the same request gets the kept answer without running the route body. **Any store change clears every cached answer** (and so does `notify`), also changes made by another worker with `--workers`, so an answer is never older than its data. Guards are still checked on every request. Only 200 answers are kept, at most 1,000 per server. The answer carries `Cache-Control: private, max-age=0` and an `ETag`; a browser that sends it back in `If-None-Match` gets `304 Not Modified` while the answer is unchanged. Caching a route that is not an api `get` is [E138](/reference/errors#e138); a time Cluub can't read is warning [W112](/reference/errors#w110) and the route is not cached. Cache routes whose answer is costly to work out and the same for many requests (a dashboard summary, a product list); don't cache routes that read the time or outside services, since only store changes clear the cache.
 
 ### Which requests reach the api
 

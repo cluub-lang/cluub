@@ -1,11 +1,13 @@
 // Node server runtime: one tiny HTTP server that serves the api and the frontend.
 // Zero dependencies: only node:http, node:fs and node:path.
 import http from 'node:http';
+import cluster from 'node:cluster';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -252,7 +254,9 @@ export function loadServerProgram(dist, R) {
   return { code, prog: instantiate(code, R, { name: pathToFileURL(file).href, map }) };
 }
 
-export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()), reload = null }) {
+// worker: this process is one of `cluub start --workers N` (see runServer): rate limits and live updates go
+// through the primary process. leader: this process runs the schedules and the upload clean-up (one per app).
+export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()), worker = false, leader = true, reload = null }) {
   const env = loadEnv(root);
   const settings = {};
   const R = createBackendR({ env, settings });
@@ -277,7 +281,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     R.authSecret = crypto.randomUUID() + crypto.randomUUID();
     if (!quiet) console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when the server restarts.${c('0')}`);
   } else if (usesAuth && R.authSecret.length < 32) throw new Error('CLUUB_SECRET is too short. Use at least 32 random characters.');
-  const rateLimit = parseLimit(settings.rateLimit), requestLimits = createLimiter();
+  // With workers, the counters live in the primary process, so a visitor's limit holds whichever worker answers.
+  const requestLimits = worker ? ipcLimiter() : createLimiter();
+  if (worker) { R.limits = requestLimits; shareLiveUpdates(R); }
+  const rateLimit = parseLimit(settings.rateLimit);
   // loginLimit: sign-in routes (they sign someone in or check a password) per visitor address; 10 a minute unless set.
   const loginLimit = parseLimit(settings.loginLimit) || { max: 10, ms: 60000 };
   const timeout = parseDuration(settings.timeout), cors = parseCors(settings.cors);
@@ -285,6 +292,17 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // Logs, metrics and traces (runtime/observe.js). In JSON log mode the coloured lines below are not printed.
   const obs = createObserver({ env, app: prog.app.name });
   const pretty = !quiet && !obs.json;
+  // Background jobs (`run ... later`): a failed try is retried after CLUUB_JOB_RETRY_MS (1 second), then
+  // twice that, and so on, 3 times; the last failure is logged like a request error.
+  const logJob = (level, e, where) => obs.log(level, { msg: level === 'error' ? 'job failed' : 'job retry', where, message: e.message, ...(clbLocation(e) ? { at: clbLocation(e) } : {}) })
+    || (!quiet && console.error(`${c(level === 'error' ? '31' : '33')}${level === 'error' ? '✗' : '!'} ${where}: ${e.message}${level === 'error' ? ' (gave up after 3 retries)' : ' (will retry)'}${c('0')}`));
+  R.jobs = createJobs({ retryMs: env.CLUUB_JOB_RETRY_MS !== undefined && Number(env.CLUUB_JOB_RETRY_MS) >= 0 ? Number(env.CLUUB_JOB_RETRY_MS) : 1000,
+    onRetry: (e, job) => logJob('warn', e, `job ${job.name}`), onError: (e, where) => logJob('error', e, where) });
+  // Memory and JSON-file stores live in each process: with several workers they would drift apart.
+  if (worker && leader && !quiet) {
+    const local = Object.entries(prog.stores).filter(([, s]) => !s.engine).map(([n, s]) => `${n} (${s.file ? 'JSON file' : 'memory'})`);
+    if (local.length) console.warn(`${c('33')}! These stores keep their data inside each worker, so workers won't see each other's changes: ${local.join(', ')}. Use \`saved in sqlite\`, postgres, mysql or mongo with --workers, or run one worker.${c('0')}`);
+  }
   for (const k of ['ask', 'stream']) { const f = R.ai[k]; R.ai[k] = (...a) => { obs.ai(); return f(...a); }; }
   const backend = createBackend(prog, R, {
     dev,
@@ -333,6 +351,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     return { ready: true };
   };
+  // CLUUB_WORKER_HEADER=1: every answer names the process that gave it (for checking a cluster; off by default).
+  const workerHeader = env.CLUUB_WORKER_HEADER === '1';
   const metricsToken = env.CLUUB_METRICS_TOKEN ? String(env.CLUUB_METRICS_TOKEN) : null;
   let inFlight = 0;
 
@@ -345,6 +365,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const p = (() => { try { return new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return '/'; } })();
       obs.finish(trace, { method: req.method, route: routeOf(p, req.method), status: res.statusCode });
     });
+    if (workerHeader) res.setHeader('x-cluub-worker', String(process.pid));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -412,7 +433,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         let p;
         try { p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return { status: 400, body: { error: { code: 'bad_url', message: 'The request address is not valid.' } } }; }
         if (!backend.routes.some((r) => r.method === 'GET' && !r.oauth && r.re.test(p)) && p !== ME_PATH) return { again: true };
-        const wait = rateLimit ? requestLimits.take(ip, rateLimit) : 0;
+        const wait = rateLimit ? await requestLimits.take(ip, rateLimit) : 0;
         if (wait) return { status: 429, body: { error: tooMany('Too many requests', wait).toJSON() } };
         const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto });
         if (r.stream || r.redirect || r.session !== undefined || r.cookies?.length) return { again: true };
@@ -425,7 +446,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     // Uploads: the raw file is the body; its name travels in x-file-name.
     if (cleanPath === UPLOAD_PATH && req.method === 'POST') {
-      const wait = rateLimit ? requestLimits.take(clientIp(req, trustProxy), rateLimit) : 0;
+      const wait = rateLimit ? await requestLimits.take(clientIp(req, trustProxy), rateLimit) : 0;
       if (wait) { res.setHeader('retry-after', String(wait)); send(res, 429, { error: tooMany('Too many requests', wait).toJSON() }); return; }
       const bytes = await readBody(req, maxUpload);
       if (!bytes) { tooLarge(req, res, `The file is larger than ${Math.round(maxUpload / 1024 / 1024 * 10) / 10} MB.`); return; }
@@ -465,7 +486,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const ip = clientIp(req, trustProxy);
       // rateLimit: api requests per visitor address. loginLimit: sign-in routes, counted on their own.
       const login = backend.routes.some((r) => (r.login || r.oauth === 'start') && r.method === req.method && r.re.test(cleanPath));
-      const wait = (rateLimit ? requestLimits.take(ip, rateLimit) : 0) || (login ? requestLimits.take(`login:${ip}`, loginLimit) : 0);
+      const wait = (rateLimit ? await requestLimits.take(ip, rateLimit) : 0) || (login ? await requestLimits.take(`login:${ip}`, loginLimit) : 0);
       if (wait) {
         res.setHeader('retry-after', String(wait));
         send(res, 429, { error: tooMany(login ? 'Too many sign-in attempts' : 'Too many requests', wait).toJSON() });
@@ -507,6 +528,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
       } else if (r.text !== undefined) {
         res.writeHead(r.status, { 'content-type': r.contentType || 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(r.text);
+      // A cached route (`cache "30 seconds"`): the browser checks back with If-None-Match and gets 304 when unchanged.
+      } else if (r.etag) {
+        res.setHeader('cache-control', 'private, max-age=0'); res.setHeader('etag', r.etag);
+        if (String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim().replace(/^W\//, '')).includes(r.etag)) { res.writeHead(304); res.end(); }
+        else send(res, r.status, r.body);
       } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
       else send(res, r.status, r.body);
       if (pretty) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
@@ -520,7 +546,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     // Readiness: 503 while a database is unreachable or the server is shutting down (Kubernetes readinessProbe).
     if (cleanPath === '/ready' && (req.method === 'GET' || req.method === 'HEAD')) {
       const r = await readiness();
-      send(res, r.ready ? 200 : 503, r.ready ? { status: 'ready' } : { status: 'not ready', reason: r.reason });
+      send(res, r.ready ? 200 : 503, r.ready ? { status: 'ready', jobs: R.jobs.size } : { status: 'not ready', reason: r.reason, jobs: R.jobs.size });
       return;
     }
     // Prometheus metrics, only with CLUUB_METRICS_TOKEN set and sent as a bearer token.
@@ -535,6 +561,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         cluub_process_heap_used_bytes: ['JavaScript heap in use.', 'gauge', mem.heapUsed],
         cluub_http_in_flight_requests: ['Requests being answered now.', 'gauge', inFlight - 1],
         cluub_live_connections: ['Open live-update WebSockets.', 'gauge', live.size],
+        cluub_jobs_queued: ['Background jobs queued, running or waiting to retry.', 'gauge', R.jobs.size],
       }));
       return;
     }
@@ -564,13 +591,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   server.on('upgrade', (req, socket) => {
     const url = (req.url || '').split('?')[0];
     if (url !== '/_cluub/live') { socket.destroy(); return; }
-    acceptLive(req, socket, live);
+    acceptLive(req, socket, live, workerHeader ? `x-cluub-worker: ${process.pid}\r\n` : '');
   });
   // Uploads that no saved item uses a day later are deleted: at start, then every 6 hours.
   const sweep = () => R.files.sweep?.(Date.now() - 864e5).then((n) => { if (n && pretty) console.log(`${c('2')}Deleted ${n} uploaded file${n === 1 ? '' : 's'} that nothing saved.${c('0')}`); }, (e) => console.error(`${c('31')}✗ cleaning up uploads: ${e.message}${c('0')}`));
-  const sweeper = prog.app.files ? setInterval(sweep, 6 * 3600e3) : null;
+  // With workers, only the leader cleans up and runs the schedules (`every "1 hour"` in services).
+  const sweeper = prog.app.files && leader ? setInterval(sweep, 6 * 3600e3) : null;
   sweeper?.unref?.();
-  if (prog.app.files) setTimeout(sweep, 5000).unref?.();
+  if (prog.app.files && leader) setTimeout(sweep, 5000).unref?.();
+  const stopSchedules = leader ? startSchedules(prog, backend, { onError: (e, where) => logJob('error', e, where) }) : () => {};
   const heartbeat = setInterval(() => { for (const s of live) { if (s.missed++ >= 2) { s.destroy(); live.delete(s); } else s.write(wsFrame('', 0x9)); } }, 30000);
   heartbeat.unref?.();
 
@@ -587,14 +616,17 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     async shutdown(wait = 10000) {
       draining = true;
       server.close();
+      stopSchedules();
       const until = Date.now() + wait;
       while (inFlight > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      // Background jobs get the rest of the time to finish (they can't be stopped part-way).
+      await R.jobs.idle(Math.max(0, until - Date.now()));
       await this.close();
     },
     close() {
       obs.flush();
       for (const cl of reloadClients) cl.end();
-      clearInterval(heartbeat); clearInterval(sweeper); stopLive();
+      clearInterval(heartbeat); clearInterval(sweeper); stopLive(); stopSchedules();
       for (const s of live) s.destroy();
       server.closeAllConnections?.();
       return new Promise((r) => server.close(r)).then(closePostgres);
@@ -616,6 +648,105 @@ async function sendStream(res, stream, onError) {
   res.end();
 }
 
+// ---------- several processes (`cluub start --workers N`) ----------
+// The primary process forks N workers that share the port. It keeps what must be shared: the rate-limit
+// counters (rateLimit, loginLimit, aiLimit, aiBudget) and the live-update fan-out. One worker, the leader,
+// runs the schedules and the upload clean-up. Memory, JSON-file and SAML replay data stay in each worker.
+export function workerCount(v) {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (s === 'auto') return Math.max(1, os.availableParallelism?.() || os.cpus().length || 1);
+  const n = Number(s);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, 256) : 1;
+}
+// A limiter whose counters live in the primary: take() sends the key and limit, and waits for the answer.
+function ipcLimiter() {
+  const waiting = new Map();
+  let next = 0;
+  process.on('message', (m) => { if (m?.cluub === 'took' && waiting.has(m.id)) { waiting.get(m.id)(m.wait); waiting.delete(m.id); } });
+  return {
+    take(key, limit) {
+      const id = ++next;
+      return new Promise((resolve) => { waiting.set(id, resolve); process.send({ cluub: 'take', id, key, limit }); });
+    },
+    clear() {},
+  };
+}
+// A store change or `notify` in one worker reaches the pages connected to every worker.
+function shareLiveUpdates(R) {
+  const local = R.live.publish.bind(R.live);
+  R.live.publish = (name) => { local(name); process.send({ cluub: 'live', name }); };
+  process.on('message', (m) => { if (m?.cluub === 'live') local(m.name); });
+}
+
+// Runs the app as one process, or, with workers > 1, as a primary and that many workers. In a worker
+// (forked by the primary) it starts that worker's server. Returns { port, shutdown(wait) }.
+export async function runServer({ root, dist, port, workers, quiet = false, log = console.log }) {
+  if (cluster.isWorker && process.env.CLUUB_CLUSTER === '1') {
+    const srv = await startServer({ root, dist, port, quiet: quiet || process.env.CLUUB_LEADER !== '1', worker: true, leader: process.env.CLUUB_LEADER === '1' });
+    process.on('message', (m) => { if (m?.cluub === 'shutdown') srv.shutdown(m.wait).then(() => process.exit(0), () => process.exit(1)); });
+    // The primary handles SIGTERM and SIGINT and tells each worker; a worker ignores them itself.
+    for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {});
+    process.send({ cluub: 'ready', port: srv.port });
+    return Object.assign(srv, { worker: true });
+  }
+  const n = workerCount(workers ?? process.env.CLUUB_WORKERS);
+  if (n <= 1) return startServer({ root, dist, port, quiet });
+  return startCluster({ n, quiet, log });
+}
+
+function startCluster({ n, quiet, log }) {
+  const limits = createLimiter();
+  const slots = new Array(n).fill(null); // slot -> worker; slot 0 is the leader
+  const crashes = new Array(n).fill(0);
+  let stopping = false;
+  const say = (m) => { if (!quiet) log(m); };
+  const fork = (i) => {
+    const w = cluster.fork({ CLUUB_CLUSTER: '1', CLUUB_LEADER: i === 0 ? '1' : '0', CLUUB_WORKER_ID: String(i + 1) });
+    w.slot = i; w.started = Date.now();
+    slots[i] = w;
+    w.on('message', (m) => {
+      if (m?.cluub === 'take') w.send({ cluub: 'took', id: m.id, wait: limits.take(String(m.key), m.limit) });
+      else if (m?.cluub === 'live') { for (const o of slots) if (o && o !== w && o.isConnected()) o.send({ cluub: 'live', name: m.name }); }
+      else if (m?.cluub === 'ready') w.emit('cluub-ready', m.port);
+    });
+    w.on('exit', (code, signal) => {
+      if (slots[i] === w) slots[i] = null;
+      if (stopping) return;
+      // A worker that ran for a minute starts over at the shortest wait; one that keeps crashing waits longer.
+      crashes[i] = Date.now() - w.started > 60000 ? 1 : crashes[i] + 1;
+      const wait = Math.min(30000, 250 * 2 ** (crashes[i] - 1));
+      say(`${c('31')}✗ Worker ${i + 1} stopped (${signal || `code ${code}`}); starting a new one in ${wait} ms.${c('0')}`);
+      setTimeout(() => { if (!stopping) fork(i); }, wait).unref?.();
+    });
+    return w;
+  };
+  return new Promise((resolve, reject) => {
+    let ready = 0, firstPort = null;
+    for (let i = 0; i < n; i++) {
+      const w = fork(i);
+      w.once('cluub-ready', (p) => {
+        firstPort ??= p;
+        if (++ready < n) return;
+        say(`${c('2')}${n} workers (process ids ${slots.map((x) => x?.process.pid).join(', ')})${c('0')}`);
+        resolve({
+          port: firstPort, workers: n,
+          // SIGTERM: every worker drains through its own shutdown(); the primary exits when they are gone.
+          async shutdown(wait = 10000) {
+            stopping = true;
+            const live = slots.filter((x) => x && x.isConnected());
+            await Promise.all(live.map((x) => new Promise((r) => {
+              x.once('exit', r);
+              try { x.send({ cluub: 'shutdown', wait }); } catch { r(); }
+              setTimeout(() => { x.process.kill('SIGKILL'); r(); }, wait + 5000).unref?.();
+            })));
+          },
+        });
+      });
+      w.once('exit', (code) => { if (ready < n && !stopping) { stopping = true; for (const o of slots) o?.process.kill(); } if (ready < n) reject(new Error(`A worker stopped while starting (code ${code}). Run without --workers to see the error.`)); });
+    }
+  });
+}
+
 // ---------- WebSocket (RFC 6455), only what live updates need: text frames out, ping/pong, close ----------
 export function wsFrame(text, opcode = 0x1) {
   const body = Buffer.from(text, 'utf8');
@@ -624,7 +755,7 @@ export function wsFrame(text, opcode = 0x1) {
       : Buffer.concat([Buffer.from([0x80 | opcode, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(body.length)); return b; })()]);
   return Buffer.concat([head, body]);
 }
-function acceptLive(req, socket, live) {
+function acceptLive(req, socket, live, extra = '') {
   const key = req.headers['sec-websocket-key'];
   if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
   // Only pages of this site may listen (a browser always sends Origin with a WebSocket).
@@ -632,7 +763,7 @@ function acceptLive(req, socket, live) {
   try { sameSite = new URL(req.headers.origin).host === req.headers.host; } catch { /* no or bad Origin */ }
   if (!sameSite) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
   const accept = nodeCrypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${extra}\r\n`);
   socket.setNoDelay(true);
   socket.missed = 0;
   live.add(socket);

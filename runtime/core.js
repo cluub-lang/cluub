@@ -204,7 +204,8 @@ export function parseLimit(v) {
   return m && Number(m[1]) > 0 ? { max: Number(m[1]), ms: PER[m[2].toLowerCase()] } : null;
 }
 // Fixed-window counters kept in memory (one server process). take() returns 0 when allowed,
-// otherwise the seconds until the window resets.
+// otherwise the seconds until the window resets. With `cluub start --workers N` the server swaps in a
+// limiter whose take() returns a promise (the counters live in the primary process), so callers await it.
 export function createLimiter(now = () => Date.now()) {
   const hits = new Map();
   return {
@@ -586,12 +587,134 @@ export function upgradeRows(rows, ups, from, M) {
 }
 
 // ---------- live updates ----------
+// `seq` counts the changes, so a cached route answer (`cache "30 seconds"`) knows when it is out of date.
 export function createBus() {
   const subs = new Set();
   return {
+    seq: 0,
     subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
-    publish(name) { for (const cb of subs) { try { cb(name); } catch { /* a listener's problem stays its own */ } } },
+    publish(name) { this.seq++; for (const cb of subs) { try { cb(name); } catch { /* a listener's problem stays its own */ } } },
   };
+}
+
+// ---------- background jobs (`run Service.action(args) later`) ----------
+// A job is a service action call that runs after the current request has been answered, as the same
+// signed-in user. A job that fails is tried again up to `retries` times, waiting retryMs, then twice
+// that, and so on; the last failure goes to onError. `manual` (tests): jobs wait for drain().
+export function createJobs({ onError = null, onRetry = null, retryMs = 1000, retries = 3, manual = false } = {}) {
+  const queue = [];
+  let running = 0, waiting = 0;
+  const idle = new Set();
+  const settle = () => { if (!queue.length && !running && !waiting) for (const r of [...idle]) { idle.delete(r); r(); } };
+  const attempt = async (job) => {
+    running++;
+    let failed = null;
+    // A fresh context per try: the user who queued the job, no transaction, no session change.
+    try { await ctxProvider.run({ user: job.ctx.user ?? null, ip: job.ctx.ip, aiKey: job.ctx.aiKey, host: job.ctx.host, proto: job.ctx.proto, job: job.name }, () => job.run()); }
+    catch (e) { failed = e; } finally { running--; }
+    if (failed) {
+      job.tries++;
+      if (job.tries <= retries) {
+        onRetry?.(failed, job);
+        if (manual) return attempt(job);
+        waiting++;
+        const t = setTimeout(() => { waiting--; attempt(job); }, retryMs * 2 ** (job.tries - 1));
+        t.unref?.();
+      } else onError?.(failed, `job ${job.name}`, job);
+    }
+    if (!manual) pump();
+    settle();
+  };
+  let scheduled = false;
+  const pump = () => {
+    // A few at a time, so a burst of jobs can't crowd out the requests.
+    while (queue.length && running < 4) attempt(queue.shift());
+  };
+  return {
+    add(job) {
+      queue.push({ tries: 0, ...job });
+      if (manual || scheduled) return;
+      scheduled = true;
+      setTimeout(() => { scheduled = false; pump(); }, 0);
+    },
+    get size() { return queue.length + running + waiting; },
+    // Tests (`wait for jobs`): run everything queued, including the jobs those jobs queue, and retries.
+    async drain() { while (queue.length) await attempt(queue.shift()); },
+    // Shutdown: resolves once nothing is queued, running or waiting for a retry, or after `ms`.
+    idle(ms = Infinity) {
+      if (!this.size) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const done = () => { clearTimeout(t); resolve(true); };
+        const t = Number.isFinite(ms) ? setTimeout(() => { idle.delete(done); resolve(false); }, ms) : null;
+        idle.add(done);
+      });
+    },
+    clear() { queue.length = 0; },
+  };
+}
+
+// ---------- scheduled tasks (`every "1 hour"` in a service) ----------
+// "30 seconds", "15 minutes", "1 hour", "2 days" -> {ms}; "day at 06:00", "monday at 09:30" -> {at, day}
+// (UTC; day null for every day, 0-6 from Sunday). Anything else -> null. The compiler checks the same text.
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+export function parseSchedule(text) {
+  const t = String(text ?? '').trim().toLowerCase();
+  let m = /^(\d+)\s*(seconds?|minutes?|hours?|days?)$/.exec(t) || /^(an?|one)?\s*(second|minute|hour|day)$/.exec(t);
+  if (m) {
+    const n = /^\d+$/.test(m[1] || '') ? Number(m[1]) : 1;
+    const ms = n * { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2][0]];
+    return n > 0 && ms >= 1000 ? { ms } : null;
+  }
+  m = /^(day|\w+day) at ([01]?\d|2[0-3]):([0-5]\d)$/.exec(t);
+  if (m && (m[1] === 'day' || DAYS.includes(m[1]))) return { at: Number(m[2]) * 60 + Number(m[3]), day: m[1] === 'day' ? null : DAYS.indexOf(m[1]) };
+  return null;
+}
+// The next time a schedule is due after `from` (milliseconds).
+export function nextRun(s, from) {
+  if (s.ms) return from + s.ms;
+  const d = new Date(from);
+  const base = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + s.at * 6e4;
+  for (let i = 0; i <= 7; i++) {
+    const t = base + i * 864e5;
+    if (t > from && (s.day === null || new Date(t).getUTCDay() === s.day)) return t;
+  }
+  return from + 864e5;
+}
+// Starts every service's schedules; returns stop(). A run that is still going when the next one is due
+// is skipped. Each run has no signed-in user.
+export function startSchedules(prog, backend, { onError, now = () => Date.now() } = {}) {
+  const slots = [];
+  let stopped = false;
+  for (const [name, S] of Object.entries(prog.services)) for (const sc of S.schedules || []) {
+    const when = parseSchedule(sc.every);
+    if (!when) continue;
+    let busy = false;
+    const slot = { t: null };
+    slots.push(slot);
+    const plan = () => {
+      if (stopped) return;
+      const wait = Math.min(nextRun(when, now()) - now(), 2 ** 31 - 1);
+      slot.t = setTimeout(async () => {
+        if (!busy) {
+          busy = true;
+          try { await ctxProvider.run({ user: null }, () => backend.get(name)[sc.method]()); }
+          catch (e) { onError?.(e, `${name} every "${sc.every}"`); }
+          finally { busy = false; }
+        }
+        plan();
+      }, Math.max(0, wait));
+      slot.t.unref?.();
+    };
+    plan();
+  }
+  return () => { stopped = true; for (const sl of slots) clearTimeout(sl.t); };
+}
+
+// A short, stable tag for a JSON answer (ETag of cached routes). FNV-1a, 32 bits, plus the length.
+export function etagOf(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `"${(h >>> 0).toString(36)}-${text.length.toString(36)}"`;
 }
 
 // ---------- transactions (`transaction` blocks) ----------
@@ -611,7 +734,7 @@ class Gate {
 }
 export const localGate = new Gate();
 export class Transaction {
-  constructor() { this.parts = new Map(); this.after = new Set(); }
+  constructor() { this.parts = new Map(); this.after = new Set(); this.jobs = []; }
   // One part per resource (the local lock, a SQLite file, a PostgreSQL connection), begun on first use.
   async part(key, begin) {
     if (!this.parts.has(key)) this.parts.set(key, await begin());
@@ -970,7 +1093,23 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     .sort((a, b) => a.path.split('/').length - b.path.split('/').length || score(a.path).localeCompare(score(b.path)));
 
   const privateFiles = () => String(prog.app?.settings?.files || '').toLowerCase() === 'private';
+  // `cache "30 seconds"` on a get route: answers per address (path and query) and signed-in user, kept
+  // until the time runs out or any store changes (R.live.seq moves; with workers, a change on any of them).
+  const cache = new Map();
+  const cached = (key) => {
+    const c = cache.get(key);
+    if (c && c.until > Date.now() && c.bus === R.live && c.seq === R.live.seq) return c;
+    if (c) cache.delete(key);
+    return null;
+  };
+  // Jobs queued while answering a request start once the answer has been handed to the server.
   async function dispatch(method, rawUrl, body, ctx = null) {
+    if (!ctx) return answer(method, rawUrl, body, ctx);
+    const held = ctx.heldJobs = [];
+    try { return await answer(method, rawUrl, body, ctx); }
+    finally { ctx.heldJobs = null; for (const j of held) R.jobs.add(j); }
+  }
+  async function answer(method, rawUrl, body, ctx) {
     const url = new URL(rawUrl, 'http://cluub.local');
     const path = url.pathname.replace(/\/+$/, '') || '/';
     // An upload: {name, type, bytes}, from the server (raw request body) or the test runner.
@@ -999,6 +1138,10 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         if (ctx && ctx.user === undefined) ctx.user = await verifySession(ctx.session, R.authSecret);
         checkGuard(r.api.guard, ctx?.user || null);
         checkGuard(r.guard, ctx?.user || null);
+        const key = r.cache && method === 'GET' ? `${ctx?.user?.id ?? ''}\u0000${url.pathname}${url.search}` : null;
+        const hit = key && cached(key);
+        if (hit) return { status: 200, body: JSON.parse(hit.text), etag: hit.etag, cached: true };
+        const seq = R.live.seq, bus = R.live;
         const args = {};
         for (const p of r.params) {
           let raw = p.from === 'path' ? decodeURIComponent(m.groups[p.name]) : p.from === 'query' ? url.searchParams.get(p.name) : body?.[p.name];
@@ -1016,6 +1159,15 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         if (out.body && privateFiles()) await signFiles(out.body, R.authSecret, ctx?.user?.id);
         // `sign in` / `sign out` ran: hand the new cookie value (or null to clear it) to the server.
         if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
+        // Kept only when nothing changed while it was made, so an answer is never older than its store.
+        else if (key && out.status === 200 && !out.stream) {
+          const text = JSON.stringify(out.body);
+          out.etag = etagOf(text);
+          if (bus === R.live && seq === R.live.seq) {
+            if (cache.size >= 1000) cache.delete(cache.keys().next().value);
+            cache.set(key, { text, etag: out.etag, until: Date.now() + r.cache, bus, seq });
+          }
+        }
         return out;
       } catch (e) {
         return errorResponse(e, `${r.api.name}.${r.name}`, dev, onError);
@@ -1082,7 +1234,14 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     await ctxProvider.run(ctx, () => r.handler(d, { profile: p }));
   }
 
-  return { get, dispatch, routes, runOAuth, seedStores };
+  // Tests: `run schedule Reports` (every schedule of the service) or `run schedule Reports.cleanup`.
+  async function runSchedule(service, method = null) {
+    const list = (prog.services[service]?.schedules || []).filter((sc) => !method || sc.method === method);
+    if (!list.length) throw new CluubRuntimeError(`${service} has no schedule${method ? ` that runs ${method}` : ''}.`);
+    for (const sc of list) await ctxProvider.run({ user: null }, () => get(service)[sc.method]());
+  }
+
+  return { get, dispatch, routes, runOAuth, seedStores, runSchedule, clearCache: () => cache.clear() };
 }
 
 export function errorResponse(e, where, dev, onError) {
@@ -1115,30 +1274,34 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   })) });
   // aiLimit: AI calls per signed-in user (or per visitor address); aiBudget: AI calls for the whole
   // app, not counting calls paid with the end user's own key.
-  const limits = createLimiter();
-  R.limits = limits;
-  const allowAI = () => {
+  // R.limits may be replaced by the server (shared counters with --workers); take() may then be async.
+  R.limits = createLimiter();
+  const allowAI = async () => {
+    const limits = R.limits;
     const ctx = requestContext();
     const per = parseLimit(settings.aiLimit), budget = parseLimit(settings.aiBudget);
     if (per) {
       const who = ctx?.user ? `user:${ctx.user.id}` : `ip:${ctx?.ip || 'local'}`;
-      const wait = limits.take(`ai:${who}`, per);
+      const wait = await limits.take(`ai:${who}`, per);
       if (wait) throw tooMany("You've reached the limit of AI requests", wait);
     }
     if (budget && !(ctx?.aiKey && ['user', 'either'].includes(settings.aiKeys))) {
-      const wait = limits.take('ai:app', budget);
+      const wait = await limits.take('ai:app', budget);
       if (wait) throw tooMany('This app has reached its limit of AI requests', wait);
     }
   };
-  R.ai = { ask: (p, o) => { allowAI(); return ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models); } };
+  R.ai = { ask: async (p, o) => { await allowAI(); return ai.ask(p, o?.tools ? { ...o, tools: o.tools.map(checked) } : o, R.models); } };
   // `stream ai ... then save`: once every piece was sent, run the action with the full reply, as the
   // same signed-in user. A reply that fails or is cut off part-way is not saved.
   R.ai.stream = (p, o) => {
-    allowAI();
-    const s = ai.stream(p, o);
-    if (!o?.done) return s;
     const ctx = requestContext();
+    // The limit is checked when the first piece is asked for, so a refusal is still a normal JSON error.
+    const allowed = allowAI();
+    allowed.catch(() => {});
+    const s = ai.stream(p, o);
     return { cluubStream: true, async *[Symbol.asyncIterator]() {
+      await allowed;
+      if (!o?.done) { yield* s; return; }
       let full = '';
       for await (const piece of s) { full += piece; yield piece; }
       await (ctx ? ctxProvider.run(ctx, () => o.done(full)) : o.done(full));
@@ -1155,6 +1318,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
         const out = await fn();
         for (const p of tx.parts.values()) await p.commit?.();
         for (const name of tx.after) R.live.publish(name); // pages hear about changes once they are saved
+        for (const job of tx.jobs) R.queueJob(job); // and jobs queued inside run only once it is saved
         return out;
       } catch (e) {
         for (const p of [...tx.parts.values()].reverse()) await p.rollback?.().catch(() => {});
@@ -1177,6 +1341,15 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   // Live updates: store changes and `notify "x"` reach pages with `when "x" changes`. Only the name travels.
   R.live = createBus();
   R.notify = (name) => { const tx = requestContext()?.tx; if (tx) tx.after.add(String(name)); else R.live.publish(String(name)); };
+  // `run Service.action(args) later`: inside a transaction the job waits for the commit (and is dropped on
+  // rollback); during a request it waits until the answer is sent. The server sets R.jobs with its logger.
+  R.jobs = createJobs();
+  R.queueJob = (job) => { const ctx = requestContext(); if (ctx?.heldJobs) ctx.heldJobs.push(job); else R.jobs.add(job); };
+  R.later = (name, target, method, args) => {
+    const ctx = requestContext();
+    const job = { name, run: () => target[method](...args), ctx: { user: ctx?.user ?? null, ip: ctx?.ip, aiKey: ctx?.aiKey, host: ctx?.host, proto: ctx?.proto } };
+    if (ctx?.tx) ctx.tx.jobs.push(job); else R.queueJob(job);
+  };
   R.outbox = [];
   R.mailer = async (m) => { R.outbox.push(m); };
   R.email = async ({ to, subject, text }) => {
