@@ -1290,6 +1290,92 @@ api A at "/api/a"
 `],
 };
 
+// Static types (compiler/types.js): a model prefix shared by the cases below.
+const TYPED = `model Customer
+  name: text, required
+  home: Address?
+model Address
+  city: text
+model Order
+  total: number
+  note: text?
+  customer: Customer
+  lines: list of Line
+  status: text = "open", one of ["open", "paid"]
+model Line
+  qty: number
+store Orders holds Order
+`;
+const svc = (body, ret = 'number') => `${TYPED}service S\n  uses Orders\n  action a(id: text, t: text, n: number?) -> ${ret}\n${body.replace(/^/gm, '    ')}\n`;
+Object.assign(diagnostics, {
+  'E109: a misspelled field of a store result': ['E109', svc('let o = Orders.get(id)\nreturn o.totl'), 'Did you mean "total"?'],
+  'E109: a field inside a lambda over a store': ['E109', svc('return Orders.where(o => o.totl > 1).count')],
+  'E109: a field through .first and a nested model': ['E109', svc('let o = Orders.all().first\nrequire o is not nothing, "none"\nreturn o.customer.nam.count')],
+  'E109: a field of a loop variable over a list field': ['E109', svc('let sum = 0\nfor o in Orders.all()\n  for l in o.lines\n    sum = sum + l.qtty\nreturn sum')],
+  'E109: a field of a typed AI answer': ['E109', svc('let c = ask ai "x" -> Order\nreturn c.totl')],
+  'E109: a field in a page view': ['E109', `${TYPED}page P at "/"\n  state o = Order(total: 1)\n  view\n    text "{o.totl}"\n`],
+  'E109: a field of an api result in a page': ['E109', `${TYPED}service S\n  uses Orders\n  action all() -> list of Order\n    return Orders.all()\napi A at "/api"\n  uses S\n  get list at "/"\n    return S.all()\npage P at "/"\n  uses A\n  action go()\n    let xs = A.list()\n    let big = xs.where(o => o.totl > 1)\n  view\n    button "Go", on click go\n`],
+  'E131: returns a number from -> text': ['E131', svc('return 5', 'text')],
+  'E131: returns another model': ['E131', svc('return Orders.get(id)', 'Customer')],
+  'E131: returns a list from -> Model': ['E131', svc('return Orders.all()', 'Order')],
+  'E131: a path without return': ['E131', svc('if t is "x"\n  return 1')],
+  'E131: a route returns the wrong type': ['E131', `${TYPED}api A at "/api"\n  get one at "/" -> number\n    return "x"\n`],
+  'E132: state assigned another type': ['E132', 'page P at "/"\n  state n = 0\n  action go()\n    n = "x"\n  view\n    button "{n}", on click go\n'],
+  'E132: typed state starts with another type': ['E132', 'page P at "/"\n  state n: number = "x"\n  view\n    text "{n}"\n'],
+  'E132: component property of the wrong type': ['E132', 'component Card\n  takes count: number\n  view\n    text "{count}"\npage P at "/"\n  view\n    Card count: "x"\n'],
+  'E132: action argument of the wrong type': ['E132', `${TYPED}service S\n  action b(x: number) -> number\n    return x\n  action a() -> number\n    return b("two")\n`],
+  'E132: model field assigned the wrong type': ['E132', svc('let o = Orders.get(id)\no.total = "x"\nreturn 1')],
+  'E133: arithmetic on text': ['E133', svc('return t * 2')],
+  'E133: has on a number': ['E133', svc('return 3 has 2', 'bool')],
+  'W110: is between text and number': ['W110', svc('return t is 2', 'bool')],
+  'W110: is between two models': ['W110', svc('return Orders.get(id) is Orders.get(t).customer', 'bool')],
+  'W111: a field of Store.find without a check': ['W111', svc('let o = Orders.find(id)\nreturn o.total'), 'is not nothing'],
+  'W111: a field of an optional field': ['W111', svc('let o = Orders.get(id)\nreturn o.customer.home.city', 'text')],
+  'W111: arithmetic with an optional number': ['W111', svc('return n * 2')],
+  'W111: a method on an optional text': ['W111', svc('let o = Orders.get(id)\nreturn o.note.upper()', 'text')],
+  'W111: an optional value passed to a required parameter': ['W111', `${TYPED}service S\n  uses Orders\n  action b(o: Order) -> number\n    return o.total\n  action a(id: text) -> number\n    return b(Orders.find(id))\n`],
+  'W111: user without a check': ['W111', 'service S\n  action a() -> text\n    return user.id\n'],
+  'W111: .first used directly': ['W111', svc('return Orders.all().first.total')],
+});
+
+// Valid patterns the type checker must accept without any type diagnostic.
+const typeClean = {
+  'narrowing: if x is not nothing': svc('let o = Orders.find(id)\nif o is not nothing\n  return o.total\nreturn 0'),
+  'narrowing: if x is nothing then fail': svc('let o = Orders.find(id)\nif o is nothing\n  fail "Not found"\nreturn o.total'),
+  'narrowing: if not x then return': svc('let o = Orders.find(id)\nif not o\n  return 0\nreturn o.total'),
+  'narrowing: require': svc('let o = Orders.find(id)\nrequire o is not nothing, "Not found"\nreturn o.total + o.customer.name.count'),
+  'narrowing: require ... and': svc('let o = Orders.where(x => x.status is t).first\nrequire o is not nothing and o.total > 0, "None"\nreturn o.total'),
+  'narrowing: x is not nothing and x.field': svc('let o = Orders.find(id)\nreturn o is not nothing and o.total > 3', 'bool'),
+  'narrowing: else branch of is nothing': svc('let o = Orders.find(id)\nif o is nothing\n  return 0\nelse\n  return o.total'),
+  'narrowing: nested optional fields': svc('let o = Orders.get(id)\nif o.customer.home is not nothing\n  return o.customer.home.city\nreturn ""', 'text'),
+  'narrowing: optional parameter with a default via or': svc('let m = n or 1\nreturn m * 2'),
+  'narrowing: user after require': 'service S\n  action a() -> text\n    require user is not nothing, "Please sign in"\n    return user.id\n',
+  'user in a guarded route': 'api A at "/api"\n  get me at "/me" for signed in\n    return user.id\n',
+  'any is never reported': 'service S\n  action a(x: any, ys: list of any) -> number\n    let y = ys.first\n    return x.foo.bar * 2 + x.count + y.size\n',
+  'lambdas over store results': svc('let big = Orders.all().where(o => o.total > 10).sortBy(o => o.total)\nlet names = big.map(o => o.customer.name.upper())\nreturn Orders.list(where: o => o.total > 1, sortBy: o => o.total).count + names.count'),
+  'nested models and lists of models': svc('let o = Orders.get(id)\nlet sum = 0\nfor l in o.lines\n  sum = sum + l.qty\nreturn sum + o.lines.count'),
+  'one of fields compare as text': svc('let o = Orders.get(id)\nreturn o.status is "paid" or o.status is one of ["open"]', 'bool'),
+  'client results are any': `client Weather at "https://api.example.com"\n  get today at "/today"\nservice S\n  uses Weather\n  action a() -> number\n    let w = Weather.today()\n    return w.temp.max * 2\n`,
+  'typed AI answers': svc('let c = ask ai "x" -> Order\nlet d = ask ai "y" as Customer\nlet many = ask ai "z" -> list of Line\nreturn c.total + d.name.count + many.count'),
+  'interpolation and text joining': svc('let o = Orders.get(id)\nreturn "Total {o.total} for {o.customer.name} " + o.total + " {n}"', 'text'),
+  'views are null-safe': `${TYPED}page P at "/"\n  state o: Order? = nothing\n  view\n    text "{o.total} {o.customer.home.city}"\n    if o is not nothing\n      for l in o.lines\n        text "{l.qty}"\n`,
+  'state assigned from an api and nothing': `${TYPED}service S\n  uses Orders\n  action all() -> list of Order\n    return Orders.all()\napi A at "/api"\n  uses S\n  get list at "/"\n    return S.all()\npage P at "/"\n  uses A\n  state xs = []\n  state picked = ""\n  when loaded\n    xs = A.list()\n    picked = nothing\n  view\n    text "{xs.count} {picked}"\n`,
+  'optional return type may return nothing': svc('let o = Orders.find(id)\nif o is nothing\n  return nothing\nreturn o', 'Order?'),
+  'every path returns or fails': svc('if t is "a"\n  return 1\nelse if t is "b"\n  return 2\nelse\n  fail "Unknown"'),
+  'try with returns in both branches': svc('try\n  return number(t)\ncatch problem\n  return 0'),
+  'object literals fit models': svc('return {total: 1}', 'Order'),
+  'dates and ids are text': svc('let o = Orders.get(id)\nreturn o.id is id and today() is not t', 'bool'),
+};
+
+export async function runTypeChecks(ok, bad) {
+  const TYPE_CODES = ['E109', 'E131', 'E132', 'E133', 'W110', 'W111'];
+  for (const [name, src] of Object.entries(typeClean)) {
+    const r = compile({ 'main.clb': src });
+    const got = r.diagnostics.filter((d) => d.severity === 'error' || TYPE_CODES.includes(d.code));
+    got.length ? bad(`types accept: ${name}`, formatAll(got, r.sources)) : ok(`types accept: ${name}`);
+  }
+}
+
 export async function runRegressions(ok, bad) {
   for (const [name, src] of Object.entries(programs)) {
     let r = compile({ 'main.clb': src });
@@ -1305,6 +1391,7 @@ export async function runRegressions(ok, bad) {
     if (r.diagnostics.some((d) => d.code === code && (!hintHas || d.hint.includes(hintHas)))) ok(name);
     else bad(name, `expected ${code}, got: ${r.diagnostics.map((d) => d.code).join(', ') || 'nothing'}`);
   }
+  await runTypeChecks(ok, bad);
   // Expect inside try/catch must still fail the test.
   {
     const r = compile({ 'main.clb': 'test "swallowed?"\n  try\n    expect 1 is 2\n  catch problem\n    log problem.message\n' });
@@ -2844,7 +2931,7 @@ page Keys at "/account/admin/keys" inside Admin
       'app.clb': 'app Probe\n',
       'models/item.clb': 'model Item\n  title: text, required\n',
       'data/items.clb': 'store Items holds Item\n',
-      'services/orders.clb': 'service Orders\n  uses Items\n\n  action boom() -> text\n    let x = nothing\n    return x.title\n\n  action prompt() -> text\n    let p = """\n      first line\n      second line\n      """\n    let y = nothing\n    return y.name\n\n  action nested() -> list of text\n    Items.add(Item(title: "a"))\n    let all = Items.all()\n    return all.map(i => i.missing.deeper)\n\n  action missing() -> Item\n    return Items.get("nope")\n\n  action count() -> number\n    let n = Items.all().count\n    return n + 1\n',
+      'services/orders.clb': 'service Orders\n  uses Items\n\n  action boom() -> text\n    let x = nothing\n    return x.title\n\n  action prompt() -> text\n    let p = """\n      first line\n      second line\n      """\n    let y = nothing\n    return y.name\n\n  action nested() -> list of text\n    Items.add(Item(title: "a"))\n    let all = Items.all()\n    return all.map(i => i.title.missing.deeper)\n\n  action missing() -> Item\n    return Items.get("nope")\n\n  action count() -> number\n    let n = Items.all().count\n    return n + 1\n',
       'api/orders-api.clb': 'api OrdersApi at "/api/orders"\n  uses Orders\n\n  get boom at "/boom"\n    return Orders.boom()\n\n  get prompt at "/prompt"\n    return Orders.prompt()\n\n  get nested at "/nested"\n    return Orders.nested()\n\n  get direct at "/direct"\n    let z = nothing\n    return z.field\n',
     };
     const res = {};

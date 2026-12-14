@@ -22,7 +22,7 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e106">**E106**</span> | Dependency used without `uses` | Add uses X to the declaration. |
 | <span id="e107">**E107**</span> | Unknown action, route or store method | Use an existing action/route/method; the hint lists them. |
 | <span id="e108">**E108**</span> | Wrong arguments in a call | Match the parameter names and count. |
-| <span id="e109">**E109**</span> | Unknown model field | Use a field that exists on the model. |
+| <span id="e109">**E109**</span> | Unknown model field | Use a field that exists on the model. Also reported when code reads a field the model doesn't have (`order.totl`), wherever the value's model is known: store results (`Orders.get(id)`, `Orders.where(o => o.totl > 5)`), `.first`, `for` loops, `let` values, action results and typed AI answers. |
 | <span id="e110">**E110**</span> | Assignment to a name that was never created | Create it first with let (or state on a page). |
 | <span id="e111">**E111**</span> | Name created twice in the same block | Use name = value to change an existing value. |
 | <span id="e112">**E112**</span> | `input`/`checkbox` must be bound to state | Declare page state and bind the input to it. |
@@ -44,6 +44,9 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e128">**E128**</span> | Nested page is not valid | A page `inside` another names an existing page (pages can nest any number of levels, but never inside themselves), its path starts with that page's path, and the outer page has a `slot` to draw it in. |
 | <span id="e130">**E130**</span> | Component styles are not valid | A component's `css` block is fixed text in triple quotes holding plain CSS rules: no `{expressions}`, `<`, `\`, `@import` or nested rules, and every `{` closed. See [scoped styles](/reference/component#scoped-styles). |
 | <span id="e129">**E129**</span> | Theme token is not valid | A `theme` line names a design token (see [theme](/reference/theme)) and gives it fixed text such as `"#7c3aed"` or `"12px"`; `mode` is `"light"` or `"dark"`. |
+| <span id="e131">**E131**</span> | Returned value does not match the declared type | An action or route with `-> T` returns a value of another type (`-> Order` but `return Orders.all()`, a `list of Order`), a bare `return`, or can reach its end without returning (every path needs a `return` or a `fail`). Return a value of the declared type or change the type. Optional types (`-> T?`) may return nothing. See [Static checking](/reference/types#static-checking). |
+| <span id="e132">**E132**</span> | Value of the wrong type | A value that can't be what its place expects: a state assigned a value of another type than it was declared or started with (`state count = 0` then `count = "x"`), a component property given the wrong type (`takes count: number` but `count: "x"`), a service or page action argument of the wrong type, or a model field assigned the wrong type. `any` is never reported. |
+| <span id="e133">**E133**</span> | Operator used on the wrong type | Arithmetic on something that isn't a number (`title * 2`; convert with `number(...)`), `+` with a yes/no value, a list or a model, or `has` on a number or yes/no value. `+` with text joins text and is fine. |
 | <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. Some statements belong to one layer: `notify`, `send email` and `transaction` in a service, `go to` and `stream ... into` in a page, `use theme` in a page or component. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |
@@ -60,5 +63,24 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="w107">**W107**</span> | Layout without exactly one slot | Put one `slot` where the page should appear. With none the page is hidden; with two it appears twice. |
 | <span id="w109">**W109**</span> | Deprecated syntax | A form that still works but has a newer spelling, named in the message (`... It is deprecated since Cluub 0.3 and will be removed in 1.0.`). Run `cluub migrate` to rewrite every deprecated form in the project, or change it by hand. See the [deprecation policy](/reference/specification#deprecation-policy). Cluub 0.1 has no deprecated forms. |
 | <span id="w108">**W108**</span> | Unknown app setting | Use one of `about`, `port`, `ai`, `aiModel`, `aiKeys`, `lang`, `rateLimit`, `aiLimit`, `aiBudget`, `maxUpload`, `theme`; other settings are ignored. Also shown for a badly written value (`aiKeys` other than "server", "user" or "either", a limit not like "20 per hour", `maxUpload` not like "10 MB"), which is ignored too. |
+| <span id="w110">**W110**</span> | Comparison between unrelated types | `a is b` where the two can never be equal, such as text with a number (`order.id is 5`) or two different models; `is` never converts. Compare values of the same type (`text(...)`, `number(...)`). A warning. |
+| <span id="w111">**W111**</span> | Value may be nothing | A value that may be `nothing` (a `T?` type, `Store.find(...)`, `.first`, `.last`, `user`) is used as if present: a field read, a method call, arithmetic, or passed to an action parameter that isn't optional. Check it first: `if x is not nothing`, `require x is not nothing, "..."`, `if x is nothing` then `return`/`fail`, or `x is not nothing and x.field`. Views are null-safe and not reported. A warning. |
+
+## Type checking examples
+
+Each line below is reported (see [Static checking](/reference/types#static-checking)):
+
+```text
+let o = Orders.get(id)
+return o.totl                      E109  Order has no field "totl". Did you mean "total"?
+action count() -> text
+  return 5                         E131  This returns number, but the action says it returns text.
+state n = 0  ...  n = "x"          E132  State "n" holds number, but this assigns text.
+Card count: "x"                    E132  Card takes "count" as number, but this is text.
+return title * 2                   E133  `*` needs numbers, but this is text.
+if order.id is 5                   W110  This compares id with number, so it is never true.
+let o = Orders.find(id)
+return o.total                     W111  "o" may be `nothing` here, but `.total` reads a field of it.
+```
 
 Codes starting with **E** are errors (the build stops). **W** codes are warnings. Suggestions use W104.

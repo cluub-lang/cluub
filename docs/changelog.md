@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Static type checking with inference: the compiler knows the type of store results, `.first`/`.last`, `let` values, action and route results, loop variables, quick-function parameters and typed AI answers, and reports a misspelled field (`order.totl`, E109), a `-> T` action or route returning another type or reaching its end without a `return` (E131), a value of the wrong type for a state, component property, action argument or model field (E132), and arithmetic or `has` on the wrong type (E133). Comparing unrelated types with `is` is warning W110; using a value that may be `nothing` (`T?`, `Store.find`, `.first`, `.last`, `user`) without checking it first is warning W111, with narrowing after `if x is not nothing`, `if x is nothing` then `return`/`fail`, `require x is not nothing` and `x is not nothing and x.field`. `any` and client results are never reported. See [Static checking](/reference/types#static-checking).
+
 ## [0.1.0-beta.5] - 2026-12-01
 
 Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.

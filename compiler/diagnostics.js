@@ -103,6 +103,9 @@ export const CODES = {
   E128: 'Nested page is not valid',
   E129: 'Theme token is not valid',
   E130: 'Component styles are not valid',
+  E131: 'Returned value does not match the declared type',
+  E132: 'Value of the wrong type',
+  E133: 'Operator used on the wrong type',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',
@@ -119,4 +122,6 @@ export const CODES = {
   W107: 'Layout without exactly one slot',
   W108: 'Unknown app setting',
   W109: 'Deprecated syntax',
+  W110: 'Comparison between unrelated types',
+  W111: 'Value may be nothing',
 };

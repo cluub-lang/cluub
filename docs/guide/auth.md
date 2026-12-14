@@ -36,6 +36,7 @@ service AuthService
     sign in found
     return found.email
   action me() -> text
+    require user is not nothing, "Please sign in"
     return Accounts.get(user.id).email
 
 api AuthApi at "/api/auth"

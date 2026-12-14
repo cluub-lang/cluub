@@ -29,6 +29,9 @@ for (const t of fs.readdirSync(path.join(ROOT, 'templates'))) {
   let r = compile(files, { enforceFolders: true });
   if (!r.ok) { bad(`${t}: compiles`, formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources)); continue; }
   ok(`${t}: compiles in ${r.ms}ms (${r.diagnostics.length} suggestions)`);
+  // Templates are what new projects start from: no static type warnings (W110, W111).
+  const typeWarnings = r.diagnostics.filter((d) => ['W110', 'W111'].includes(d.code));
+  if (typeWarnings.length) bad(`${t}: no type warnings`, formatAll(typeWarnings, r.sources));
   r = compile({ ...files, ...generateTests(r.decls) }, { enforceFolders: true });
   if (!r.ok) { bad(`${t}: generated tests compile`, formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources)); continue; }
   const res = await runTests({ serverCode: r.server, clientCode: r.client });
