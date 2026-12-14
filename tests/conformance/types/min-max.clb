@@ -1,0 +1,7 @@
+model Order
+  qty: number = 1, min 1, max 10
+
+test "min and max"
+  expect Order(qty: 0) fails
+  expect Order(qty: 11) fails
+  expect Order(qty: 10).qty is 10

@@ -1,0 +1,3 @@
+# expect: E006
+test "symbols"
+  expect !false

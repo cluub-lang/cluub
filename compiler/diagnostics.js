@@ -103,6 +103,7 @@ export const CODES = {
   E128: 'Nested page is not valid',
   E129: 'Theme token is not valid',
   E130: 'Component styles are not valid',
+  E131: 'Store permission is not valid',
   E132: 'Schedule is not valid',
   E133: '`cache` on a route that is not an api `get`',
   E134: '`run ... later` does not call a service action',

@@ -6,10 +6,23 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- Store permissions: `allow read when item.ownerId is user.id or user.role is "admin"`, `allow add`, `allow update, remove when ...` on a store say who may do what to its items. The server checks them on every store call in a request or test (reads leave out other users' items, `get` / `find` answer not found, refused writes fail with 403), database stores put the read rule in the query, seeds and upgrades skip them, and `cluub explain` lists them. New diagnostic **E131**.
+- A conformance suite (`tests/conformance/`, 75 small programs by area of the [specification](/reference/specification#the-conformance-suite), each with passing `test` blocks or a `# expect: E105` line) and a compiler fuzzer (`node tests/fuzz.js --seed N --count 5000`) that checks generated and randomly broken programs; both run in `npm test`.
+- `cluub test --coverage`: which backend `.clb` lines the tests ran, as a table per file and `coverage/lcov.info` for CI tools. New projects ignore `coverage/`.
+- `cluub test --mutate[=N] [--min-score X]`: mutation testing of service and api code; lists each change the tests don't notice with its file and line, and a mutation score.
+- `cluub lsp`, a language server for editors: inline errors for the whole project (with links to the error codes), completion, hover docs, go to definition, find references, project-wide rename, formatting, quick fixes and fix all (`source.fixAll.cluub`, for fix on save). See [Editors](/guide/editors).
+- A VS Code extension in `editors/vscode/` (no dependencies) that runs the project's `cluub lsp`, sets 2-space indentation for `.clb` files and allows breakpoints in them; `node editors/vscode/package.mjs` builds the `.vsix`.
 - `cluub start --workers N` (or `CLUUB_WORKERS`, `auto` for one per CPU core; also `node dist/start.mjs`) runs several worker processes on one port. Rate limits and live updates are shared through the primary process, schedules and the upload clean-up run in one worker, crashed workers are restarted, and `SIGTERM` drains them all. The server warns when memory or JSON-file stores would not be shared.
 - `run Service.action(args) later` queues a background job: it runs after the answer is sent, as the same user, with up to 3 retries; failures are logged, `/ready` and `/metrics` show the queue, and shutdown waits for running jobs. Tests run queued jobs with `wait for jobs`.
 - `every "1 hour" run cleanup` / `every "day at 06:00"` with a body: scheduled tasks in services (UTC, checked at compile time, E132), run in one process. Tests trigger them with `run schedule Reports`.
 - `cache "30 seconds"` on api `get` routes: answers kept per address and signed-in user until any store changes, with `ETag` and 304 replies (E133, W110).
+
+### Fixed
+
+- `startServer({ port: 0 })` now takes any free port instead of falling back to 3000, which made the self-test crash when port 3000 was in use.
+- Database `where` / `list`: a condition part that can't run in SQL under `or` or `not` (like `not (o.item has "x")`) no longer leaves its value behind as an extra query parameter, which made SQLite fail with "column index out of range".
+- A member of a number literal (`9.count`) compiled to JavaScript that does not parse. Found by the fuzzer.
+- `cluub fmt` read a lone carriage return (`\r`) as a space while the compiler reads it as a line end, so formatting such a file changed it again on a second run or refused to format it. Found by the fuzzer.
 
 ## [0.1.0-beta.5] - 2026-12-01
 

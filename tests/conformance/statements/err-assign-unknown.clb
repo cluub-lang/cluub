@@ -1,0 +1,3 @@
+# expect: E110
+test "unknown"
+  y = 1

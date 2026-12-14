@@ -1,0 +1,6 @@
+test "an inner block may hide an outer name"
+  let x = 1
+  if true
+    let x = 2
+    expect x is 2
+  expect x is 1

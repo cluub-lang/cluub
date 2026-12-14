@@ -1,0 +1,10 @@
+service Bank
+  action withdraw(amount: number) -> number
+    require amount > 0, "Amount must be positive"
+    require amount is at most 500, "You can withdraw at most 500 at once"
+    return amount
+
+test "require stops with its message"
+  expect Bank.withdraw(0) fails with "Amount must be positive"
+  expect Bank.withdraw(900) fails with "at most 500"
+  expect Bank.withdraw(20) is 20

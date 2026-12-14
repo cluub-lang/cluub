@@ -229,7 +229,7 @@ class Parser {
       else if (['postgres', 'mysql', 'mongo'].some((e) => this.isName(e)) && !this.isOp('.', 1) && !this.is('newline', 1)) { d.engine = this.next().value; }
       d.savedIn = this.expr();
     }
-    d.upgrades = []; d.indexes = []; d.unique = []; d.seed = [];
+    d.upgrades = []; d.indexes = []; d.unique = []; d.seed = []; d.allow = [];
     // `index on status, createdAt` speeds up where; `unique on email` refuses a second item with the same value.
     const fieldList = (kind) => {
       this.word('on', `Write \`${kind} on fieldName\`.`);
@@ -239,6 +239,14 @@ class Parser {
       return out;
     };
     if (this.hasBlock()) this.members('store', { about: () => { d.about = this.aboutLine(); }, upgrade: (ut) => d.upgrades.push(this.upgrade(ut)),
+      // allow read, update when item.ownerId is user.id
+      allow: (at) => {
+        const rule = { line: at.line, col: at.col, file: this.file, ops: [], cond: null };
+        do { const ot = this.peek(); rule.ops.push({ name: this.name('an operation: read, add, update or remove'), line: ot.line, col: ot.col, file: this.file }); } while (this.eat(','));
+        if (this.eat('when')) rule.cond = this.expr();
+        this.endLine();
+        d.allow.push(rule);
+      },
       index: () => d.indexes.push(fieldList('index')), unique: () => d.unique.push(...fieldList('unique')),
       // seed: one item per line, added when the store is empty.
       seed: (st) => { d.seedAt = st; this.block(() => { d.seed.push(this.expr()); this.endLine(); }, 'the seed items'); } });

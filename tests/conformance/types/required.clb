@@ -1,0 +1,6 @@
+model Todo
+  title: text, required "Please type what needs doing"
+
+test "a required field must be given"
+  expect Todo(title: "") fails with "Please type what needs doing"
+  expect Todo(title: "Milk").title is "Milk"

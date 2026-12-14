@@ -1,0 +1,4 @@
+# expect: E013
+page Home at "/"
+  view
+    headng "Hi"

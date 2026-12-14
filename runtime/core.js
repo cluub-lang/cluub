@@ -481,11 +481,21 @@ export function sqlWhere(q, M, d) { return sqlWhereParts(q, M, d).sql; }
 // { sql, exact }: exact when SQL gives the same rows as the condition itself.
 export function sqlWhereParts(q, M, d) {
   const ANY = { sql: d.yes, exact: false };
+  const tryParts = (x) => (x ? sqlWhereParts(x, M, { ...d, param: () => '?', narrow: null }) : ANY);
   const build = (q) => {
     if (!q) return ANY;
     if (q.and) { const [a, b] = q.and.map(build); return { sql: `(${a.sql} AND ${b.sql})`, exact: a.exact && b.exact }; }
-    if (q.or) { const [a, b] = q.or.map(build); return a === ANY || b === ANY || a.sql === d.yes || b.sql === d.yes ? ANY : { sql: `(${a.sql} OR ${b.sql})`, exact: a.exact && b.exact }; }
-    if (q.not) { const a = build(q.not); return a.exact ? { sql: `(NOT ${a.sql})`, exact: true } : ANY; }
+    // `or` and `not` first try their parts without parameters, so a part they then drop adds none.
+    if (q.or) {
+      const dry = q.or.map(tryParts);
+      if (dry.some((x) => x.exact && x.sql === d.yes)) return { sql: d.yes, exact: true };
+      if (dry.some((x) => x.sql === d.yes)) return ANY;
+      const [a, b] = q.or.map(build);
+      return { sql: `(${a.sql} OR ${b.sql})`, exact: a.exact && b.exact };
+    }
+    if (q.not) { if (!tryParts(q.not).exact) return ANY; const a = build(q.not); return { sql: `(NOT ${a.sql})`, exact: true }; }
+    // A part that doesn't use the row (in permissions, like `user.role is "admin"`): true or false for every row.
+    if (q.op === 'const') { let v; try { v = q.value(); } catch { return ANY; } return typeof v === 'boolean' ? { sql: v ? d.yes : d.no, exact: true } : ANY; }
     const kind = fieldKind(M, q.field);
     if (!kind) return ANY;
     const col = d.col(q.field, kind);
@@ -743,6 +753,61 @@ export class Transaction {
   }
 }
 
+// ---------- store permissions (`allow read when ...`) ----------
+// What a signed-out user's id and role are in a permission: equal to nothing, not even an empty field.
+export const NOBODY = Symbol('nobody');
+// Wraps a store whose spec has `allow`. Inside a request or a test, every method checks the rules for the
+// signed-in user (deny by default): reads leave out items the user may not read (get / find act as if
+// they don't exist), and writes that aren't allowed fail with 403. Code with no request (seeds,
+// upgrades, backups, `transaction` blocks started outside a request) uses the store directly.
+export function guardStore(raw, spec) {
+  const allow = spec.allow, rq = spec.readQuery || null;
+  const on = () => { const ctx = requestContext(); return !!ctx && !ctx.system; };
+  const can = (op, item) => { const f = allow[op]; if (f === true) return true; if (!f) return false; try { return f(item) === true; } catch { return false; } };
+  const deny = (op) => new Fail(`You don't have permission to ${op === 'add' ? 'add to' : op} ${raw.name}.`, 403);
+  const both = (a, b) => (a && b ? { and: [a, b] } : a || b);
+  const readable = (x) => can('read', x);
+  const visible = async (id) => { const x = await raw.find(id); return x && readable(x) ? x : null; };
+  const w = Object.create(raw);
+  Object.assign(w, {
+    all: () => (on() ? raw.where(readable, rq) : raw.all()),
+    find: (id) => (on() ? visible(id) : raw.find(id)),
+    async get(id) {
+      if (!on()) return raw.get(id);
+      const x = await visible(id);
+      if (!x) throw new NotFound(msg.notFound(raw.label(), id));
+      return x;
+    },
+    where: (fn, q) => (on() ? raw.where((x) => readable(x) && fn(x), both(rq, q)) : raw.where(fn, q)),
+    list: (o = {}) => (on() ? raw.list({ ...o, where: o.where ? (x) => readable(x) && o.where(x) : readable, query: both(rq, o.query) }) : raw.list(o)),
+    count: async () => (on() ? (await raw.where(readable, rq)).length : raw.count()),
+    async add(item) {
+      if (on() && !can('add', item instanceof raw.M ? item : new raw.M(item instanceof Model ? item.toJSON() : item))) throw deny('add');
+      return raw.add(item);
+    },
+    // update: the rule must hold for the item as it is and as it would be after the change.
+    async update(id, changes) {
+      if (!on()) return raw.update(id, changes);
+      const cur = await w.get(id);
+      if (!can('update', cur)) throw deny('update');
+      const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
+      if (!can('update', new raw.M({ ...cur.toJSON(), ...patch, id: cur.id }))) throw deny('update');
+      return raw.update(id, changes);
+    },
+    async remove(id) {
+      if (!on()) return raw.remove(id);
+      if (!can('remove', await w.get(id))) throw deny('remove');
+      return raw.remove(id);
+    },
+    // clear: only when the user may read and remove every item.
+    async clear() {
+      if (on() && (!allow.remove || (await raw.all()).some((x) => !readable(x) || !can('remove', x)))) throw deny('clear');
+      return raw.clear();
+    },
+  });
+  return w;
+}
+
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
   copy(item) { return new this.M(structuredClone(item.toJSON())); } // `any` fields may hold objects too
@@ -981,7 +1046,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const f = store[m].bind(store);
         store[m] = async (...a) => { const out = await f(...a); await keepFiles(R, out); return out; };
       }
-      return (deps[name] = store);
+      return (deps[name] = s.allow ? guardStore(store, s) : store);
     }
     if (prog.clients[name]) return (deps[name] = createClient(prog.clients[name], R.env, fetchImpl, { npm: R.npm, models: prog.models, fakes: R.clientFakes }));
     if (prog.services[name]) {
@@ -1263,7 +1328,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
         for (const p of tx.parts.values()) p.release?.();
       }
     };
-    if (!ctx) { ctx = {}; return runInContext(ctx, run); }
+    if (!ctx) { ctx = { system: true }; return runInContext(ctx, run); } // no request: store permissions don't apply
     return run();
   };
   R.authSecret = env.CLUUB_SECRET || null;
@@ -1296,6 +1361,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
     catch (e) { throw e instanceof CluubRuntimeError ? e : new CluubRuntimeError(e.message, e.status || 502, { code: e.code || 'email' }); }
   };
   R.user = () => requestContext()?.user || null;
+  R.nobody = NOBODY;
   R.signIn = (who) => {
     const ctx = requestContext();
     if (!ctx) throw new CluubRuntimeError('`sign in` only works while handling a request or in a test.');

@@ -1,0 +1,3 @@
+# expect: E002
+test "three spaces"
+   let a = 1

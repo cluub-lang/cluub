@@ -1,0 +1,19 @@
+model Item
+  title: text, required
+  qty: number = 1
+
+store Items holds Item
+
+service Stock
+  uses Items
+  action add(title: text) -> Item
+    return Items.add(Item(title: title))
+
+test "a store keeps what is added"
+  let a = Stock.add("Pen")
+  expect Items.get(a.id).title is "Pen"
+  expect Items.all().count is 1
+  Items.update(a.id, {qty: 5})
+  expect Items.get(a.id).qty is 5
+  Items.remove(a.id)
+  expect Items.all() is empty

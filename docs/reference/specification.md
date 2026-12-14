@@ -33,6 +33,19 @@ A conforming implementation must accept exactly the programs these pages describ
 * **A conforming implementation** accepts every conforming program, rejects every program with an error and reports at least the error codes this specification names for it, runs programs with the meaning specified, and passes the conformance checks: the templates, the docs samples and the regression programs in the repository's `tests/` (every program there states its expected results in `test` blocks or expected diagnostic codes).
 * **Warnings** (W-codes) never stop a program from compiling. Suggestions (hints) are advice.
 
+### The conformance suite
+
+The repository's `tests/conformance/` folder holds small `.clb` programs grouped by area: `lexical`, `declarations`, `types`, `expressions`, `statements`, `views`, `layers` and `errors`. Each program is one check, in one of two forms:
+
+* **A program with `test` blocks** must compile with no errors, and all its tests must pass (at least one must run).
+* **A program whose first line is an expectation** must be rejected with exactly the listed error codes (each code counted once, in any order; warnings are ignored):
+
+```text
+# expect: E013, E105, E201
+```
+
+Run it with `node tests/conformance.js` (it is also part of `npm test`). Another implementation can run the same programs: `node tests/conformance.js --impl path/to/impl.js`, where the module exports `compile(files)` (returning `{ ok, diagnostics: [{ code, severity }], server, client }`) and `runTests({ serverCode, clientCode })` (returning `{ passed, failed, results }`), or call `runConformance({ compile, runTests })` from `tests/conformance.js`.
+
 ## Stability
 
 Each part of the language has a stability level. The level is per feature, not per release.

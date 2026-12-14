@@ -133,6 +133,7 @@ store        = "store" , NAME , "holds" , NAME ,
 store_member = about
              | ( "index" | "unique" ) , "on" , NAME , { "," , NAME } , NEWLINE
              | "seed" , block( expression , NEWLINE )
+             | "allow" , NAME , { "," , NAME } , [ "when" , expression ] , NEWLINE   (* NAME: read | add | update | remove *)
              | "upgrade" , NUMBER , block( upgrade_step ) ;
 upgrade_step = ( "rename" , NAME , "to" , NAME
                | "remove" , NAME

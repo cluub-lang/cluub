@@ -18,6 +18,7 @@ The full shape:
 ```text
 store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path/to/app.db" | saved in postgres|mysql|mongo env.DATABASE_URL]
   [about "description"]
+  [allow read|add|update|remove, ... [when condition]]
 ```
 
 ## Members / options
@@ -33,6 +34,7 @@ store Name holds ModelName [saved in "path/to/file.json" | saved in sqlite "path
 | `index on a, b` | Makes `where` on these fields fast in SQLite and PostgreSQL. See [Queries and indexes](#queries-and-indexes). | No | none |
 | `unique on email` | Refuses a second item with the same non-empty value (409). Works for every kind of store. | No | none |
 | `seed` | Items to add when the store is empty, one per line. See [Seeding](#seeding). | No | none |
+| `allow read, update when ...` | Who may read, add, update or remove items. Once a store has an `allow` line, everything not allowed is refused. See [Permissions](#permissions). | No | everything allowed |
 
 ### Methods
 
@@ -114,6 +116,62 @@ store Plans holds Plan saved in sqlite "storage/app.db"
 ```
 
 When the server starts, each store with a `seed` block that is **empty** gets those items, in order. A store that already has items is left alone, so seeds never duplicate or overwrite data. Every test also starts with the seeded stores. Each line creates one item of the stored model (**E127** otherwise).
+
+## Permissions
+
+`allow` lines say who may do what to the items of a store. The server checks them on every store call made while handling a request or running a test, whichever api, service or page led there.
+
+```cluub
+model Order
+  item: text, required
+  ownerId: text
+
+store Orders holds Order saved in sqlite "storage/app.db"
+  allow read when item.ownerId is user.id or user.role is "admin"
+  allow add when user is not nothing
+  allow update, remove when item.ownerId is user.id
+```
+
+* **Operations**: `read`, `add`, `update` and `remove`, one or more per line. Each operation appears once (**E131**); join conditions with `or`.
+* **The condition** (after `when`, optional) can use `item`, the stored item, with its fields and nested model fields (`item.home.city`; **E109** for a field the model lacks), and `user`, the signed-in user: `user.id` and `user.role` only (**E131** for other fields; keep what you need on the item, such as `ownerId`). Without `when` the operation is always allowed.
+* **Deny by default**: a store without `allow` lines works as before. Once it has one, an operation with no `allow` line is refused.
+* **Signed out**: `user` is `nothing`, and `user.id` and `user.role` match nothing, not even an empty field, so `item.ownerId is user.id` is never true for a visitor. Test for visitors with `user is nothing`.
+* **A condition that fails** (for example `number(item.code) > 0` on a code that isn't a number) counts as not allowed.
+
+What each store method does for a user the rules don't allow:
+
+| Method | Rule checked | When not allowed |
+|---|---|---|
+| `all`, `where`, `list`, `count` | `read` | Items the user may not read are left out, before `skip` / `take`, so counts and pages match what the user sees. |
+| `find`, `get` | `read` | Behave as if the item doesn't exist (`nothing` / 404 "not found"), so other users' ids reveal nothing. |
+| `add` | `add`, on the new item | 403 `forbidden`: "You don't have permission to add to Orders." |
+| `update` | `read`, then `update` on the item **as it is and as it would be after the change** | Not found when it can't be read, else 403. Checking both stops a user from editing someone else's item and from handing their own to someone else (`{ownerId: "other"}`). |
+| `remove` | `read`, then `remove` | Not found when it can't be read, else 403. |
+| `clear` | `read` and `remove` on every item | 403. |
+
+**Code with no request skips the rules**: `seed` blocks, `upgrade` steps, backups and restores, and `transaction` blocks started outside a request. Inside a request or a test the signed-in user is the one checked, and a test that hasn't used `sign in` is a visitor (`user` is `nothing`), so sign in as each user you want to test:
+
+```cluub
+model Note
+  text: text
+  ownerId: text
+
+store Notes holds Note
+  allow read, update, remove when item.ownerId is user.id
+  allow add when user is not nothing
+
+test "users only see their own notes"
+  expect Notes.add(Note(text: "hi")) fails with "permission"
+  sign in {id: "1"}
+  let mine = Notes.add(Note(text: "mine", ownerId: "1"))
+  sign in {id: "2"}
+  expect Notes.all().count is 0
+  expect Notes.get(mine.id) fails with "not found"
+```
+
+**Database stores** also put the `read` rule into the query: SQLite, PostgreSQL, MySQL and MongoDB stores add it to the `WHERE` (or filter) with the same rules as [`where`](#queries-and-indexes), with `user.id` and `user.role` filled in for the signed-in user, so the database only returns the user's rows. Parts it can't express are checked in the app, and every row is checked in the app again.
+
+Permissions protect the data whatever route reaches it; [route guards](/guide/auth) (`for signed in`, `for role "admin"`) decide who may call an api at all. Use both. `cluub explain --for ba` lists every store's permissions.
 
 ## Backups
 

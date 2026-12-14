@@ -1,0 +1,7 @@
+test "empty and nothing"
+  expect "" is empty
+  expect [] is empty
+  expect [1] is not empty
+  expect nothing is nothing
+  let x = nothing
+  expect x is empty

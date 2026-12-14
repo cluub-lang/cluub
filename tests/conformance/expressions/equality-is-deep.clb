@@ -1,0 +1,4 @@
+test "is compares values"
+  expect [1, 2] is [1, 2]
+  expect {a: 1} is {a: 1}
+  expect "a" is not "A"

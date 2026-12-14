@@ -95,6 +95,10 @@ store Accounts holds Account saved in sqlite "storage/app.db"
   seed                         # added when the store is empty (on start and in every test); E127 if not the stored model
     Account(email: "admin@example.com", role: "admin")
   unique on email              # a second account with the same email fails (409)
+store Orders holds Order saved in sqlite "storage/app.db"
+  allow read when item.ownerId is user.id or user.role is "admin"   # others' items are left out; get/find: not found
+  allow add when user is not nothing                                 # once a store has `allow`, the rest is refused (403)
+  allow update, remove when item.ownerId is user.id                  # update: checked before and after the change; E131 bad op / user field
 store Orders holds Order saved in "storage/orders.json"
   upgrade 1                    # runs once on saved rows when the model changed; add new numbers, never edit old ones
     rename state to status
