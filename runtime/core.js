@@ -691,17 +691,20 @@ export function startSchedules(prog, backend, { onError, now = () => Date.now() 
     let busy = false;
     const slot = { t: null };
     slots.push(slot);
-    const plan = () => {
+    // due: when the next run is. Timers can't wait more than ~24.8 days (2^31 ms) and may fire a little
+    // early, so a timer that fires before `due` just waits again, and the next run is planned from `due` on.
+    const plan = (due = nextRun(when, now())) => {
       if (stopped) return;
-      const wait = Math.min(nextRun(when, now()) - now(), 2 ** 31 - 1);
+      const wait = Math.min(due - now(), 2 ** 31 - 1);
       slot.t = setTimeout(async () => {
+        if (now() < due - 1000 && due - now() > 0) { plan(due); return; }
         if (!busy) {
           busy = true;
           try { await ctxProvider.run({ user: null }, () => backend.get(name)[sc.method]()); }
           catch (e) { onError?.(e, `${name} every "${sc.every}"`); }
           finally { busy = false; }
         }
-        plan();
+        plan(nextRun(when, Math.max(now(), due + 1)));
       }, Math.max(0, wait));
       slot.t.unref?.();
     };

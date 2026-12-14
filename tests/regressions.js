@@ -2417,6 +2417,20 @@ service OrderService
     const flagsOk = r1.status === 1 && /--min-score needs a percentage/.test(r1.stderr) && r2.status === 0 && !/Mutation/.test(r2.stdout) && r3.status === 0 && !/No test name contains/.test(r3.stderr + r3.stdout);
     flagsOk ? ok('cli: --min-score needs a value, --mutate=false is off, --mutate 1 takes the count') : bad('cli: --min-score needs a value, --mutate=false is off, --mutate 1 takes the count', JSON.stringify([r1.status, r1.stderr, r2.status, r2.stdout.slice(-200), r3.status, (r3.stderr + r3.stdout).slice(-200)]));
   }
+  // Schedules longer than a timer can wait (~24.8 days) wait again instead of running early.
+  {
+    const { startSchedules } = await import('../runtime/core.js');
+    let t = 0; const timers = []; const real = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms) => { timers.push({ fn, at: t + ms }); return { unref() {} }; };
+    let runs = 0;
+    try {
+      const stop = startSchedules({ services: { S: { schedules: [{ every: '30 days', method: 'go' }] } } }, { get: () => ({ go: () => { runs++; } }) }, { now: () => t });
+      for (let i = 0; i < 4 && timers.length; i++) { const x = timers.shift(); t = x.at; await x.fn(); }
+      stop();
+    } finally { globalThis.setTimeout = real; }
+    // Timers fire at 24.8 days (wait again), 30 days (run), 54.8 (wait), 60 (run).
+    runs === 2 && Math.abs(t - 60 * 864e5) < 1000 ? ok('schedules of 30 days run every 30 days, not every 24.8') : bad('schedules of 30 days run every 30 days, not every 24.8', JSON.stringify({ runs, days: t / 864e5 }));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

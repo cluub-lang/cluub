@@ -22,6 +22,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `every "30 days"` (anything longer than about 24.8 days) no longer runs early, and a timer that fires a moment early can't run a schedule twice.
 - `cluub dev` and the language server kept missing the "each seed line is one Order" error (E127) after the model was removed or renamed.
 - No false "may be nothing" warning (W111) after a `try` block or a `while` loop that ends with the value present; `Order(...)` arguments are type-checked against the fields.
 - `cluub test --min-score` without a value fails clearly, `--mutate=false` (or `0`) turns mutation off, and `--mutate 5` takes the count.
