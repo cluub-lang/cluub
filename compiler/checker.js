@@ -4,6 +4,7 @@
 //   Call.resolved -> parameter order, so named arguments become positional
 import { suggest } from './diagnostics.js';
 import { scopeCss } from './css.js';
+import { checkTypes } from './types.js';
 
 export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', 'any', 'list', 'action', 'url', 'file'];
 export const STORE_METHODS = {
@@ -83,6 +84,7 @@ export function check(programs, rep, opts = {}) {
   for (const s of C.pendingOAuth || []) if (!C.oauthProviders?.has(s.provider))
     C.err('E125', `No api has an \`oauth ${s.provider}\` route to sign in with.`, `Add one, e.g. \`oauth ${s.provider} at "/${s.provider}"\` in your auth api.`, s.providerAt, s.provider.length);
   C.cycles();
+  checkTypes(decls, rep, all);
   return { decls };
 }
 

@@ -9,6 +9,7 @@ description: Review Cluub (.clb) code changes for correctness, architecture, nam
 2. **Run the tools**: `cluub fmt --check`, `cluub check` and `cluub test` (`cluub fix --dry-run` lists what can be fixed automatically). Report every error and warning with its code.
 3. **Review against the checklist** (cite `file:line`):
    - **Correctness**: rules match the requirement; edge cases (empty, nothing, zero, duplicates, missing ids) handled.
+   - **Types**: no type errors or warnings from `cluub check` (E109, E134-E136, W110 unrelated `is`, W111 a maybe-`nothing` value used without a check); actions declare `-> T`.
    - **Architecture**: page → api → service → store/client/ai; apis thin; components hold UI state only (no data, no apis); no logic in views.
    - **Validation**: rules on model fields; `require` for business rules; typed api parameters.
    - **Errors**: correct statuses; no empty `catch`; user-facing `fail` messages contain no internals.

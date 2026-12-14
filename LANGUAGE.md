@@ -71,6 +71,7 @@ model Customer
   notes: text?               # ? = optional
 ```
 Types: `text number bool email url date id any list of T`, a model name, or `T?`.
+The compiler infers types and checks fields (`order.totl` is E109), `-> T` returns (E134), state, property and argument types (E135) and operators (E136). A value that may be `nothing` (`T?`, `find(...)`, `.first`, `user`) must be checked before use (`if x is not nothing`, `require x is not nothing, "..."`) or you get warning W111. `any` is never reported.
 Rules: `required`, `min N`, `max N`, `one of [...]`, each with an optional custom message.
 Every model also has an optional `id`. Create one with named values: `Customer(name: "Ada", email: "a@b.co")`.
 Invalid values fail with precise messages ("name must be at least 2 characters").

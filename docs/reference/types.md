@@ -10,7 +10,7 @@ Types describe model fields, action and route parameters, component properties a
 | Api route parameters (`post add at "/" with title: text`) | Yes, on every request, before the route body runs. Rules (`min`, `max`, ...) cannot be written on parameters. |
 | Client route parameters (`get forecast at "/forecast" with latitude: number`) | Yes, before the request is sent: `latitude must be a number (got "abc")`. Numeric text is converted. Model types are not converted here. |
 | `ask ai ... as Type` | Model types are validated; see [Ask AI](/reference/ask-ai). |
-| Service and page action parameters, `-> Type`, `state x: T`, component `takes` | No. Used by the compiler (unknown type names are E105) and tools only. |
+| Service and page action parameters, `-> Type`, `state x: T`, component `takes` | No. Checked by the compiler instead: see [Static checking](#static-checking). |
 
 ## Type reference
 
@@ -85,6 +85,81 @@ Errors inside a nested model name the inner field only: `Customer(name: "Ada", h
 ### Optional types: `T?`
 
 `T?` allows `nothing`. A missing optional field is `nothing` rather than the type's default (`notes: text?` is `nothing`, `notes: text` is `""`). For api parameters, `T?` (or a default value) makes the parameter optional.
+
+## Static checking
+
+Besides the runtime checks above, the compiler infers a type for every expression and reports what is certainly wrong before the app runs.
+
+### What is inferred
+
+| Expression | Type |
+|---|---|
+| `Orders.get(id)`, `Orders.add(...)`, `Orders.update(...)` | `Order` (the stored model) |
+| `Orders.find(id)` | `Order?` |
+| `Orders.all()`, `Orders.where(...)`, `Orders.list(...)` | `list of Order` |
+| `list.first`, `list.last` | the item type, optional (`Order?`) |
+| `list.where(...)`, `.sortBy`, `.take`, `.skip`, `.reversed()` | the same list type; `.map(x => ...)` a list of what the function returns |
+| `Service.action(...)`, `action(...)` | the action's `-> T`, or `any` without one |
+| `Api.route(...)` | the route's `-> T`, or what its `return` lines give when they all agree |
+| `Client.route(...)` | `any` (another server decides) |
+| `ask ai ... -> Model`, `as T` | `Model`, `T`; plain `ask ai` is `text` |
+| `order.total`, `item.lines` | the field's type; `id` is `id` |
+| `let x = ...`, `state x = ...` | the value's type (`state x: T` uses `T`) |
+| `for o in list`, `list.where(o => ...)` | `o` is the item type |
+| literals, `+`, `-`, comparisons | `text`, `number`, `bool`, ... (`+` with text gives text) |
+
+Anything else, including `any`, objects (`{...}`), `json(...)` results and client results, is permissive: nothing is ever reported about it.
+
+### What is reported
+
+| Code | When |
+|---|---|
+| [E109](/reference/errors#e109) | a field the model doesn't have: `order.totl`, also inside `where`/`map` functions, loops and views |
+| [E134](/reference/errors#e134) | a `-> T` action or route returns another type, returns nothing, or can reach its end without `return` or `fail` |
+| [E135](/reference/errors#e135) | a state assigned (or typed state started with) another type, a component property or action argument of the wrong type, a model field assigned the wrong type |
+| [E136](/reference/errors#e136) | arithmetic on something that is not a number, `+` with a yes/no value, list or model, `has` on a number or yes/no value |
+| [W110](/reference/errors#w110) | `a is b` where `a` and `b` can never be equal (text and number, two different models) |
+| [W111](/reference/errors#w111) | a value that may be `nothing` used as if present |
+
+`text`, `email`, `url`, `date` and `id` all count as text. An object literal fits any model. Model values crossing an api keep their fields, so a page gets the same checks on what an api returns.
+
+### Nothing-safety and narrowing
+
+`T?` values, `Store.find(...)`, `.first`, `.last`, `checkToken(...)` and `user` may be `nothing`. Reading a field, calling a method, doing arithmetic with one, or passing it to an action parameter that is not optional is warning **W111** until the code has checked it:
+
+```cluub
+model Order
+  total: number
+  note: text?
+
+store Orders holds Order
+
+service OrderService
+  uses Orders
+  action total(id: text) -> number
+    let order = Orders.find(id)
+    if order is nothing
+      fail "Order not found"
+    return order.total
+
+  action noteLength(id: text) -> number
+    let order = Orders.get(id)
+    if order.note is not nothing
+      return order.note.count
+    return 0
+
+  action big(id: text) -> bool
+    let order = Orders.find(id)
+    return order is not nothing and order.total > 100
+
+  action mine() -> text
+    require user is not nothing, "Please sign in"
+    return user.id
+```
+
+The check can be `if x is not nothing` (inside the `if`), `if x is nothing` or `if not x` followed by `return` or `fail` (after the `if`), `else` branches, `require x is not nothing, "..."`, `x is not nothing and x.field`, and `x is not empty`. A list checked with `xs is not empty` (or `xs.count > 0`) has a present `xs.first` and `xs.last`. Assigning `x` again forgets the check. Fields work the same way: `if order.customer is not nothing` then `order.customer.name`.
+
+Not reported: views (member access there is null-safe), tests (a failing read fails the test anyway), `.count`, `.first`, `.last`, `.sortBy`, `.take`, `.skip` and `.reversed()` (safe on `nothing`), text interpolation of the value itself, and `user` in api routes guarded with `for signed in` or `for role`.
 
 ## Validation rules
 
