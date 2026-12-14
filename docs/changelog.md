@@ -4,6 +4,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `cluub dev` hot updates: a change to pages, components, layouts, themes or CSS swaps the new client program into open browsers, and each open page keeps its state (by page and state name), URL and scroll position. A change to models, stores, services, apis, app settings or `.env` restarts the server and then hot-updates the browsers. The page reloads only when the change can't be applied. The runtime's frontend has `replace(program)` for this.
+- `cluub dev` parses only the files that changed, and prints how long each rebuild took and how many files it parsed. The compiler exports `createCompiler()`, whose `update(files)` returns the same result as `compile()`.
+
 ## [0.1.0-beta.5] - 2026-12-01
 
 Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.

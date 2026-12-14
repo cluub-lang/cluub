@@ -35,7 +35,7 @@ node dist/start.mjs
 
 `dist/start.mjs` treats the folder *above* `dist/` as the project root: `.env` and file stores (`storage/...`) are read from there. To ship only the build, copy `dist/` into an empty folder and run it from there. The [Docker example](#docker) does exactly this.
 
-`cluub dev` writes to the same `dist/` folder, adding live reload. Run `cluub build` before deploying, so you don't ship a dev build.
+`cluub dev` writes to the same `dist/` folder, adding hot updates. Run `cluub build` before deploying, so you don't ship a dev build.
 
 ## Starting the server
 

@@ -3412,4 +3412,104 @@ service SupportBot
     JSON.stringify(res) === JSON.stringify({ got: ['cluub dev --fix', 'cluub dev --fix', 'cluub dev --fix', 'cluub dev', 'cluub dev'], noStray: true, api: 'cluub dev --fix' })
       ? ok('npm create cluub --fix: anywhere in the arguments, never taken as the name') : bad('npm create cluub --fix: anywhere in the arguments, never taken as the name', JSON.stringify(res));
   }
+
+  // ---------- cluub dev: hot updates keep page state ----------
+  {
+    const expect = (label, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(label) : bad(label, `got  ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`));
+    const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
+    // states: the page's extra states; show: what the page shows; toggle: the component's states.
+    const app = (states, show, toggle = '  state open = false\n') => compile({ 'main.clb': `component Toggle\n${toggle}  action flip\n    open = true\n  view\n    text "open {open}"\n    button "Flip", on click flip\n\npage Home at "/"\n  state loads = 0\n  state count = 0\n${states}  when loaded\n    loads = loads + 1\n  action add\n    count = count + 1\n  view\n    text "${show} {count} loads {loads}"\n    button "Add", on click add\n    Toggle\n\npage About at "/about"\n  view\n    text "about"\n` });
+    const R = makeR({ h });
+    const load = (r) => { if (!r.ok) throw new Error(formatAll(r.diagnostics, r.sources)); const p = instantiate(r.client, R); R.models = p.models; return p; };
+    const fe = createFrontend(load(app('  state gone = "g"\n', 'Count {gone}')), { headless: true, request: async () => ({ status: 200, body: null }) });
+    fe.start('/'); await fe.settle();
+    const find = (pred, nodes = fe.tree) => { for (const n of nodes) { if (n && typeof n === 'object') { if (pred(n)) return n; const f = find(pred, n.children || []); if (f) return f; } } return null; };
+    const click = async (label) => { find((n) => n.tag === 'button' && textOf([n]).includes(label))?.props.onclick?.({}); await fe.settle(); };
+    const text = () => textOf(fe.tree);
+    await click('Add'); await click('Add'); await click('Flip');
+    const before = text();
+    // New view text; `gone` removed, `fresh` new (starts from its initial value); `when loaded` doesn't run again.
+    const kept = fe.replace(load(app('  state fresh = 7\n', 'Clicks {fresh}'))); await fe.settle();
+    const after = text();
+    await click('Add');
+    const still = text();
+    // The component gains a state: its state starts again.
+    const kept2 = fe.replace(load(app('', 'Taps', '  state open = false\n  state size = 1\n'))); await fe.settle();
+    const reset = text();
+    // The open page is removed: the address is opened again (not found here; the browser reloads instead).
+    const kept3 = fe.replace(load(compile({ 'main.clb': 'page About at "/about"\n  view\n    text "about"\n' }))); await fe.settle();
+    expect('hot update: page state kept, new text shown, removed states dropped, new ones initialised', [before, kept, after, still], ['Count g 2 loads 1 Add open true Flip', true, 'Clicks 7 2 loads 1 Add open true Flip', 'Clicks 7 3 loads 1 Add open true Flip']);
+    expect('hot update: component state reset when its states change; a removed page falls back', [kept2, reset, kept3, text().includes('Page not found')], [true, 'Taps 3 loads 1 Add open false Flip', false, true]);
+  }
+
+  // ---------- cluub dev: a page edit is a hot update, a model edit restarts the server ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process'), http = await import('node:http'), net = await import('node:net');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-hot-'));
+    const write = (f, t) => { fsm.mkdirSync(pathm.dirname(pathm.join(dir, f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), t); };
+    write('app.clb', 'app Demo\n');
+    write('models/item.clb', MODEL.split('\n\n')[0] + '\n'); write('data/items.clb', 'store Items holds Item\n');
+    write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "one {n}"\n');
+    const port = await new Promise((r) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
+    const child = cp.spawn(process.execPath, [new URL('../cli/cluub.js', import.meta.url).pathname, 'dev', '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+    let out = '';
+    child.stdout.on('data', (b) => { out += b; });
+    child.stderr.on('data', (b) => { out += b; });
+    const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) { const v = fn(); if (v) return v; } return null; };
+    // Listens to /_cluub/reload like a browser; `from` is the Last-Event-ID a reconnecting browser sends.
+    const listen = (from) => {
+      const l = { messages: [], closed: false };
+      http.get({ port, path: '/_cluub/reload', headers: from ? { 'last-event-id': from } : {} }, (res) => {
+        let buf = '';
+        res.on('data', (b) => { buf += b; let i; while ((i = buf.indexOf('\n\n')) >= 0) { const ev = buf.slice(0, i); buf = buf.slice(i + 2); const d = /^data: (.*)$/m.exec(ev); if (d) l.messages.push(JSON.parse(d[1])); } });
+        res.on('close', () => { l.closed = true; });
+      }).on('error', () => { l.closed = true; });
+      return l;
+    };
+    const res = {};
+    try {
+      res.started = !!(await until(() => out.includes('Started')));
+      const a = listen();
+      const first = (await until(() => a.messages[0]))?.build;
+      write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "two {n}"\n');
+      const hot = await until(() => a.messages[1]);
+      res.page = hot && [hot.build !== first, hot.kind, hot.module === `/_cluub/app.client.js?v=${hot.build}`, a.closed];
+      res.pageLog = !!(await until(() => out.includes('hot update, page state kept')));
+      res.served = hot && (await httpFetch(`http://localhost:${port}${hot.module}`).then((r) => r.text())).includes('two ');
+      // A model edit restarts the server: the stream closes, and the browser reconnecting with its build hears a hot update.
+      write('models/item.clb', MODEL.split('\n\n')[0].replace('qty: number = 1', 'qty: number = 2') + '\n');
+      res.closed = !!(await until(() => a.closed));
+      await until(() => out.includes('server restarted'));
+      const b = listen(hot?.build);
+      const caught = await until(() => b.messages[0]);
+      res.server = caught && [caught.kind, caught.build !== hot?.build, !!caught.module];
+      // A browser whose build the hub never saw reloads (no module).
+      const c = listen('123');
+      res.unknown = (await until(() => c.messages[0]))?.module ?? null;
+    } catch (e) { res.error = e.message; }
+    finally { child.kill(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    JSON.stringify(res) === JSON.stringify({ started: true, page: [true, 'client', true, false], pageLog: true, served: true, closed: true, server: ['server', true, true], unknown: null })
+      ? ok('cluub dev: page edit is a hot update; model edit restarts the server, then a hot update') : bad('cluub dev: page edit is a hot update; model edit restarts the server, then a hot update', `${JSON.stringify(res)}\n${out.slice(-600)}`);
+  }
+
+  // ---------- incremental compiler ----------
+  {
+    const expect = (label, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(label) : bad(label, `got  ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`));
+    const { createCompiler } = await import('../compiler/index.js');
+    const c = createCompiler({ enforceFolders: true });
+    const out = (r) => [r.ok, r.diagnostics.map((d) => `${d.code}@${d.file}:${d.line}`), r.server, r.client, r.clientShell, r.themes];
+    let files = { 'app.clb': 'app Shop\n', 'models/item.clb': MODEL.split('\n\n')[0] + '\n', 'data/items.clb': 'store Items holds Item\n', 'ui/pages/home.clb': 'page Home at "/"\n  state n = 1\n  view\n    text "n {n}"\n' };
+    const steps = [];
+    const step = (next) => { files = next; const r = c.update(files); steps.push([r.parsed, JSON.stringify(out(r)) === JSON.stringify(out(compile(files, { enforceFolders: true })))]); };
+    step(files);
+    step({ ...files, 'ui/pages/home.clb': files['ui/pages/home.clb'].replace('n {n}', 'items {n}') });
+    step({ ...files, 'ui/pages/home.clb': files['ui/pages/home.clb'].replace('state n = 1', 'state n = Missing.list()') }); // an error
+    step({ ...files, 'ui/pages/home.clb': 'page Home at "/"\n  state n = 1\n  view\n    text "n {n}"\n' });
+    const { 'models/item.clb': _, ...noModel } = files;
+    step(noModel);
+    step({ ...noModel, 'ui/pages/about.clb': 'page About at "/about"\n  view\n    text "about"\n' });
+    expect('incremental compiler: same result as compile(), unchanged files not parsed again', steps, [
+      [['app.clb', 'models/item.clb', 'data/items.clb', 'ui/pages/home.clb'], true], [['ui/pages/home.clb'], true], [['ui/pages/home.clb'], true],
+      [['ui/pages/home.clb'], true], [[], true], [['ui/pages/about.clb'], true]]);
+  }
 }

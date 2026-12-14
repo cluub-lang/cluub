@@ -35,6 +35,19 @@ Compile time grows roughly linearly with code size. The figure `cluub build` pri
 
 The `ai-chat` template gave similar numbers (build 54 ms, test 87 ms). Most of every command is Node.js starting up: compiling takes under 1 ms, and writing `dist/` takes a few.
 
+## Dev loop (`cluub dev`)
+
+**Method:** measured on 2026-12-04 on the test machine above, with Cluub 0.1.0-beta.5 plus the incremental dev loop. A script created a project from the `showcase` template (20 files), started `cluub dev`, listened on `/_cluub/reload` like a browser, then changed the text of a page ten times and a message in a service ten times. It reports medians of the time `cluub dev` prints and of the time from writing the file to the update reaching the listener.
+
+| Edit (`showcase` template) | Rebuild printed | Compile | Files parsed | Save to browser |
+|---|---|---|---|---|
+| a page's text (hot update, no server restart) | 17 ms | 5 ms | 1 of 20 | 87 ms |
+| a service's message (server restart, then hot update) | 18 ms | 4.8 ms | 1 of 20 | 91 ms |
+
+`cluub dev` keeps each file's syntax tree and parses only the files whose text changed; checking and code generation run on every save, because they look across files. In one long-running process the compile figure is mostly JIT warm-up: once warm, a full compile of this template takes about 1 ms and an incremental one about half that. Most of "save to browser" is the file watcher and the 60 ms that `cluub dev` waits for more saves before rebuilding. The rebuild figure includes writing `dist/` and, for server changes, restarting the server. No numbers were measured in a real browser.
+
+The incremental compiler is part of the compiler's public API: `createCompiler(opts).update(files)` returns the same result as `compile(files, opts)`, plus `parsed`, the files it parsed.
+
 ## Test run time
 
 **Method:** the same script compiled each project plus its generated tests, then called `runTests()` from `runtime/testing.js` 10 times. Each test gets a fresh in-memory backend, and UI tests render headlessly against it.

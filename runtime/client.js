@@ -357,7 +357,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   theme ||= prog.app?.settings?.theme || null;
   if (theme && !headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
 
+  // The api client, rebuilt in place when a hot update brings a new program (pages keep the same object).
   const api = {};
+  function buildApi() {
+  for (const k of Object.keys(api)) delete api[k];
   for (const [name, routes] of Object.entries(prog.apiSpec)) {
     api[name] = {};
     for (const [rname, r] of Object.entries(routes)) {
@@ -377,8 +380,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       };
     }
   }
+  }
+  buildApi();
 
-  const matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
+  let matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
   function match(to) {
     const clean = to.split('?')[0].replace(/\/+$/, '') || '/';
     // The query string (?page=2&q=tea) is readable in the page as `query`.
@@ -425,7 +430,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function makeDollar(params, query = {}) {
-    const localStates = new Map();
+    const localStates = new Map(); // key → { state, names }
+    // After a hot update: the component states to compare with the new program's (kept when a component
+    // at the same place still has the same state names, else started again).
+    let recheck = null;
     const $d = {
       api, params, query, C: prog.components,
       errors: {}, // field errors from the last failed api call, shown by `field` and `fields`
@@ -468,9 +476,21 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       theme: () => theme,
       // Component state, one copy per place on the page (kept until the visitor leaves the page).
       local(key, init) {
-        if (!localStates.has(key)) localStates.set(key, new Proxy(init(), { set(t, k, v) { t[k] = v; schedule(); return true; } }));
-        return localStates.get(key);
+        let kept = localStates.get(key);
+        if (kept && recheck?.has(key)) {
+          recheck.delete(key);
+          const fresh = init();
+          if (Object.keys(fresh).join() !== kept.names) kept = null;
+        }
+        if (!kept) {
+          const t = init();
+          kept = { state: new Proxy(t, { set(o, k, v) { o[k] = v; schedule(); return true; } }), names: Object.keys(t).join() };
+          localStates.set(key, kept);
+        }
+        return kept.state;
       },
+      // A hot update: the next draw checks each component's state against the new program.
+      hot(p) { $d.C = p.components; $d.models = p.models; recheck = new Set(localStates.keys()); },
       // `upload`: sends the chosen file to the server and returns the stored file value.
       async upload(f) {
         const bytes = new Uint8Array(await f.arrayBuffer());
@@ -532,7 +552,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     }
   }
 
-  const byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
+  let byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
   // The pages a page is `inside`, outermost first (Settings, then Account, for a page inside Account inside Settings).
   function outerPages(d) {
     const out = [];
@@ -621,6 +641,34 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       go(initial ?? (globalThis.location ? location.pathname + location.search : '/'), true);
       return app;
     },
+    // A hot update (`cluub dev`): swap in a new program and draw again, keeping the open page. Each open
+    // page (and the pages it is inside) keeps the values of its states that still exist, by name; new states
+    // start from their initial values, and `on load` doesn't run again. Component state stays where the
+    // component at that place has the same states. Returns false when the open page can't be kept (it was
+    // removed, or the address now opens another page): the address is then opened again from scratch.
+    replace(next) {
+      prog = next;
+      buildApi();
+      matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
+      byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
+      const reopen = (kept) => { go(path, true); return kept; };
+      if (!page?.def) return reopen(true); // not found, blocked or still checking: nothing to keep
+      const m = match(path);
+      const chain = m ? outerPages(m.p) : [];
+      const old = page.parents || [];
+      if (!m || m.p.name !== page.def.name || chain.length !== old.length || chain.some((d, i) => d.name !== old[i].def.name) || [...chain, m.p].some((d) => !d.create)) return reopen(false);
+      const swap = (o, def) => {
+        o.$.hot(prog);
+        const inst = def.create(o.$);
+        for (const k of Object.keys(inst.s)) if (k in o.inst.s) inst.s[k] = o.inst.s[k];
+        return { ...o, def, inst };
+      };
+      const parents = chain.map((def, i) => swap(old[i], def));
+      page = { ...swap(page, m.p), parents, parent: parents[parents.length - 1] || null, drawError: null, drawAt: null };
+      if (live && !liveOff && [page, ...parents].some((x) => Object.keys(x.inst.changed || {}).length)) liveOff = live(onLive);
+      render();
+      return true;
+    },
   };
   return app;
 }
@@ -628,11 +676,15 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
 // Accepts the generated program as a function (browser module) or as source text (playground).
 export function bootClient(program, opts) {
   const R = makeR({ h });
-  const prog = typeof program === 'function' ? program(R) : instantiate(program, R);
-  R.models = prog.models;
+  const load = (p) => { const out = typeof p === 'function' ? p(R) : instantiate(p, R); R.models = out.models; return out; };
+  let prog = load(program);
   // pageModule(name) imports a page built into its own file; it gets R and the shared models.
   const loadPage = opts?.pageModule ? async (name) => (await opts.pageModule(name)).default(R, prog) : null;
-  return createFrontend(prog, { ...opts, loadPage });
+  const fe = createFrontend(prog, { ...opts, loadPage });
+  // A hot update takes the new program as a function (browser module) or source text, like bootClient.
+  const replace = fe.replace;
+  fe.replace = (program) => replace((prog = load(program)));
+  return fe;
 }
 
 export { makeR, instantiate };

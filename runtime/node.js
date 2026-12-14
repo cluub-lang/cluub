@@ -252,7 +252,7 @@ export function loadServerProgram(dist, R) {
   return { code, prog: instantiate(code, R, { name: pathToFileURL(file).href, map }) };
 }
 
-export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()) }) {
+export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()), reload = null }) {
   const env = loadEnv(root);
   const settings = {};
   const R = createBackendR({ env, settings });
@@ -540,6 +540,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     if (dev && url.pathname === '/_cluub/reload') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      // `cluub dev` passes its reload hub, which outlives server restarts: it tells a browser that
+      // reconnects (Last-Event-ID: the build it runs) how to catch up, by a hot update or a reload.
+      if (reload) { reload.connect(res, req.headers['last-event-id'] || null); req.on('close', () => reload.disconnect(res)); return; }
       // Each build has an id; a browser that reconnects and sees a new id reloads.
       res.write(`data: ${buildId}\n\n`);
       reloadClients.add(res);

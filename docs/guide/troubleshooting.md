@@ -201,9 +201,9 @@ Don't edit files in `tests/generated/`: the next run overwrites them. Fix the co
 
 **Symptom:** `cluub dev` prints `✓ Rebuilt in 4.6ms`, but the browser keeps showing the old page.
 
-How it works: each build has an id. When the dev server restarts, the browser's live-reload connection drops, reconnects, receives the new id, and reloads. In our test the new id arrived about 3 seconds after saving, because browsers wait a few seconds before reconnecting. So **wait a moment** before refreshing by hand.
+How it works: each build has an id, sent to the page over `/_cluub/reload`. A frontend change (pages, components, layouts, themes, CSS) comes with the new client program, which the page swaps in while keeping its state; the browser console says `Cluub: hot update`. A server change (models, stores, services, apis, app settings, `.env`) restarts the server: the connection drops, reconnects within about 300 ms, says which build the page runs, and gets the hot update. The page reloads instead when the change can't be applied: the open page was removed, the build before had errors, or `cluub dev` itself was restarted. In our test the update reached the page about 90 ms after saving.
 
-If it still doesn't reload:
+If it still doesn't update:
 
 * **Only `.clb`, `.css` and `.env` changes are watched.** Saving an image in `assets/` doesn't trigger a rebuild. Save any `.clb` file, or restart `cluub dev`.
 * **Compile errors keep the old build running.** The terminal shows the errors and `Waiting for you to fix the errors above…`, and the browser keeps the last good version.

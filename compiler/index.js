@@ -13,25 +13,35 @@ import { findDeprecations } from './migrate.js';
 export { format } from './format.js';
 export { fix } from './fix.js';
 
-// files: { "models/todo.clb": "model Todo ...", ... }
-export function compile(files, opts = {}) {
-  const started = (globalThis.performance ?? Date).now();
+const now = () => (globalThis.performance ?? Date).now();
+
+// Parses one file: its syntax tree (null when it could not be parsed), the diagnostics of the parse
+// (and of deprecated forms), and the declarations that failed to parse.
+function parseFile(file, src, opts) {
+  const diags = [];
+  let prog = null;
+  try {
+    prog = parse(src, file);
+    // W109: a deprecated form, with its replacement (`cluub migrate` rewrites them all).
+    for (const d of findDeprecations(src, file, opts.deprecations)) diags.push({ severity: 'warning', code: 'W109', message: `${d.message} It is deprecated since Cluub ${d.since}${d.removal ? ` and will be removed in ${d.removal}` : ''}.`, hint: `${d.hint || `Write \`${d.replacement}\` instead.`} \`cluub migrate\` rewrites every deprecated form for you.`, file, line: d.line, col: d.col, length: d.length });
+    for (const d of prog.errors) diags.push({ severity: 'error', ...d });
+  }
+  catch (e) {
+    if (e instanceof CluubError) diags.push({ severity: 'error', ...e.diag, file: e.diag.file || file });
+    else throw e;
+  }
+  return { prog, diags, failed: prog ? prog.failed : [] };
+}
+
+// Checks the parsed files together, then generates the code.
+function link(parsed, files, opts, started) {
   const rep = new Reporter();
   const programs = [];
   const failed = []; // declarations that could not be parsed
-  for (const [file, src] of Object.entries(files)) {
-    try {
-      const prog = parse(src, file);
-      programs.push(prog);
-      // W109: a deprecated form, with its replacement (`cluub migrate` rewrites them all).
-      for (const d of findDeprecations(src, file, opts.deprecations)) rep.warn({ code: 'W109', message: `${d.message} It is deprecated since Cluub ${d.since}${d.removal ? ` and will be removed in ${d.removal}` : ''}.`, hint: `${d.hint || `Write \`${d.replacement}\` instead.`} \`cluub migrate\` rewrites every deprecated form for you.`, file, line: d.line, col: d.col, length: d.length });
-      for (const d of prog.errors) rep.error(d);
-      failed.push(...prog.failed);
-    }
-    catch (e) {
-      if (e instanceof CluubError) rep.error({ ...e.diag, file: e.diag.file || file });
-      else throw e;
-    }
+  for (const p of parsed) {
+    if (p.prog) programs.push(p.prog);
+    rep.items.push(...p.diags.map((d) => ({ ...d })));
+    failed.push(...p.failed);
   }
   const decls = programs.flatMap((p) => p.decls);
   const apps = decls.filter((d) => d.kind === 'App');
@@ -46,8 +56,42 @@ export function compile(files, opts = {}) {
     decls, app: apps[0] || null, sources: files,
   };
   if (result.ok) Object.assign(result, generate(decls, apps[0]));
-  result.ms = Math.round(((globalThis.performance ?? Date).now() - started) * 10) / 10;
+  result.ms = Math.round((now() - started) * 10) / 10;
   return result;
+}
+
+// files: { "models/todo.clb": "model Todo ...", ... }
+export function compile(files, opts = {}) {
+  const started = now();
+  return link(Object.entries(files).map(([file, src]) => parseFile(file, src, opts)), files, opts, started);
+}
+
+// An incremental compiler for watch loops (`cluub dev`, editors, the playground). update(files) takes
+// every file of the project, like compile(), and returns the same result; a file whose path and text are
+// the same as in the previous update is not parsed again (its syntax tree is reused). Checking and code
+// generation run on every update: they look across files, and they are fast. `result.parsed` lists the
+// files this update parsed. Pure and browser-safe, like compile().
+export function createCompiler(opts = {}) {
+  let cache = new Map(); // file → { src, parsed }
+  return {
+    update(files) {
+      const started = now();
+      const next = new Map();
+      const parsed = [];
+      for (const [file, src] of Object.entries(files)) {
+        const hit = cache.get(file);
+        if (hit && hit.src === src) { next.set(file, hit); continue; }
+        next.set(file, { src, parsed: parseFile(file, src, opts) });
+        parsed.push(file);
+      }
+      cache = next; // removed files are dropped
+      const result = link([...next.values()].map((e) => e.parsed), files, opts, started);
+      result.parsed = parsed;
+      return result;
+    },
+    // Forgets every parsed file: the next update parses them all.
+    reset() { cache = new Map(); },
+  };
 }
 
 export function formatAll(diags, sources, color = false) {

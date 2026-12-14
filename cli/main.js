@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { compile, formatAll, formatDiagnostic, generateTests, explain, CODES, sourceMap, migrate, format, fix } from '../compiler/index.js';
+import { compile, createCompiler, formatAll, formatDiagnostic, generateTests, explain, CODES, sourceMap, migrate, format, fix } from '../compiler/index.js';
 import { createProject } from './new.js';
 
 const HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -224,10 +224,22 @@ const live = (cb) => {
   open();
   return () => { stopped = true; ws.close(); };
 };
-bootClient(program, { root: document.getElementById('app'), request, live, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
-${dev ? `// Live reload: reload when the dev server reports a new build.
+const fe = bootClient(program, { root: document.getElementById('app'), request, live, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
+${dev ? `// Hot updates: the dev server reports each new build. A build it can apply in place comes with the new
+// client program: it is swapped in and the open page keeps its state; anything else reloads the page.
 let build = null;
-new EventSource('/_cluub/reload').onmessage = (e) => { if (build === null) build = e.data; else if (e.data !== build) location.reload(); };` : ''}
+new EventSource('/_cluub/reload').onmessage = async (e) => {
+  let m; try { m = JSON.parse(e.data); } catch { m = { build: e.data }; }
+  if (build === null || m.build === build) { build = m.build; return; }
+  build = m.build;
+  if (!m.module) { location.reload(); return; }
+  try {
+    const next = (await import(m.module)).default;
+    for (const l of document.querySelectorAll('link[rel=stylesheet]')) { const u = new URL(l.href); u.searchParams.set('v', m.build); l.href = u.href; }
+    if (!fe.replace(next)) { location.reload(); return; }
+    console.info('Cluub: hot update (' + m.kind + ' change), page state kept');
+  } catch (err) { console.error(err); location.reload(); }
+};` : ''}
 `);
   const userCss = path.join(root, 'theme.css');
   const assets = path.join(root, 'assets');
@@ -304,6 +316,44 @@ async function start() {
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
 
+// How a dev rebuild reaches open browsers: 'client' (only the frontend changed: hot update), 'server'
+// (the server program or .env changed: restart it, then hot update), 'none' (same output).
+function devChange(prev, r, others) {
+  if (prev.server !== r.server || prev.npm !== r.npm || others.includes('.env')) return 'server';
+  if (prev.client !== r.client || prev.themes !== r.themes || others.length) return 'client';
+  return 'none';
+}
+
+// The dev server's /_cluub/reload hub (server-sent events). It outlives server restarts: each message
+// carries the build id (the SSE id), so a browser that reconnects after a restart says which build it runs
+// (Last-Event-ID), and hears how to catch up: a hot update with the new client module, or a reload when a
+// change since its build can't be applied in place (or the hub never saw its build).
+function reloadHub() {
+  const clients = new Set();
+  let current = null;
+  const since = new Map(); // build id → 'client' | 'server' | 'reload': what changed since that build
+  const rank = { client: 1, server: 2, reload: 3 };
+  const message = (from) => {
+    const kind = from === current ? null : since.get(from);
+    const m = { build: current };
+    if (kind && kind !== 'reload') Object.assign(m, { kind, module: `/_cluub/app.client.js?v=${current}` });
+    return `retry: 300\nid: ${current}\ndata: ${JSON.stringify(m)}\n\n`;
+  };
+  return {
+    connect(res, from) { clients.add(res); res.write(message(from ?? current)); },
+    disconnect(res) { clients.delete(res); },
+    publish(build, kind) {
+      const prev = current;
+      current = build;
+      if (prev === null || kind === 'start') return;
+      for (const [id, k] of since) since.set(id, rank[k] >= rank[kind] ? k : kind);
+      since.set(prev, kind);
+      while (since.size > 100) since.delete(since.keys().next().value);
+      for (const res of clients) res.write(message(prev));
+    },
+  };
+}
+
 async function dev() {
   const root = findRoot();
   // Shown after every rebuild, which clears the screen.
@@ -313,22 +363,39 @@ async function dev() {
   let srv = null;
   // --fix: files this process wrote, so writing them doesn't trigger another rebuild.
   const selfWrites = new Map();
+  // Only the files that changed are parsed again.
+  const compiler = createCompiler({ enforceFolders: true });
+  const hub = reloadHub();
+  let last = null; // the last build that compiled
+  let failed = false; // a build failed since then
+  const touched = new Set(); // changed files that aren't .clb (theme.css, .env)
   const rebuild = async (first) => {
+    const started = performance.now();
     const fixed = flags.fix ? applyFixes(root, { selfWrites }) : [];
-    const r = compileProject(root);
+    const r = compiler.update(readSources(root));
+    const others = [...touched]; touched.clear();
     console.clear?.();
     for (const a of fixed) console.log(`${green('✓ fixed')} ${a.file}:${a.line} ${dim(a.code)} ${a.title}`);
     const ok = report(r);
-    if (!ok) { console.log(dim('Waiting for you to fix the errors above…')); return; }
+    if (!ok) { failed = true; console.log(dim('Waiting for you to fix the errors above…')); return; }
     if (!port) port = Number(process.env.PORT || 0);
+    // What changed decides how open browsers catch up: the server restarts only when its program (or .env)
+    // changed; the browsers get the new client program and keep their page state.
+    const kind = !srv ? 'start' : failed ? 'reload' : devChange(last, r, others);
+    failed = false; last = r;
     writeDist(root, r, { dev: true });
-    if (srv) await srv.close();
-    srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, buildId: String(Date.now()) });
-    port = srv.port;
-    console.log(`${green('✓')} ${first ? 'Started' : 'Rebuilt'} in ${r.ms}ms ${dim(`(${summary(r)})`)}\n  ${cyan(`http://localhost:${port}`)}  ${dim('· watching for changes · Ctrl+C to stop')}${debugNote ? `\n${debugNote}` : ''}`);
+    if (kind !== 'client' && kind !== 'none') {
+      if (srv) await srv.close();
+      srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, reload: hub });
+      port = srv.port;
+    }
+    if (kind !== 'none') hub.publish(String(Date.now()), kind);
+    const ms = Math.round(performance.now() - started);
+    const how = { start: '', client: ' · hot update, page state kept', server: ' · server restarted, page state kept', reload: ' · browsers reload', none: ' · nothing to update' }[kind];
+    console.log(`${green('✓')} ${first ? 'Started' : 'Rebuilt'} in ${ms}ms ${dim(`(compiled in ${r.ms}ms, parsed ${r.parsed.length} of ${Object.keys(r.sources).length} files${how})`)}\n  ${dim(summary(r))}\n  ${cyan(`http://localhost:${port}`)}  ${dim('· watching for changes · Ctrl+C to stop')}${debugNote ? `\n${debugNote}` : ''}`);
   };
   await rebuild(true);
-  let timer = null;
+  let timer = null, running = Promise.resolve();
   fs.watch(root, { recursive: true }, (_, file) => {
     const f = String(file || '');
     if (!f || f.startsWith('dist') || f.startsWith('storage') || !(f.endsWith('.clb') || f.endsWith('.css') || f === '.env')) return;
@@ -338,8 +405,10 @@ async function dev() {
       if (now === selfWrites.get(rel)) return; // our own --fix write
       selfWrites.delete(rel);
     }
+    if (!rel.endsWith('.clb')) touched.add(rel);
     clearTimeout(timer);
-    timer = setTimeout(() => rebuild(false).catch((e) => console.error(red(e.message))), 60);
+    // One rebuild at a time: a save during a server restart waits for it.
+    timer = setTimeout(() => { running = running.then(() => rebuild(false)).catch((e) => console.error(red(e.message))); }, 60);
   });
 }
 
