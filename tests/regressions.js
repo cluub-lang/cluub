@@ -2295,6 +2295,40 @@ service OrderService
     finally { await srv?.close(); if (blocked) blocker.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
     port > 0 && port !== 3000 ? ok('port 0 is any free port, even while 3000 is taken') : bad('port 0 is any free port, even while 3000 is taken', JSON.stringify({ port, err }));
   }
+  // Bug hunt (0.1.0-beta.6): incremental compile keeps E127 after a model goes away; no W111 after try or
+  // while; model fields are type-checked; --mutate / --min-score parsing; hot swap resets a state whose kind changed.
+  {
+    const { createCompiler } = await import('../compiler/index.js');
+    const res = {};
+    const base = { 'models/o.clb': 'model Order\n  title: text\n', 'data/o.clb': 'store Orders holds Order\n  seed\n    Order(title: "a")\n' };
+    const cc = createCompiler(); cc.update(base);
+    const codes = (r) => r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code).sort().join(',');
+    const gone = { 'data/o.clb': base['data/o.clb'] };
+    res.incremental = codes(cc.update(gone)) === codes(compile(gone)) && codes(compile(gone)).includes('E127');
+    const svc = (body) => `model Order\n  title: text\n\nstore Orders holds Order\n\nservice S\n  uses Orders\n  action a(id: text) -> text\n${body}`;
+    const w111 = (src) => compile({ 'main.clb': src }).diagnostics.filter((d) => d.code === 'W111').length;
+    res.afterTry = w111(svc('    let o = Orders.find(id)\n    require o is not nothing, "no"\n    try\n      log "x"\n    catch p\n      log "y"\n    return o.title\n')) === 0;
+    res.afterWhile = w111(svc('    let o = Orders.find(id)\n    while o is nothing\n      o = Orders.find(id)\n    return o.title\n')) === 0;
+    res.modelArgs = compile({ 'main.clb': 'model Order\n  title: text\n  total: number\n\nservice S\n  action a() -> Order\n    return Order(title: 1, total: [1])\n' }).diagnostics.filter((d) => d.code === 'E135').length === 2;
+    const { createFrontend, makeR, instantiate, h, findNode } = await import('../runtime/client.js');
+    // The second version starts n as text, so its action sets text too (a number would be E135).
+    const page = (init, text) => compile({ 'main.clb': `page P at "/"\n  state n = ${init}\n  action bump()\n    n = ${init === '0' ? '2' : '"two"'}\n  view\n    button "Bump", on click bump\n    text "N {n} ${text}"\n` }).client;
+    const fe = createFrontend(instantiate(page('0', 'a'), makeR({ h })), { headless: true, request: async () => ({ status: 200, body: null }) });
+    fe.start('/'); await fe.settle();
+    findNode(fe.tree, (n) => n.tag === 'button').props.onclick({}); await fe.settle();
+    fe.replace(instantiate(page('"zero"', 'b'), makeR({ h }))); await fe.settle();
+    res.hotKind = JSON.stringify(fe.tree).includes('N zero b');
+    Object.values(res).every(Boolean) ? ok('bug hunt beta.6: incremental E127, narrowing after try/while, model field types, hot swap kinds') : bad('bug hunt beta.6: incremental E127, narrowing after try/while, model field types, hot swap kinds', JSON.stringify(res));
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), { spawnSync } = await import('node:child_process');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-mut-'));
+    const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+    const run = (...a) => spawnSync(process.execPath, [cli, ...a], { cwd: pathm.join(dir, 'm'), encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    spawnSync(process.execPath, [cli, 'new', 'm', '--template=blank'], { cwd: dir, encoding: 'utf8' });
+    const r1 = run('test', '--mutate=1', '--min-score'), r2 = run('test', '--mutate=false'), r3 = run('test', '--mutate', '1');
+    fsm.rmSync(dir, { recursive: true, force: true });
+    const flagsOk = r1.status === 1 && /--min-score needs a percentage/.test(r1.stderr) && r2.status === 0 && !/Mutation/.test(r2.stdout) && r3.status === 0 && !/No test name contains/.test(r3.stderr + r3.stdout);
+    flagsOk ? ok('cli: --min-score needs a value, --mutate=false is off, --mutate 1 takes the count') : bad('cli: --min-score needs a value, --mutate=false is off, --mutate 1 takes the count', JSON.stringify([r1.status, r1.stderr, r2.status, r2.stdout.slice(-200), r3.status, (r3.stderr + r3.stdout).slice(-200)]));
+  }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
   {

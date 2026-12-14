@@ -18,6 +18,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `cluub dev` and the language server kept missing the "each seed line is one Order" error (E127) after the model was removed or renamed.
+- No false "may be nothing" warning (W111) after a `try` block or a `while` loop that ends with the value present; `Order(...)` arguments are type-checked against the fields.
+- `cluub test --min-score` without a value fails clearly, `--mutate=false` (or `0`) turns mutation off, and `--mutate 5` takes the count.
+- A hot update starts a state over when its starting value changes kind (`state n = 0` to `"zero"`).
 - `startServer({ port: 0 })` now takes any free port instead of falling back to 3000, which made the self-test crash when port 3000 was in use.
 - Database `where` / `list`: a condition part that can't run in SQL under `or` or `not` (like `not (o.item has "x")`) no longer leaves its value behind as an extra query parameter, which made SQLite fail with "column index out of range".
 - A member of a number literal (`9.count`) compiled to JavaScript that does not parse. Found by the fuzzer.

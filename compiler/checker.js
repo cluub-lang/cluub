@@ -800,6 +800,7 @@ class Checker {
       return;
     }
     if (c.kind === 'Name') {
+      e.isModel = false; // set on every pass: the incremental compiler reuses syntax trees
       this.expr(c, ctx, scopes);
       const ref = c.ref;
       if (ref?.kind === 'model') {

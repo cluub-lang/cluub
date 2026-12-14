@@ -18,6 +18,8 @@ for (let i = 0; i < rest.length; i++) {
   if (rest[i].startsWith('--') && rest[i].includes('=')) { const [k, ...v] = rest[i].slice(2).split('='); flags[k] = v.join('='); }
   // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
   else if (rest[i] === '--inspect') flags.inspect = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
+  // --mutate takes a count only when a number follows (`cluub test --mutate orders` filters by "orders").
+  else if (rest[i] === '--mutate') flags.mutate = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
   else if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
   else args.push(rest[i]);
 }
@@ -25,6 +27,7 @@ for (let i = 0; i < rest.length; i++) {
 for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage']) {
   if (typeof flags[k] === 'string') flags[k] = !/^(no|n|false|0|off)$/i.test(flags[k]);
 }
+if (typeof flags.mutate === 'string' && /^(no|n|false|off|0)$/i.test(flags.mutate)) flags.mutate = false;
 // A flag that needs a value but got none.
 for (const k of ['template', 'db', 'port', 'out', 'for']) {
   if (flags[k] === true || flags[k] === '') { console.error(`\x1b[31m✗ --${k} needs a value, like --${k} ${{ template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa' }[k]}.\x1b[0m`); process.exit(1); }
@@ -528,7 +531,8 @@ async function mutationReport(root, r, { runTests, env, npm, aiReplies }) {
   const { runMutation } = await import('../compiler/mutate.js');
   const limit = typeof flags.mutate === 'string' && /^\d+$/.test(flags.mutate) ? Number(flags.mutate) : Infinity;
   if (typeof flags.mutate === 'string' && !Number.isFinite(limit)) throw new Error(`--mutate takes a number of mutants, for example --mutate=50 (got "${flags.mutate}").`);
-  const min = flags['min-score'] === undefined ? null : Number(flags['min-score']);
+  const raw = flags['min-score'];
+  const min = raw === undefined ? null : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
   if (min !== null && !(min >= 0 && min <= 100)) throw new Error(`--min-score needs a percentage from 0 to 100, for example --min-score 80 (got "${flags['min-score']}").`);
   console.log(dim(`Mutation testing: changing service and api code${Number.isFinite(limit) ? ` (at most ${limit} changes)` : ''} and running the tests against each change…`));
   const quiet = (opts) => runTests({ ...opts, env, npm, aiReplies });

@@ -660,7 +660,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       const swap = (o, def) => {
         o.$.hot(prog);
         const inst = def.create(o.$);
-        for (const k of Object.keys(inst.s)) if (k in o.inst.s) inst.s[k] = o.inst.s[k];
+        // A kept value must still be the same kind as the new starting value (`state n = 0` changed to "zero" starts over).
+        const same = (a, b) => a == null || b == null || (Array.isArray(a) === Array.isArray(b) && typeof a === typeof b);
+        for (const k of Object.keys(inst.s)) if (k in o.inst.s && same(inst.s[k], o.inst.s[k])) inst.s[k] = o.inst.s[k];
         return { ...o, def, inst };
       };
       const parents = chain.map((def, i) => swap(old[i], def));

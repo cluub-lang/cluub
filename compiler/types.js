@@ -245,12 +245,13 @@ class Typer {
       case 'While': {
         E(s.cond);
         const r = this.branch(s.body, cx, [...cx.facts, ...facts(s.cond, true)]);
-        cx.facts = intersect(cx.facts, r.facts);
+        cx.facts = new Set([...intersect(cx.facts, r.facts), ...facts(s.cond, false)]); // after the loop its condition is false
         return false;
       }
       case 'Try': {
         const a = this.branch(s.body, cx, cx.facts);
-        const sub = { ...cx, facts: new Set(), scopes: [...cx.scopes, new Map([[s.errName, ANY]])] };
+        // The handler may start anywhere in the body: keep only what held before it and still holds after it.
+        const sub = { ...cx, facts: intersect(cx.facts, a.facts), scopes: [...cx.scopes, new Map([[s.errName, ANY]])] };
         const b = this.block(s.handler, sub);
         cx.facts = a.term ? sub.facts : b.term ? a.facts : intersect(a.facts, sub.facts);
         return a.term && b.term;
@@ -493,7 +494,18 @@ class Typer {
     const types = this.argTypes(e, cx);
     if (c.kind !== 'Name') { this.expr(c, cx); return ANY; }
     const ref = c.ref;
-    if (ref?.kind === 'model') return { k: 'model', decl: ref.decl };
+    if (ref?.kind === 'model') {
+      // Model(field: value): each named value must fit the field's type.
+      e.args.forEach((a, i) => {
+        const f = a.name && ref.decl.fields?.find((x) => x.name === a.name);
+        if (!f?.type) return;
+        const ft = this.type(f.type);
+        // Models convert text to numbers, bools and dates themselves ("12" becomes 12), so text is fine there.
+        if (types[i]?.k === 'prim' && types[i].name === 'text') return; // blank text even becomes an empty list
+        if (!fits(types[i], ft)) this.err('E135', `${ref.decl.name} field "${f.name}" is ${show(ft)}, but this is ${show(types[i])}.`, 'Pass a value of the field\'s type.', a.value);
+      });
+      return { k: 'model', decl: ref.decl };
+    }
     if (ref?.kind === 'action') {
       this.checkArgs(e, types, ref.action.params, c.name, cx);
       return ref.action.returns ? this.type(ref.action.returns) : ANY;
