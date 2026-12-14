@@ -103,6 +103,9 @@ export const CODES = {
   E128: 'Nested page is not valid',
   E129: 'Theme token is not valid',
   E130: 'Component styles are not valid',
+  E132: 'Schedule is not valid',
+  E133: '`cache` on a route that is not an api `get`',
+  E134: '`run ... later` does not call a service action',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',
@@ -119,4 +122,5 @@ export const CODES = {
   W107: 'Layout without exactly one slot',
   W108: 'Unknown app setting',
   W109: 'Deprecated syntax',
+  W110: 'Cache time is not valid',
 };

@@ -47,6 +47,8 @@ A test has a name and a body; there are no other members. The body can use every
 | `fake Client.route returns value` | Until the test ends, calls to that client route answer `value` (checked arguments first, as always). A quick function gets the call's arguments: `fake Weather.today returns city => {temp: city.count}`. |
 | `fake Client.route fails "message"` | Calls to that route fail with a network error whose message contains `message`, as when the outside service is down. |
 | `request method "/path" [with {...}]` | Sends an HTTP request to your apis. `method` is `get`, `post`, `put`, `patch` or `delete`. Returns `{status, body}`. |
+| `wait for jobs` | Runs the background jobs queued with `run ... later` now. See [Background jobs and schedules](#background-jobs-and-schedules). |
+| `run schedule Service` / `run schedule Service.action` | Runs the service's `every` schedules (or the one that runs `action`) once. |
 
 ## Behaviour
 
@@ -253,6 +255,22 @@ test "server validation appears on screen"
   click "Add"
   expect screen has "title must be at least 3 characters"
 ```
+
+## Background jobs and schedules
+
+```cluub
+test "joining sends a welcome email"
+  Signup.join("ada@example.com")
+  expect sentEmails().length is 0
+  wait for jobs
+  expect sentEmails().length is 1
+
+test "the hourly cleanup removes drafts"
+  run schedule Reports.cleanup
+  expect Orders.count() is 0
+```
+
+In tests, jobs from `run ... later` don't run by themselves: they wait in the queue until the test says `wait for jobs`, which runs them (and any jobs they queue) one after another as the user who queued them. A failing job is retried at once, up to 3 times; if it still fails, `wait for jobs` fails the test with the job's error. Jobs still queued when the test ends are dropped. Schedules never run on their own in tests: `run schedule Reports` runs every `every` schedule of `Reports` once, with no signed-in user, and `run schedule Reports.cleanup` only the one that runs `cleanup` ([E132](/reference/errors#e132) if there is none). Both statements work only in tests ([E120](/reference/errors#e120)).
 
 ## Edge cases & limits
 

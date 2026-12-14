@@ -56,6 +56,32 @@ The server:
 
 Production mode simply means `cluub start` or `node dist/start.mjs` instead of `cluub dev`. `NODE_ENV` isn't used.
 
+On `SIGTERM` (Docker, Kubernetes, systemd) the server stops taking new connections, `/ready` answers 503, and requests in flight and background jobs from `run ... later` get up to 10 seconds to finish before the process exits.
+
+## Several processes: `--workers`
+
+One Node process uses one CPU core. To use more, start several workers that share the port:
+
+```bash
+cluub start --workers 4            # or --workers auto: one per CPU core
+CLUUB_WORKERS=auto node dist/start.mjs
+```
+
+A primary process starts the workers (Node's `cluster`) and hands each new connection to one of them. What is shared, and what isn't:
+
+| | With `--workers N` |
+|---|---|
+| `rateLimit`, `loginLimit`, `aiLimit`, `aiBudget` | **Shared.** The counters live in the primary, so a visitor gets the same limit whichever worker answers. |
+| Live updates (`when "Orders" changes`, `notify`) | **Shared.** A change made through one worker reaches pages connected to every worker. |
+| Route caches (`cache "30 seconds"`) | Each worker keeps its own answers, but a store change in any worker clears them all. |
+| Schedules (`every "1 hour"`) and the clean-up of unused uploads | Run in **one** worker only (the first; if it stops, its replacement takes over). |
+| Background jobs (`run ... later`) | Run in the worker that queued them. |
+| Stores `saved in sqlite`, postgres, mysql, mongo | Shared: every worker reads and writes the same database. SQLite opens the file in WAL mode with a 5-second busy timeout, which is safe across processes on one machine. |
+| Memory stores and `saved in "file.json"` stores | **Not shared**: each worker has its own copy, so workers would disagree. The server warns at startup; use a database store with workers. |
+| SAML replay protection, sign-in sessions | Sessions are signed cookies, so they work on every worker. The list of SAML assertions already used is kept per worker. |
+
+A worker that crashes is started again, after a short wait that grows if it keeps crashing (up to 30 seconds). On `SIGTERM` the primary asks every worker to drain (as above) and exits when they have. Set `CLUUB_WORKER_HEADER=1` to have every answer name the process that gave it in an `x-cluub-worker` header, to check how requests are spread; leave it off in production. Several machines behind a load balancer don't share anything but the database: rate limits and live updates then work per machine.
+
 ## Docker with PostgreSQL
 
 When the app's stores are `saved in postgres`, `saved in mysql` or `saved in mongo`, `cluub build --docker` adds a `db` service (PostgreSQL 18, MySQL 8.4 or MongoDB 7, with a health check and its own volume) to `docker-compose.yml` and points the app's `DATABASE_URL` at it. Set `POSTGRES_PASSWORD`, `MYSQL_PASSWORD` or `MONGO_PASSWORD` in `.env` before the first `docker compose up`, or set `DATABASE_URL` there to use a managed database instead.
@@ -78,7 +104,7 @@ location /_cluub/live {
 }
 ```
 
-Changes are announced within one server process. If you run several processes, a page hears only about changes made through its own process. See [Live updates](/reference/page#live-updates).
+Changes are announced to every worker of one `cluub start --workers N`. If you run the app on several machines (or several separate `cluub start` processes), a page hears only about changes made through its own machine. See [Live updates](/reference/page#live-updates).
 
 ## Uploaded files
 
@@ -113,6 +139,8 @@ On startup the server reads `.env` from the project root and merges it with the 
 | `CLUUB_UPLOADS` | folder for uploaded files when not using S3 (default `storage/uploads`) |
 | `CLUUB_TRUST_PROXY` | `1` to read the visitor address from `X-Forwarded-For` (rate limits) and the scheme from `X-Forwarded-Proto` |
 | `CLUUB_LOG` | `json`: one JSON line per request and error, for log collectors (see [Logs, metrics and traces](#logs-metrics-and-traces)) |
+| `CLUUB_WORKERS` | number of worker processes (`auto`: one per CPU core); the same as `cluub start --workers`. Default 1 |
+| `CLUUB_JOB_RETRY_MS` | wait before a failed background job is tried again (default 1000; doubled for each retry) |
 | `CLUUB_METRICS_TOKEN` | turns on `GET /metrics` (Prometheus), for requests that send it as `Authorization: Bearer <token>` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` | send a trace span per request to an OpenTelemetry collector (OTLP over HTTP, JSON) |
 | `NO_COLOR` | plain output for the CLI and the server log |

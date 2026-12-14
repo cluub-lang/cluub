@@ -35,6 +35,13 @@ export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta', 'saml'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
 export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors', 'files', 'aiCache', 'aiFast', 'autoIndexes'];
+// `every "..."` schedules (UTC) and `cache "..."` times. The runtime reads the same forms (runtime/core.js parseSchedule).
+export const SCHEDULE_RE = /^\s*(?:(\d+)\s*(seconds?|minutes?|hours?|days?)|(?:an?|one)?\s*(second|minute|hour|day)|(day|sunday|monday|tuesday|wednesday|thursday|friday|saturday) at ([01]?\d|2[0-3]):([0-5]\d))\s*$/i;
+export function cacheMs(text) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(seconds?|minutes?|hours?)\s*$/i.exec(String(text ?? ''));
+  return m && Number(m[1]) > 0 ? Math.round(Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5 }[m[2][0].toLowerCase()]) : null;
+}
+const fixedText = (e) => (e?.kind === 'Str' && e.parts.every((p) => p.text !== undefined) ? e.parts.map((p) => p.text).join('') : null);
 export const FOLDERS = {
   App: '', Model: 'models', Store: 'data', Client: 'network', Service: 'services', Api: 'api',
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
@@ -297,6 +304,10 @@ class Checker {
       r.allParams = routeParams(r, base);
       if (r.guard) this.guardExpr(r.guard, d);
       for (const p of r.params) this.checkType(p.type);
+      if (r.cache) {
+        if (d.kind !== 'Api' || r.method !== 'GET') this.err('E133', `\`cache\` keeps answers of api \`get\` routes; ${d.name}.${r.name} is ${d.kind === 'Api' ? `a ${r.method.toLowerCase()} route` : 'a call to another server'}.`, 'Only reading routes can be cached: move `cache` to a `get` route of an api, or remove it.', r.cacheAt, 5);
+        else if (fixedText(r.cache) === null || cacheMs(fixedText(r.cache)) === null) this.warn('W110', `cache must look like "30 seconds"${fixedText(r.cache) !== null ? `, not "${fixedText(r.cache)}"` : ''}; the route will not be cached.`, 'Use a number followed by seconds, minutes or hours, like `cache "5 minutes"`.', r.cache);
+      }
     }
   }
 
@@ -324,6 +335,16 @@ class Checker {
     this.usesCheck(d);
     const ctx = this.ctx(d, 'Service');
     this.actions(d, d.actions, ctx);
+    for (const sc of d.schedules || []) {
+      const text = fixedText(sc.when);
+      if (text === null || !SCHEDULE_RE.test(text) || /^\s*0+\s/.test(text) || /^\s*\d+\s*ms/i.test(text))
+        this.err('E132', `${text === null ? 'A schedule must be fixed text' : `"${text}" is not a schedule Cluub understands`}.`, 'Write a time between runs, like `every "15 minutes"` or `every "1 hour"`, or a time of day in UTC, like `every "day at 06:00"` or `every "monday at 09:30"`.', sc.whenAt);
+      if (sc.action) {
+        const a = d.actions.find((x) => x.name === sc.action);
+        if (!a) { const x = suggest(sc.action, d.actions.map((y) => y.name)); this.err('E132', `${d.name} has no action "${sc.action}" to run on schedule.`, x ? `Did you mean "${x}"?` : 'Name an action of this service, or put the steps indented below `every`.', sc.actionAt, sc.action.length); }
+        else if (a.params.some((p) => !p.optional && !p.default)) this.err('E132', `${d.name}.${sc.action} needs values, but a schedule calls it with none.`, 'Give its parameters defaults, or write a small action without parameters for the schedule.', sc.actionAt, sc.action.length);
+      } else this.block(sc.body, ctx, new Map());
+    }
     if (d.actions.length > 8) this.warn('W103', `${d.name} has ${d.actions.length} actions. Large services are hard to test and change.`,
       'Split it into smaller services with one responsibility each (Single Responsibility Principle).', d);
     this.unused(d, ctx);
@@ -511,7 +532,7 @@ class Checker {
 
   stmt(s, ctx, scopes) {
     const sub = (body, extra = new Map()) => { const sc = [...scopes, extra]; for (const x of body) this.stmt(x, ctx, sc); };
-    const testOnly = () => { if (ctx.kind !== 'Test') this.err('E120', `\`${s.kind === 'ExpectFails' || s.kind === 'Expect' ? 'expect' : s.kind === 'FakeClient' ? 'fake' : s.kind.toLowerCase()}\` can only be used inside a \`test\`.`, 'Move this into a test block in the tests/ folder.', s); };
+    const testOnly = () => { if (ctx.kind !== 'Test') this.err('E120', `\`${s.kind === 'ExpectFails' || s.kind === 'Expect' ? 'expect' : s.kind === 'FakeClient' ? 'fake' : s.kind === 'RunSchedule' ? 'run schedule' : s.kind === 'WaitForJobs' ? 'wait for jobs' : s.kind.toLowerCase()}\` can only be used inside a \`test\`.`, 'Move this into a test block in the tests/ folder.', s); };
     switch (s.kind) {
       case 'Let': {
         const top = scopes[scopes.length - 1];
@@ -557,6 +578,24 @@ class Checker {
       case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
       case 'Try': sub(s.body); sub(s.handler, new Map([[s.errName, { kind: 'local' }]])); break;
+      case 'RunLater': {
+        if (!['Service', 'Api', 'Test'].includes(ctx.kind)) this.err('E201', '`run ... later` queues a background job on the server, so it belongs in a service, an api route or a test.', 'Call an api route that queues the job.', s);
+        this.expr(s.call, ctx, scopes);
+        const c = s.call;
+        const target = c.kind === 'Call' && c.callee.kind === 'Member' && c.callee.obj.kind === 'Name' ? this.decls.get(c.callee.obj.name) : null;
+        const ok = c.kind === 'Call' && c.callee.kind === 'Member' && c.callee.obj.kind === 'Name' && (!target || target.kind === 'Service'); // an unknown name is E105 already
+        if (!ok) this.err('E134', '`run ... later` runs a service action in the background.', 'Write `run Mailer.welcome(account) later`, where Mailer is a service the code `uses`.', s);
+        break;
+      }
+      case 'RunSchedule': {
+        testOnly();
+        const d = this.decls.get(s.service);
+        if (!d || d.kind !== 'Service') this.err('E105', `"${s.service}" is not a service.`, 'Write `run schedule Reports` with a service that has `every` schedules.', s.serviceAt, s.service.length);
+        else if (!(d.schedules || []).length) this.err('E132', `${s.service} has no \`every\` schedule.`, 'Add one, like `every "1 hour" run cleanup`.', s.serviceAt, s.service.length);
+        else if (s.action && !d.schedules.some((sc) => sc.action === s.action)) this.err('E132', `No schedule of ${s.service} runs "${s.action}".`, `Write \`run schedule ${s.service}\` to run all its schedules.`, s.actionAt, s.action.length);
+        break;
+      }
+      case 'WaitForJobs': testOnly(); break;
       case 'Notify':
         if (!['Service', 'Test'].includes(ctx.kind)) this.err('E201', '`notify` tells pages that something changed, so it belongs in a service action.', 'Call a service that notifies.', s);
         this.expr(s.channel, ctx, scopes);

@@ -40,6 +40,8 @@ service Name
 | parameter `= default` | Value used when the caller leaves the parameter out. | No | none |
 | `-> type` | Declares what the action returns. | No | none |
 | `about` as the first statement | Describes the action (used by `cluub explain`). | No | none |
+| `every "1 hour" run name` | Runs the action `name` of this service on a schedule. See [Scheduled tasks](#scheduled-tasks-every). | No | none |
+| `every "day at 06:00"` + indented body | Runs the indented statements on a schedule. | No | none |
 
 ### Statements in actions
 
@@ -75,6 +77,33 @@ service Name
 **Calls inside quick functions.** Calls to a dependency cannot go inside `x => ...` ([E108](/reference/errors#e108): ``Calls to Orders can't go inside a quick `x => ...` function.``). Use a `for` loop.
 
 **Folder and naming.** Services live in `services/` ([E301](/reference/errors#e301)). The service name is PascalCase; action, parameter and `let` names are camelCase ([E103](/reference/errors#e103)).
+
+## Background jobs: `run ... later`
+
+```cluub
+service Signup
+  uses Accounts, Mailer
+  action join(email: email) -> Account
+    let account = Accounts.add(Account(email: email))
+    run Mailer.welcome(account) later
+    return account
+```
+
+`run Service.action(args) later` queues the call and goes on at once; the request is answered without waiting for it. The arguments are worked out when the line runs. The job then runs in the same server process, after the answer has been sent, as the same signed-in user (`user` is the same). If it fails it is tried again up to 3 times, after 1, 2 and 4 seconds; the last failure is logged as an error (a JSON line with `"msg": "job failed"` when `CLUUB_LOG=json`). Inside a `transaction` the job is queued only when the transaction commits; if it rolls back, the job never runs. Jobs live in memory: a server that is stopped waits for running jobs during its drain time (see [Deployment](/guide/deployment#starting-the-server)), but jobs still queued when the process dies are lost, so keep anything that must happen for sure in a store. `/ready` shows the number of queued jobs and `/metrics` has `cluub_jobs_queued`. Allowed in services, apis and tests; it must call a service action ([E134](/reference/errors#e134)). In tests the job waits until the test says [`wait for jobs`](/reference/test#background-jobs-and-schedules).
+
+## Scheduled tasks: `every`
+
+```cluub
+service Reports
+  uses Orders
+  every "1 hour" run cleanup
+  every "day at 06:00"
+    log "orders so far: {Orders.count()}"
+  action cleanup()
+    Orders.removeWhere(o => o.status is "draft")
+```
+
+`every "..."` runs an action of the service (`run name`, an action that needs no values) or the indented statements on a schedule. The schedule is a time between runs, `"30 seconds"`, `"15 minutes"`, `"1 hour"`, `"2 days"` (also `"hour"`, `"day"`), counted from when the server starts, or a time of day in **UTC**, `"day at 06:00"` or `"monday at 09:30"`. The compiler checks the text ([E132](/reference/errors#e132)). A schedule runs with no signed-in user, in exactly one process (with `cluub start --workers N`, the first worker), and a run that is still going when the next one is due is skipped. Errors are logged like job errors. Runs that fall while the server is stopped are not made up. Tests run schedules on demand with [`run schedule Reports`](/reference/test#background-jobs-and-schedules).
 
 **Suggestions.** An action with more than 25 statements gives W102; a service with more than 8 actions gives W103; a dependency listed but never used, or listed twice, gives W101.
 

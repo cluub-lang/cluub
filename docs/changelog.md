@@ -4,6 +4,13 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `cluub start --workers N` (or `CLUUB_WORKERS`, `auto` for one per CPU core; also `node dist/start.mjs`) runs several worker processes on one port. Rate limits and live updates are shared through the primary process, schedules and the upload clean-up run in one worker, crashed workers are restarted, and `SIGTERM` drains them all. The server warns when memory or JSON-file stores would not be shared.
+- `run Service.action(args) later` queues a background job: it runs after the answer is sent, as the same user, with up to 3 retries; failures are logged, `/ready` and `/metrics` show the queue, and shutdown waits for running jobs. Tests run queued jobs with `wait for jobs`.
+- `every "1 hour" run cleanup` / `every "day at 06:00"` with a body: scheduled tasks in services (UTC, checked at compile time, E132), run in one process. Tests trigger them with `run schedule Reports`.
+- `cache "30 seconds"` on api `get` routes: answers kept per address and signed-in user until any store changes, with `ETag` and 304 replies (E133, W110).
+
 ## [0.1.0-beta.5] - 2026-12-01
 
 Tools (`cluub fmt`, `cluub fix`, `cluub migrate`, step debugging), SAML sign-in, MySQL and MongoDB in new projects, request protection, observability, private files, faster and cheaper AI, and a language specification.

@@ -26,8 +26,8 @@ for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitla
   if (typeof flags[k] === 'string') flags[k] = !/^(no|n|false|0|off)$/i.test(flags[k]);
 }
 // A flag that needs a value but got none.
-for (const k of ['template', 'db', 'port', 'out', 'for']) {
-  if (flags[k] === true || flags[k] === '') { console.error(`\x1b[31m✗ --${k} needs a value, like --${k} ${{ template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa' }[k]}.\x1b[0m`); process.exit(1); }
+for (const k of ['template', 'db', 'port', 'out', 'for', 'workers']) {
+  if (flags[k] === true || flags[k] === '') { console.error(`\x1b[31m✗ --${k} needs a value, like --${k} ${{ template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa', workers: '4' }[k]}.\x1b[0m`); process.exit(1); }
 }
 
 const commands = {
@@ -69,7 +69,7 @@ ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)
 ${bold('Ship')}
   cluub ci [--gitlab | --azure] [--deploy]          Write a CI pipeline (GitHub Actions, GitLab CI or Azure Pipelines)
   cluub build [--docker]                            Compile to dist/ (--docker: add Dockerfile + compose)
-  cluub start [--port 3000]                         Run the built app
+  cluub start [--port 3000] [--workers N|auto]      Run the built app (N processes share the port)
   cluub backup [--out folder]                       Save every saved store (and uploads) as JSON
   cluub restore <folder> [--replace]                Load a backup into the stores
   cluub errors [CODE]                               Look up an error code
@@ -163,12 +163,15 @@ function writeDist(root, result, { dev = false } = {}) {
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer } from './runtime/node.js';
+import { runServer } from './runtime/node.js';
 const dist = path.dirname(fileURLToPath(import.meta.url));
-const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: Number(process.env.PORT || 0) });
-console.log(\`Running at http://localhost:\${srv.port}\`);
-// Docker, Kubernetes and systemd stop with SIGTERM: finish the requests in flight, then exit.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
+// CLUUB_WORKERS=4 (or auto, one per CPU core): that many processes share the port.
+const srv = await runServer({ root: path.resolve(dist, '..'), dist, port: Number(process.env.PORT || 0) });
+if (!srv.worker) {
+  console.log(\`Running at http://localhost:\${srv.port}\`);
+  // Docker, Kubernetes and systemd stop with SIGTERM: finish the requests in flight, then exit.
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
+}
 `);
   fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from '/_cluub/runtime/client.js';
 import program from '/_cluub/app.client.js';
@@ -298,9 +301,11 @@ async function start() {
   const root = findRoot();
   const dist = path.join(root, 'dist');
   if (!fs.existsSync(path.join(dist, 'server.js'))) throw new Error('Nothing built yet. Run `cluub build` first (or `cluub dev`).');
-  const { startServer } = await import('../runtime/node.js');
-  const srv = await startServer({ root, dist, port: Number(flags.port || process.env.PORT || 0) });
-  console.log(`${green('✓')} Running at ${cyan(`http://localhost:${srv.port}`)}`);
+  const { runServer } = await import('../runtime/node.js');
+  // --workers N (or CLUUB_WORKERS; auto = one per CPU core): N processes share the port.
+  const srv = await runServer({ root, dist, port: Number(flags.port || process.env.PORT || 0), workers: flags.workers ?? process.env.CLUUB_WORKERS });
+  if (srv.worker) return;
+  console.log(`${green('✓')} Running at ${cyan(`http://localhost:${srv.port}`)}${srv.workers ? dim(` (${srv.workers} workers)`) : ''}`);
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
 

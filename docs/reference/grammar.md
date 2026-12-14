@@ -149,7 +149,9 @@ client_member= about
              | "import" , NAME , "from" , "npm" , TEXT , NEWLINE
              | "extern" , NAME , [ "(" , [ params ] , ")" ] , [ "->" , type ] , [ "from" , NAME ] , NEWLINE
              | route_head , NEWLINE ;
-route_head   = method , NAME , "at" , PATH , [ "with" , params ] , [ "->" , type ] , [ guard ] ;   (* no guard in a client *)
+route_head   = method , NAME , "at" , PATH , [ "with" , params ] , [ "->" , type ] ,
+               [ cache ] , [ guard ] , [ cache ] ;   (* no guard or cache in a client *)
+cache        = "cache" , TEXT ;                    (* api `get` routes only (E133) *)
 guard        = "for" , ( "signed" , "in" | "role" , expression ) ;
 method       = "get" | "post" | "put" | "patch" | "delete" ;
 PATH         = TEXT ;     (* plain text; "{name}" marks a path parameter, not interpolation *)
@@ -160,7 +162,8 @@ param        = NAME , [ ":" , type ] , [ "=" , expression ] ;
 ### service
 
 ```ebnf
-service      = "service" , NAME , block( about | uses | action ) ;
+service      = "service" , NAME , block( about | uses | action | every ) ;
+every        = "every" , TEXT , ( "run" , NAME , NEWLINE | statements ) ;   (* schedule text checked (E132) *)
 action       = "action" , NAME , [ "(" , [ params ] , ")" ] , [ "->" , type ] , statements ;
 ```
 
@@ -227,6 +230,7 @@ statement    = "let" , NAME , "=" , expression , NEWLINE
              | "notify" , TEXT , NEWLINE
              | "use" , "theme" , expression , NEWLINE
              | "transaction" , statements
+             | "run" , postfix , "later" , NEWLINE           (* a service action call (E134) *)
              | about
              | test_statement
              | expression , NEWLINE ;
@@ -244,7 +248,9 @@ test_statement                                    (* only inside `test` (E120) *
              | "click" , expression , NEWLINE
              | "type" , expression , "into" , expression , NEWLINE
              | "upload" , TEXT , "into" , expression , NEWLINE
-             | "sign" , "in" , "with" , NAME , "as" , expression , NEWLINE ;
+             | "sign" , "in" , "with" , NAME , "as" , expression , NEWLINE
+             | "run" , "schedule" , NAME , [ "." , NAME ] , NEWLINE
+             | "wait" , "for" , "jobs" , NEWLINE ;
 ```
 
 * `try` without `catch` is a syntax error. If the `catch` name is omitted it is `error`.

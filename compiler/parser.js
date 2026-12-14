@@ -280,7 +280,11 @@ class Parser {
     r.pathText = this.rawPath(r.path, t);
     if (this.eat('with')) r.params = this.params(false);
     if (this.eat('->')) r.returns = this.type();
+    // `cache "30 seconds"`, before or after the guard.
+    const cacheOpt = () => { if (this.isName('cache') && this.is('string', 1)) { const ct = this.next(); r.cache = this.expr(); r.cacheAt = ct; } };
+    cacheOpt();
     r.guard = this.guard();
+    if (!r.cache) cacheOpt();
     return r;
   }
 
@@ -324,6 +328,16 @@ class Parser {
       about: () => { d.about = this.aboutLine(); },
       uses: (u) => { d.uses.push(...this.usesLine(u)); },
       action: (a) => { d.actions.push(this.action(a)); },
+      // `every "1 hour" run cleanup` (an action of this service) or `every "day at 06:00"` with a body.
+      every: (et) => {
+        const sc = this.node('Schedule', et, { text: null, action: null, body: null });
+        const st = this.peek();
+        if (!this.is('string')) this.fail('Expected the schedule in quotes, like `every "1 hour"` or `every "day at 06:00"`.', 'Write `every "1 hour" run cleanup`, or `every "day at 06:00"` with the steps indented below.', st, 'E132');
+        sc.when = this.expr(); sc.whenAt = st;
+        if (this.isName('run')) { this.next(); const at = this.peek(); sc.action = this.name('an action of this service'); sc.actionAt = at; this.endLine(); }
+        else sc.body = this.statements();
+        (d.schedules ||= []).push(sc);
+      },
     });
     return d;
   }
@@ -545,6 +559,28 @@ class Parser {
           s[key] = this.expr();
         }
         if (!s.subject || !s.text) this.fail('An email needs a `subject` and a `text`.', 'Write `send email to account.email, subject "Welcome", text "Hello"`.', t);
+        this.endLine(); return s;
+      }
+      // `run Mailer.welcome(account) later` queues a background job. Tests: `run schedule Reports[.cleanup]`.
+      case 'run': {
+        if (this.isName('schedule', 1) && this.is('name', 2)) {
+          this.next(); this.next();
+          const nt = this.peek();
+          const s = this.node('RunSchedule', t, { service: this.name('a service name'), serviceAt: nt, action: null });
+          if (this.eat('.')) { const at = this.peek(); s.action = this.name('an action name'); s.actionAt = at; }
+          this.endLine(); return s;
+        }
+        if (!(this.is('name', 1) && this.isOp('.', 2))) break;
+        this.next();
+        const s = this.node('RunLater', t, { call: this.expr() });
+        this.word('later', 'Write `run Mailer.welcome(account) later` to run it in the background after the answer is sent.');
+        this.endLine(); return s;
+      }
+      // Tests: `wait for jobs` runs the queued background jobs (and their retries) now.
+      case 'wait': {
+        if (!(this.isName('for', 1) && this.isName('jobs', 2))) break;
+        this.next(); this.next(); this.next();
+        const s = this.node('WaitForJobs', t, {});
         this.endLine(); return s;
       }
       case 'notify': {

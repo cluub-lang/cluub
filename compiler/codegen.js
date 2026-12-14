@@ -3,7 +3,7 @@
 //   client program: models, pages, components, layouts, api spec
 // Each program is a function body that receives the runtime object `R`,
 // so the same output runs in Node, in the browser and in the playground.
-import { routeParams, pathParams } from './checker.js';
+import { routeParams, pathParams, cacheMs } from './checker.js';
 import { scopeCss } from './css.js';
 
 const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models').split(' '));
@@ -263,6 +263,15 @@ class Gen {
       case 'Return': return cx.tx ? `${pad}return { r: ${s.value ? E(s.value) : 'undefined'} };\n` : `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
       case 'UseTheme': return `${pad}$.useTheme(${E(s.theme)});\n`;
       case 'Notify': return `${pad}R.notify(${E(s.channel)});\n`;
+      // The arguments are worked out now; the call runs later (R.later in runtime/core.js).
+      case 'RunLater': {
+        const c = s.call;
+        const vals = (c.resolved?.filled || []).map((a) => (a ? E(a.value) : 'undefined'));
+        while (vals.length && vals[vals.length - 1] === 'undefined') vals.pop();
+        return `${pad}R.later(${S(`${c.callee.obj.name}.${c.callee.prop}`)}, ${E(c.callee.obj)}, ${S(c.callee.prop)}, [${vals.join(', ')}]);\n`;
+      }
+      case 'RunSchedule': return `${pad}await T.schedule(${S(s.service)}, ${s.action ? S(s.action) : 'null'});\n`;
+      case 'WaitForJobs': return `${pad}await T.waitForJobs();\n`;
       case 'SendEmail': return `${pad}await R.email({ to: ${E(s.to)}, subject: ${E(s.subject)}, text: ${E(s.text)} });\n`;
       case 'Transaction': {
         const n = `__tx${this.txN = (this.txN || 0) + 1}`;
@@ -363,7 +372,10 @@ class Gen {
     for (const a of d.actions) {
       out += `  async ${a.name}(${a.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) {\n${this.block(a.body, cx, 2)}  }\n`;
     }
-    out += `};\nservices.${d.name}.uses = ${S(d.uses.map((u) => u.name))};\nservices.${d.name}.actions = ${S(Object.fromEntries(d.actions.map((a) => [a.name, a.params.map((p) => p.name)])))};\n`;
+    (d.schedules || []).forEach((sc, i) => { if (sc.body) out += `  async __every${i}() {\n${this.block(sc.body, cx, 2)}  }\n`; });
+    out += `};\nservices.${d.name}.uses = ${S(d.uses.map((u) => u.name))};`;
+    if (d.schedules?.length) out += `\nservices.${d.name}.schedules = ${S(d.schedules.map((sc, i) => ({ every: sc.when.parts.map((p) => p.text ?? '').join(''), method: sc.action || `__every${i}` })))};`;
+    out += `\nservices.${d.name}.actions = ${S(Object.fromEntries(d.actions.map((a) => [a.name, a.params.map((p) => p.name)])))};\n`;
     return out;
   }
 
@@ -408,7 +420,7 @@ class Gen {
     const routes = d.routes.map((r) => {
       if (r.method === 'OAUTH') return `  {method:"OAUTH", name:${S(r.name)}, provider:${S(r.provider)}, path:${S(joinPath(d.baseText, r.pathText))}, params:[], guard:null, redirect:${r.redirect ? this.expr(r.redirect, cx) : '"/"'},\n   handler: async (d, {profile}) => {\n${this.block(r.body, cx, 3)}   }}`;
       const ps = r.allParams || routeParams(r, d.baseText);
-      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},${this.signsIn(r.body) ? ' login:true,' : ''}\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
+      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},${this.signsIn(r.body) ? ' login:true,' : ''}${r.cache && cacheMs(r.cache.parts?.map((p) => p.text ?? '').join('')) ? ` cache:${cacheMs(r.cache.parts.map((p) => p.text ?? '').join(''))},` : ''}\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
     });
     return `apis.push({name:${S(d.name)}, base:${S(d.baseText)}, guard:${this.guard(d.guard, cx)}, uses:${S(d.uses.map((u) => u.name))}, routes:[\n${routes.join(',\n')}\n]});\n`;
   }
