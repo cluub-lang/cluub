@@ -8,6 +8,19 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 - `cluub dev` hot updates: a change to pages, components, layouts, themes or CSS swaps the new client program into open browsers, and each open page keeps its state (by page and state name), URL and scroll position. A change to models, stores, services, apis, app settings or `.env` restarts the server and then hot-updates the browsers. The page reloads only when the change can't be applied. The runtime's frontend has `replace(program)` for this.
 - `cluub dev` parses only the files that changed, and prints how long each rebuild took and how many files it parsed. The compiler exports `createCompiler()`, whose `update(files)` returns the same result as `compile()`.
+- Store permissions: `allow read when item.ownerId is user.id or user.role is "admin"`, `allow add`, `allow update, remove when ...` on a store say who may do what to its items. The server checks them on every store call in a request or test (reads leave out other users' items, `get` / `find` answer not found, refused writes fail with 403), database stores put the read rule in the query, seeds and upgrades skip them, and `cluub explain` lists them. New diagnostic **E131**.
+- A conformance suite (`tests/conformance/`, 75 small programs by area of the [specification](/reference/specification#the-conformance-suite), each with passing `test` blocks or a `# expect: E105` line) and a compiler fuzzer (`node tests/fuzz.js --seed N --count 5000`) that checks generated and randomly broken programs; both run in `npm test`.
+- `cluub test --coverage`: which backend `.clb` lines the tests ran, as a table per file and `coverage/lcov.info` for CI tools. New projects ignore `coverage/`.
+- `cluub test --mutate[=N] [--min-score X]`: mutation testing of service and api code; lists each change the tests don't notice with its file and line, and a mutation score.
+- `cluub lsp`, a language server for editors: inline errors for the whole project (with links to the error codes), completion, hover docs, go to definition, find references, project-wide rename, formatting, quick fixes and fix all (`source.fixAll.cluub`, for fix on save). See [Editors](/guide/editors).
+- A VS Code extension in `editors/vscode/` (no dependencies) that runs the project's `cluub lsp`, sets 2-space indentation for `.clb` files and allows breakpoints in them; `node editors/vscode/package.mjs` builds the `.vsix`.
+
+### Fixed
+
+- `startServer({ port: 0 })` now takes any free port instead of falling back to 3000, which made the self-test crash when port 3000 was in use.
+- Database `where` / `list`: a condition part that can't run in SQL under `or` or `not` (like `not (o.item has "x")`) no longer leaves its value behind as an extra query parameter, which made SQLite fail with "column index out of range".
+- A member of a number literal (`9.count`) compiled to JavaScript that does not parse. Found by the fuzzer.
+- `cluub fmt` read a lone carriage return (`\r`) as a space while the compiler reads it as a line end, so formatting such a file changed it again on a second run or refused to format it. Found by the fuzzer.
 
 ## [0.1.0-beta.5] - 2026-12-01
 

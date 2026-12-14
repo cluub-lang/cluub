@@ -151,6 +151,59 @@ cluub explain --for qa --out qa-overview.md
 
 The report lists the number of hand-written and generated tests, every test name with its file and line, and **"Edge cases to explore manually"**: one line for every `require` and `fail` in every service, phrased as the condition to break, for example `TodoService.add: check "Title must be at least 3 characters" appears when NOT (title.count is at least 3)`. Use it as the starting checklist for exploratory testing and to spot rules nobody has tested yet. Run `cluub test` first so the generated tests exist and are listed.
 
+## Coverage
+
+```bash
+cluub test --coverage
+```
+
+runs the tests as usual, then prints which backend lines ran:
+
+```text
+Coverage (backend .clb lines that ran during the tests)
+  File                       Lines      %   Not run
+  api/todo-api.clb           3/5        60.0   12, 15
+  services/todo-service.clb  9/12       75.0   21, 28, 29
+  All files                  12/17      70.6
+Wrote coverage/lcov.info
+```
+
+* A line counts when it holds a statement (a `let`, `return`, `require`, `if`, call, ...); declarations, `about` lines and blank lines don't. A statement inside an `if` that no test takes shows up under **Not run**.
+* It measures the backend program (services, apis, models, stores) during the whole run, generated tests included. Test files themselves are left out. Pages run in the headless frontend and are not measured.
+* `coverage/lcov.info` is standard LCOV with `.clb` paths, so CI tools (Codecov, Coveralls, GitLab, SonarQube) can show it. New projects ignore `coverage/` in `.gitignore`.
+
+Coverage says what ran, not what was checked: a test that calls an action and expects nothing covers every line of it. Mutation testing answers the second question.
+
+## Mutation testing
+
+```bash
+cluub test --mutate             # every change
+cluub test --mutate=50          # at most 50 changes, spread over the project
+cluub test --mutate --min-score 80   # exit code 1 below 80 %
+```
+
+Cluub makes one small change at a time to your service and api code, and runs the generated and your own tests against it:
+
+| Change | Example |
+|---|---|
+| Flip a comparison | `is` ↔ `is not`, `<` ↔ `>=`, `>` ↔ `<=` |
+| Swap logic and arithmetic | `and` ↔ `or`, `+` ↔ `-`, `plus` ↔ `minus` |
+| Flip a constant | `true` ↔ `false`, `yes` ↔ `no` |
+| Drop a rule | remove a `require` line |
+| Lose a result | `return total` → `return nothing` |
+
+A change is **killed** when a test fails, and **survives** when every test still passes. Each survivor is listed with its file and line:
+
+```text
+Survived (the tests still pass with this change: add a test that tells the difference)
+  ● services/shipping.clb:5  returns `nothing` instead
+
+4 killed, 1 survived of 5
+Mutation score: 80%
+```
+
+Here no test checks what an order over 100 pays (line 5 is `return 0` inside `if total > 100`): add `expect Shipping.cost(150) is 0`. The score is killed / (killed + survived). Changes that don't compile are skipped, and code inside `while` loops is left alone (a flipped condition could loop forever). The report never fails the command unless you pass `--min-score`, so you can start with a report and add the threshold in CI once the score is where you want it.
+
 ## CI
 
 `cluub test` exits with **code 1** if the project doesn't compile or any test fails, and **0** otherwise. `cluub check` exits 1 on errors, while warnings and suggestions don't fail it. `cluub build` exits 1 on errors.

@@ -1,0 +1,86 @@
+{
+  "name": "cluub",
+  "displayName": "Cluub",
+  "description": "Cluub language support: highlighting, inline errors, completion, hover docs, go to definition, rename, formatting, quick fixes and fix on save.",
+  "version": "0.1.0",
+  "publisher": "cluub-lang",
+  "license": "MIT",
+  "homepage": "https://cluub-lang.github.io/guide/editors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cluub-lang/cluub.git"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "keywords": [
+    "cluub",
+    "clb"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:cluub",
+    "workspaceContains:**/app.clb"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "cluub",
+        "aliases": [
+          "Cluub",
+          "cluub"
+        ],
+        "extensions": [
+          ".clb"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "cluub",
+        "scopeName": "source.cluub",
+        "path": "../cluub.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "cluub"
+      }
+    ],
+    "commands": [
+      {
+        "command": "cluub.restartServer",
+        "title": "Cluub: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Cluub",
+      "properties": {
+        "cluub.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the Cluub language server (inline errors, completion, hover, rename, formatting, quick fixes)."
+        },
+        "cluub.server.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the cluub command. Empty: the project's node_modules/.bin/cluub, else `npx --no-install cluub`."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[cluub]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false,
+        "editor.defaultFormatter": "cluub-lang.cluub"
+      }
+    }
+  }
+}

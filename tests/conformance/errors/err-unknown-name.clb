@@ -1,0 +1,4 @@
+# expect: E105
+service Calc
+  action one() -> number
+    return missing + 1

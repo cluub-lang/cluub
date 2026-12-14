@@ -24,6 +24,11 @@ description: Write and maintain tests for Cluub apps (service rules, api contrac
 - AI is fake: plain prompts return `AI reply to: ...`, `as one of` returns the first option, `as Model` a valid sample. Assert on structure, not on wording.
 - Clients return nothing in tests unless faked: `fake Weather.today returns {temp: 21}` tests the code that reads an answer, `fake Weather.today fails "down"` the outage path. Test your code around the outside API, never the API itself.
 
+## Finding weak spots
+
+- `cluub test --coverage` lists the backend lines no test runs (and writes `coverage/lcov.info`). Write a test for each branch under "Not run".
+- `cluub test --mutate` (or `--mutate=50` on a big project) changes service and api code one step at a time (`is` ↔ `is not`, `<` ↔ `>=`, `and` ↔ `or`, `+` ↔ `-`, a dropped `require`, `return nothing`) and lists each change no test noticed with its file and line. For each survivor, add an `expect` that tells the original from the change (usually a boundary value or the error of a `require`). `--min-score 80` fails CI below 80 %.
+
 ## Done when
 
 `cluub test` passes with no skipped areas, and every new rule or bug fix has its own test.

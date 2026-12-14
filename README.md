@@ -95,7 +95,7 @@ Or let each user of your app bring theirs: set `aiKeys "user"` and add the built
 | `skills/` | Claude skills copied into every new project (feature, backend, frontend, naming, tests, reviews, fixes, security, accessibility, debugging) |
 | `.claude/`, `CLAUDE.md` | Claude skills and rules for contributing to Cluub itself |
 | `docs/` | the [documentation site](https://cluub-lang.github.io/) (VitePress) with a live playground |
-| `editors/` | TextMate grammar for syntax highlighting |
+| `editors/` | TextMate grammar for syntax highlighting, and the VS Code extension (`editors/vscode/`) that runs the language server `cluub lsp` ([Editors](https://cluub-lang.github.io/guide/editors)) |
 | `LANGUAGE.md` | the complete language reference (also what `cluub make` gives the AI) |
 | `tests/` | self-test: templates, examples, every docs sample, regressions (`npm test`) |
 

@@ -14,7 +14,7 @@ const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red 
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check'];
+  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage', 'mutate'];
   if (rest[i].startsWith('--') && rest[i].includes('=')) { const [k, ...v] = rest[i].slice(2).split('='); flags[k] = v.join('='); }
   // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
   else if (rest[i] === '--inspect') flags.inspect = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
@@ -22,7 +22,7 @@ for (let i = 0; i < rest.length; i++) {
   else args.push(rest[i]);
 }
 // A switch written as --fix=false (or no, n, 0) is off; any other value turns it on.
-for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check']) {
+for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage']) {
   if (typeof flags[k] === 'string') flags[k] = !/^(no|n|false|0|off)$/i.test(flags[k]);
 }
 // A flag that needs a value but got none.
@@ -33,6 +33,7 @@ for (const k of ['template', 'db', 'port', 'out', 'for']) {
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
   backup: backupCmd, restore: restoreCmd, migrate: migrateCmd, fmt: fmtCmd, fix: fixCmd,
+  lsp: async () => (await import('./lsp.js')).startServer(),
 };
 const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
@@ -55,9 +56,14 @@ ${bold('Quality')}
   cluub fmt [file|folder] [--check]                 Format .clb files (--check: list, don't write)
   cluub test [filter] [--no-generate]               Generate and run tests (frontend + backend)
   cluub test --inspect[=9229] [filter]              Wait for a debugger, then run the tests
-  cluub test --record-ai                            Run tests against the real AI and save replies
+  cluub test --coverage                             Also report which backend .clb lines ran
+                                                    (and write coverage/lcov.info)
+  cluub test --mutate[=N] [--min-score X]           Change service/api code (at most N times) and
+                                                    report the changes the tests don't notice
+  cluub test --record-ai                           Run tests against the real AI and save replies
                                                     in tests/ai-replies.json (replayed by \`cluub test\`)
   cluub explain [--for po|ba|qa|dev] [--out file]   Explain the project in plain English
+  cluub lsp                                         Language server for editors (stdio)
 
 ${bold('AI keys')} ${dim('(bring your own key; Cluub never ships or proxies one)')}
   cluub ai                                          Show which provider keys are set
@@ -165,7 +171,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './runtime/node.js';
 const dist = path.dirname(fileURLToPath(import.meta.url));
-const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: Number(process.env.PORT || 0) });
+const srv = await startServer({ root: path.resolve(dist, '..'), dist, port: process.env.PORT ? Number(process.env.PORT) : undefined });
 console.log(\`Running at http://localhost:\${srv.port}\`);
 // Docker, Kubernetes and systemd stop with SIGTERM: finish the requests in flight, then exit.
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
@@ -311,7 +317,7 @@ async function start() {
   const dist = path.join(root, 'dist');
   if (!fs.existsSync(path.join(dist, 'server.js'))) throw new Error('Nothing built yet. Run `cluub build` first (or `cluub dev`).');
   const { startServer } = await import('../runtime/node.js');
-  const srv = await startServer({ root, dist, port: Number(flags.port || process.env.PORT || 0) });
+  const srv = await startServer({ root, dist, port: flags.port || process.env.PORT ? Number(flags.port || process.env.PORT) : undefined });
   console.log(`${green('✓')} Running at ${cyan(`http://localhost:${srv.port}`)}`);
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
@@ -378,7 +384,7 @@ async function dev() {
     for (const a of fixed) console.log(`${green('✓ fixed')} ${a.file}:${a.line} ${dim(a.code)} ${a.title}`);
     const ok = report(r);
     if (!ok) { failed = true; console.log(dim('Waiting for you to fix the errors above…')); return; }
-    if (!port) port = Number(process.env.PORT || 0);
+    if (!port) port = process.env.PORT ? Number(process.env.PORT) : undefined; // undefined: the app's port, else 3000
     // What changed decides how open browsers catch up: the server restarts only when its program (or .env)
     // changed; the browsers get the new client program and keep their page state.
     const kind = !srv ? 'start' : failed ? 'reload' : devChange(last, r, others);
@@ -438,8 +444,10 @@ async function test() {
   if (fs.existsSync(repliesFile)) {
     try { aiReplies = JSON.parse(fs.readFileSync(repliesFile, 'utf8')).replies || []; } catch (e) { throw new Error(`tests/ai-replies.json is not valid JSON: ${e.message}`); }
   }
+  if (flags.mutate) return mutationReport(root, r, { runTests, env: loadEnv(root), npm, aiReplies });
   const recorded = [];
   if (flags['record-ai']) console.log(dim('Recording: AI calls go to the real provider (this uses your API key).'));
+  const coverage = flags.coverage ? await startCoverage() : null;
   const res = await runTests({
     serverCode: r.server, clientCode: r.client, env: loadEnv(root), filter: args[0],
     // Named as if in dist/, like the server of `cluub dev`, so the .clb paths resolve the same way.
@@ -452,6 +460,7 @@ async function test() {
     },
   });
   console.log(`\n${res.failed ? red(bold(`✗ ${res.failed} failed`)) + ', ' : ''}${green(`${res.passed} passed`)} ${dim(`in ${res.ms}ms`)}`);
+  if (coverage) await coverageReport(root, r, coverage);
   if (flags['record-ai']) {
     const key = (x) => JSON.stringify([x.prompt, x.system || null]);
     const merged = new Map((aiReplies || []).map((x) => [key(x), x]));
@@ -462,6 +471,78 @@ async function test() {
   } else if (aiReplies) console.log(dim(`Replayed recorded AI replies from tests/ai-replies.json.`));
   if (res.failed) process.exit(1);
   if (args[0] && !res.passed && !res.failed) { console.error(red(`✗ No test name contains "${args[0]}".`)); process.exit(1); }
+}
+
+// `cluub test --coverage`: V8 precise coverage of the test run (block level, with counts), through the
+// inspector of this process. Returns the session, read by coverageReport().
+async function startCoverage() {
+  const inspector = await import('node:inspector');
+  const session = new inspector.Session();
+  session.connect();
+  const post = (method, params = {}) => new Promise((resolve, reject) => session.post(method, params, (e, res) => (e ? reject(e) : resolve(res))));
+  await post('Profiler.enable');
+  await post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  await post('Debugger.enable'); // to read the compiled script's source (where the program starts in it)
+  return { session, post };
+}
+
+// Maps the coverage of the server program to .clb lines (through its source map), prints a table per
+// file and writes coverage/lcov.info. Test files are left out: only the code they test is reported.
+async function coverageReport(root, r, { session, post }) {
+  const { lineCoverage, toLcov } = await import('../compiler/coverage.js');
+  const { result } = await post('Profiler.takePreciseCoverage');
+  await post('Profiler.stopPreciseCoverage');
+  const maps = programMaps(root, r);
+  const script = result.find((s) => s.url === maps.serverName);
+  if (!script) { session.disconnect(); console.log(yellow('! No coverage was collected for the server program.')); return; }
+  const { scriptSource } = await post('Debugger.getScriptSource', { scriptId: script.scriptId });
+  session.disconnect();
+  const offset = scriptSource.indexOf(r.server);
+  const testFiles = new Set(r.decls.filter((d) => d.kind === 'Test').map((d) => d.file));
+  const nonTest = new Set(r.decls.filter((d) => d.kind !== 'Test').map((d) => d.file));
+  const files = lineCoverage({ code: r.server, map: maps.serverMap, functions: script.functions, offset: Math.max(0, offset), include: (f) => nonTest.has(f) || !testFiles.has(f) });
+  const names = Object.keys(files).sort();
+  if (!names.length) { console.log(dim('No backend code to measure.')); return; }
+  const pct = (c, t) => (t ? (Math.round((c / t) * 1000) / 10).toFixed(1) : '100.0');
+  const width = Math.max(4, ...names.map((n) => n.length));
+  console.log(`\n${bold('Coverage')} ${dim('(backend .clb lines that ran during the tests)')}`);
+  console.log(dim(`  ${'File'.padEnd(width)}  Lines      %   Not run`));
+  let covered = 0, total = 0;
+  for (const n of names) {
+    const f = files[n];
+    covered += f.covered; total += f.total;
+    const missed = Object.entries(f.lines).filter(([, c]) => !c).map(([l]) => l);
+    const p = Number(pct(f.covered, f.total));
+    const colorP = p >= 80 ? green : p >= 50 ? yellow : red;
+    console.log(`  ${n.padEnd(width)}  ${`${f.covered}/${f.total}`.padEnd(9)} ${colorP(pct(f.covered, f.total).padStart(5))}   ${dim(missed.slice(0, 12).join(', ') + (missed.length > 12 ? ', …' : ''))}`);
+  }
+  console.log(`  ${bold('All files'.padEnd(width))}  ${`${covered}/${total}`.padEnd(9)} ${bold(pct(covered, total).padStart(5))}`);
+  fs.mkdirSync(path.join(root, 'coverage'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'coverage', 'lcov.info'), toLcov(files));
+  console.log(dim('Wrote coverage/lcov.info'));
+}
+
+// `cluub test --mutate[=N] [--min-score X]`: small changes to service and api code, the tests run
+// against each; a surviving change is code the tests don't really check.
+async function mutationReport(root, r, { runTests, env, npm, aiReplies }) {
+  const { runMutation } = await import('../compiler/mutate.js');
+  const limit = typeof flags.mutate === 'string' && /^\d+$/.test(flags.mutate) ? Number(flags.mutate) : Infinity;
+  if (typeof flags.mutate === 'string' && !Number.isFinite(limit)) throw new Error(`--mutate takes a number of mutants, for example --mutate=50 (got "${flags.mutate}").`);
+  const min = flags['min-score'] === undefined ? null : Number(flags['min-score']);
+  if (min !== null && !(min >= 0 && min <= 100)) throw new Error(`--min-score needs a percentage from 0 to 100, for example --min-score 80 (got "${flags['min-score']}").`);
+  console.log(dim(`Mutation testing: changing service and api code${Number.isFinite(limit) ? ` (at most ${limit} changes)` : ''} and running the tests against each change…`));
+  const quiet = (opts) => runTests({ ...opts, env, npm, aiReplies });
+  let n = 0;
+  const rep = await runMutation({ files: r.sources, runTests: quiet, limit, onMutant: (m) => { n++; if (process.stdout.isTTY) process.stdout.write(`\r${dim(`  ${n} tried`)}`); } });
+  if (process.stdout.isTTY) process.stdout.write('\r\x1b[K');
+  const survived = rep.results.filter((x) => x.status === 'survived');
+  if (survived.length) {
+    console.log(`\n${bold('Survived')} ${dim('(the tests still pass with this change: add a test that tells the difference)')}`);
+    for (const s of survived) console.log(`  ${yellow('●')} ${s.file}:${s.line}  ${s.change}`);
+  }
+  console.log(`\n${green(`${rep.killed} killed`)}, ${survived.length ? yellow(`${rep.survived} survived`) : `${rep.survived} survived`}${rep.skipped ? dim(`, ${rep.skipped} skipped (did not compile)`) : ''} ${dim(`of ${rep.total}`)}`);
+  console.log(`${bold('Mutation score:')} ${rep.score}%`);
+  if (min !== null && rep.score < min) { console.error(red(`✗ The mutation score ${rep.score}% is below --min-score ${min}.`)); process.exit(1); }
 }
 
 // Source maps of the test programs: stack traces and `cluub test --inspect` name .clb lines.

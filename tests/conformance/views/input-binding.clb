@@ -1,0 +1,12 @@
+page Greet at "/"
+  state name = ""
+
+  view
+    input name, placeholder "Your name"
+    if name is not empty
+      text "Hello {name}"
+
+test "typing updates state"
+  render Greet
+  type "Ada" into "Your name"
+  expect screen has "Hello Ada"

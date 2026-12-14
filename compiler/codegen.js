@@ -75,6 +75,9 @@ class Gen {
   constructor(decls) { this.decls = decls; this.autoIdx = autoIndexes(decls); }
 
   // ---------- expressions ----------
+  // The object of a `.member`: a number literal gets parentheses (`9.x` is not JavaScript, `(9).x` is).
+  objExpr(o, cx) { const js = this.expr(o, cx); return o.kind === 'Num' ? `(${js})` : js; }
+
   expr(e, cx) {
     switch (e.kind) {
       case 'Num': return String(e.value);
@@ -91,11 +94,14 @@ class Gen {
       case 'Name': return this.name(e, cx);
       case 'Member': {
         if (e.env) return `R.env[${S(e.prop)}]`;
+        // In a permission, a signed-out user's id and role match nothing (not even an empty field).
+        if (cx.perm && e.obj.kind === 'Name' && e.obj.name === 'user' && e.obj.ref?.kind === 'builtin') return `(R.user()?.${e.prop} ?? R.nobody)`;
         const o = this.expr(e.obj, cx);
         if (e.prop === 'count') return `__count(${o})`;
         if (e.prop === 'first') return `__first(${o})`;
         if (e.prop === 'last') return `__last(${o})`;
-        return `${o}${cx.safe ? '?.' : '.'}${e.prop}`;
+        // `9.name` is not JavaScript: a number literal before `.` needs parentheses.
+        return `${e.obj.kind === 'Num' ? `(${o})` : o}${cx.safe ? '?.' : '.'}${e.prop}`;
       }
       case 'Index': return `${this.expr(e.obj, cx)}${cx.safe ? '?.' : ''}[${this.expr(e.index, cx)}]`;
       case 'Binary': {
@@ -167,7 +173,7 @@ class Gen {
     if (e.resolved) {
       const vals = e.resolved.filled.map((a) => (a ? this.expr(a.value, cx) : 'undefined'));
       while (vals.length && vals[vals.length - 1] === 'undefined') vals.pop();
-      const callee = e.callee.kind === 'Member' ? `${this.expr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
+      const callee = e.callee.kind === 'Member' ? `${this.objExpr(e.callee.obj, cx)}.${e.callee.prop}` : this.expr(e.callee, cx);
       // Store.list(where:, sortBy:, ...): one options object; the where condition also goes as a query and a
       // plain `o => o.field` sort as its field name, so database stores can sort and page in SQL.
       if (e.callee.kind === 'Member' && e.callee.prop === 'list' && e.callee.obj.ref?.decl?.kind === 'Store') {
@@ -189,7 +195,7 @@ class Gen {
     const args = e.args.map((a) => this.expr(a.value, cx)).join(', ');
     const c = e.callee;
     if (c.kind === 'Member' && METHOD_MAP[c.prop] && !(c.obj.ref?.kind === 'dep')) {
-      return `${this.expr(c.obj, cx)}${cx.safe ? '?.' : '.'}${METHOD_MAP[c.prop]}(${args})`;
+      return `${this.objExpr(c.obj, cx)}${cx.safe ? '?.' : '.'}${METHOD_MAP[c.prop]}(${args})`;
     }
     if (c.kind === 'Member' && ['count', 'first', 'last'].includes(c.prop) && !e.args.length) return `__${c.prop}(${this.expr(c.obj, cx)})`;
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;
@@ -199,16 +205,35 @@ class Gen {
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
   }
 
+  // `allow read when ...` lines: allow: {op: (item) => condition | true}, plus the read condition as a query
+  // tree (user values filled in when it runs) so database stores filter in SQL.
+  allowCode(d) {
+    const cx = { mode: 'store', perm: true, safe: true };
+    const parts = [], fns = {};
+    let read = null;
+    for (const rule of d.allow) for (const op of rule.ops) {
+      fns[op.name] = rule.cond ? `(item) => !!(${this.expr(rule.cond, cx)})` : 'true';
+      if (op.name === 'read' && rule.cond) read = rule.cond;
+    }
+    for (const [k, v] of Object.entries(fns)) parts.push(`${k}: ${v}`);
+    const q = read ? this.queryOf({ kind: 'Lambda', params: ['item'], body: read }, cx, true) : null;
+    return `, allow: {${parts.join(', ')}}${q ? `, readQuery: ${q}` : ''}`;
+  }
+
   // `x => x.status is "open" and x.total > 10` as a query tree the stores can turn into SQL, or null.
   // Parts it can't express become null; the store treats them as "keep the row" and the function
   // itself still checks every row that comes back.
-  queryOf(fn, cx) {
+  // consts: parts that don't use the item (like `user.role is "admin"`) become {op: "const"}, worked out
+  // when the query runs.
+  queryOf(fn, cx, consts = false) {
     if (!fn || fn.kind !== 'Lambda' || fn.params.length !== 1) return null;
     const p = fn.params[0];
     const mentions = (e) => !!e && typeof e === 'object' && (Array.isArray(e) ? e.some(mentions)
       : (e.kind === 'Name' && e.name === p) || Object.entries(e).some(([k, v]) => k !== 'ref' && k !== 'decl' && mentions(v)));
     const field = (e) => (e?.kind === 'Member' && e.obj.kind === 'Name' && e.obj.name === p && /^[A-Za-z_]\w*$/.test(e.prop) ? e.prop : null);
     const q = (e) => {
+      if (consts && !mentions(e)) { const v = this.expr(e, cx); return v.includes('await') ? null : `{op: "const", value: () => (${v})}`; }
+      if (consts && e.kind === 'Binary' && e.op === 'is' && !field(e.left) && field(e.right)) e = { ...e, left: e.right, right: e.left };
       if (e.kind === 'Binary' && (e.op === 'and' || e.op === 'or')) return `{${e.op}: [${q(e.left) || 'null'}, ${q(e.right) || 'null'}]}`;
       if (e.kind === 'Unary' && e.op === 'not') { const inner = q(e.expr); return inner ? `{not: ${inner}}` : null; }
       if (e.kind === 'Binary' && ['is', '<', '>', '<=', '>=', 'has', 'oneOf'].includes(e.op)) {
@@ -330,7 +355,7 @@ class Gen {
     out += 'const models = {};\nconst stores = {};\nconst clients = {};\nconst services = {};\nconst apis = [];\nconst tests = [];\n\n';
     for (const d of decls.filter((x) => x.kind === 'Model')) out += this.model(d);
     for (const d of decls) {
-      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}${d.indexes?.length || this.autoIdx.has(d.name) ? `, indexes: ${S([...(d.indexes || []).map((ix) => ix.map((f) => f.name)), ...(this.autoIdx.get(d.name) || []).map((f) => [f])])}` : ''}${this.autoIdx.has(d.name) ? `, autoIndexes: ${S(this.autoIdx.get(d.name))}` : ''}${d.unique?.length ? `, unique: ${S(d.unique.map((f) => f.name))}` : ''}${d.seed?.length ? `, seed: () => [${d.seed.map((x) => this.expr(x, { mode: 'store' })).join(', ')}]` : ''}};\n`;
+      if (d.kind === 'Store') out += `stores.${d.name} = {model: ${S(d.holds)}, file: ${d.savedIn ? this.expr(d.savedIn, { mode: 'store' }) : 'null'}${d.engine ? `, engine: ${S(d.engine)}` : ''}${d.upgrades?.length ? `, upgrades: ${this.upgradesCode(d.upgrades)}` : ''}${d.indexes?.length || this.autoIdx.has(d.name) ? `, indexes: ${S([...(d.indexes || []).map((ix) => ix.map((f) => f.name)), ...(this.autoIdx.get(d.name) || []).map((f) => [f])])}` : ''}${this.autoIdx.has(d.name) ? `, autoIndexes: ${S(this.autoIdx.get(d.name))}` : ''}${d.unique?.length ? `, unique: ${S(d.unique.map((f) => f.name))}` : ''}${d.seed?.length ? `, seed: () => [${d.seed.map((x) => this.expr(x, { mode: 'store' })).join(', ')}]` : ''}${d.allow?.length ? this.allowCode(d) : ''}};\n`;
       if (d.kind === 'Client') out += this.client(d);
       if (d.kind === 'Service') out += this.service(d);
       if (d.kind === 'Api') out += this.api(d);

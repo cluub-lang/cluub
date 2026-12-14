@@ -151,7 +151,8 @@ const isDecl = (row) => row.kind === 'code' && row.depth0 && row.lead === '' && 
 const isTopComment = (row) => row.kind === 'comment' && !row.cont && row.indent === 0;
 
 export function format(src, file = 'main.clb') {
-  src = String(src).replace(/\r\n/g, '\n');
+  // Line endings as the lexer reads them: \r\n and a lone \r both end a line.
+  src = String(src).replace(/\r\n?/g, '\n');
   assertParses(src, file);
   const rows = scan(src);
   // Blank lines: none at the start or end, never two in a row, and one before every top-level

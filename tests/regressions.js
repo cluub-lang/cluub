@@ -56,6 +56,52 @@ api AdminApi at "/api/admin" for role "admin"
     return 1
 `;
 
+const PERM_APP = (saved) => `model Address
+  city: text
+
+model Order
+  item: text, required
+  ownerId: text
+  note: text
+  home: Address?
+
+store Orders holds Order${saved}
+  allow read when item.ownerId is user.id or user.role is "admin"
+  allow add when user is not nothing
+  allow update when item.ownerId is user.id or item.home.city is "Paris"
+  allow remove when item.ownerId is user.id
+  seed
+    Order(item: "seeded", ownerId: "9")
+
+model Log
+  text: text
+
+store Logs holds Log
+  allow read
+
+store Codes holds Log
+  allow read when number(item.text) > 0
+  allow add
+
+service OrderService
+  uses Orders
+  action rename(id: text, item: text) -> Order
+    return Orders.update(id, {item: item})
+  action mine() -> list of Order
+    return Orders.all()
+  action one(id: text) -> Order
+    return Orders.get(id)
+
+api OrderApi at "/api/orders"
+  uses OrderService
+  get all at "/"
+    return OrderService.mine()
+  get one at "/{id}"
+    return OrderService.one(id)
+  put rename at "/{id}" with item: text
+    return OrderService.rename(id, item)
+`;
+
 const OAUTH_APP = `model Account
   email: text
   name: text
@@ -593,6 +639,61 @@ service ContactService
 test "typed results"
   expect ContactService.one("x").email has "@"
   expect ContactService.many("x").count is 1
+`,
+  'store permissions: allow read / add / update / remove, deny by default, seeds bypass': PERM_APP('') + `
+test "each user sees and changes only their own orders"
+  expect Orders.count() is 0
+  expect Orders.all().count is 0
+  expect Orders.add(Order(item: "x")) fails with "permission to add to Orders"
+  sign in {id: "1"}
+  let a = Orders.add(Order(item: "a", ownerId: "1"))
+  sign in {id: "2"}
+  let b = Orders.add(Order(item: "b", ownerId: "2"))
+  let c = Orders.add(Order(item: "c", ownerId: "2", note: "x"))
+  expect Orders.all().count is 2
+  expect Orders.count() is 2
+  expect Orders.where(o => o.item is "a").count is 0
+  expect Orders.list(take: 1).first.item is "b"
+  expect Orders.list(where: o => o.note is "x").count is 1
+  expect Orders.find(a.id) is nothing
+  expect Orders.get(a.id) fails with "not found"
+  expect Orders.update(a.id, {item: "z"}) fails with "not found"
+  expect Orders.remove(a.id) fails with "not found"
+  expect Orders.update(b.id, {ownerId: "1"}) fails with "permission to update Orders"
+  expect Orders.update(b.id, {item: "b2"}).item is "b2"
+  expect Orders.clear() fails with "permission to clear Orders"
+  Orders.remove(c.id)
+  sign in {id: "3", role: "admin"}
+  expect Orders.count() is 3
+  expect Orders.where(o => o.item is "seeded").count is 1
+  expect Orders.remove(a.id) fails with "permission to remove Orders"
+  sign out
+  expect Orders.all().count is 0
+
+test "nested fields, deny by default and a condition that fails"
+  sign in {id: "1"}
+  let p = Orders.add(Order(item: "p", ownerId: "5", home: Address(city: "Paris")))
+  expect Orders.update(p.id, {item: "q"}) fails with "not found"
+  sign in {id: "5"}
+  expect Orders.update(p.id, {ownerId: "6"}).ownerId is "6"
+  expect Logs.add(Log(text: "x")) fails with "permission to add to Logs"
+  Codes.add(Log(text: "abc"))
+  Codes.add(Log(text: "2"))
+  expect Codes.all().count is 1
+
+test "the api answers 403 and 404 for other users' orders"
+  sign in {id: "1"}
+  let a = Orders.add(Order(item: "a", ownerId: "1"))
+  sign in {id: "2"}
+  let one = request get "/api/orders/{a.id}"
+  expect one.status is 404
+  let all = request get "/api/orders"
+  expect all.body.count is 0
+  let b = Orders.add(Order(item: "b", ownerId: "2"))
+  sign in {id: "3", role: "admin"}
+  let rename = request put "/api/orders/{b.id}" with {item: "z"}
+  expect rename.status is 403
+  expect rename.body.error.code is "forbidden"
 `,
   'auth: passwords, sign in, sign out and guards': AUTH_APP + `
 test "guards follow the session"
@@ -1278,6 +1379,11 @@ page Home at "/"
   'E115: a route on the SAML callback path': ['E115', 'api A at "/a"\n  post other at "/saml/callback"\n    return\n  oauth saml at "/saml"\n    return\n'],
   'E115: a route on the SAML metadata path': ['E115', 'api A at "/a"\n  get other at "/saml/metadata"\n    return\n  oauth saml at "/saml"\n    return\n'],
   'E125: a misspelled saml provider': ['E125', 'api A at "/a"\n  oauth sml at "/s"\n    return\n'],
+  'E131: an unknown store operation': ['E131', MODEL + '  allow reed\n'],
+  'E131: an operation allowed twice': ['E131', MODEL + '  allow read\n  allow add, read when user.role is "admin"\n'],
+  'E131: a permission that reads a user field other than id and role': ['E131', MODEL + '  allow read when item.title is user.email\n'],
+  'E109: a permission that reads a field the model lacks': ['E109', MODEL + '  allow read when item.titel is "x"\n', 'title'],
+  'E109: a permission that reads a nested field the model lacks': ['E109', 'model A\n  city: text\nmodel O\n  home: A?\nstore Os holds O\n  allow read when item.home.cty is "x"\n', 'city'],
   'E115: two routes with the same method and path': ['E115', `service S
   action a() -> text
     return "a"
@@ -1304,6 +1410,73 @@ export async function runRegressions(ok, bad) {
     const r = compile({ 'main.clb': src }, { enforceFolders: !!hintHas });
     if (r.diagnostics.some((d) => d.code === code && (!hintHas || d.hint.includes(hintHas)))) ok(name);
     else bad(name, `expected ${code}, got: ${r.diagnostics.map((d) => d.code).join(', ') || 'nothing'}`);
+  }
+  // Found by the fuzzer: a member of a number literal (`9.x`) compiled to `9.x`, which is not JavaScript.
+  {
+    const r = compile({ 'main.clb': 'service Calc\n  action go() -> number\n    let o = {a: 1}\n    o.a = 9.count\n    return 2.count\n\ntest "number members"\n  expect Calc.go() is 0\n' });
+    let parses = r.ok;
+    try { new Function('R', r.server); } catch { parses = false; }
+    const res = parses ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+    res?.passed === 1 ? ok('a member of a number literal (9.count) compiles to valid JavaScript') : bad('a member of a number literal (9.count) compiles to valid JavaScript', parses ? res.results.map((x) => x.error?.message).join() : 'the server code does not parse');
+  }
+  // Found by the fuzzer: a lone \r ends a line for the lexer, so the formatter must read it the same way
+  // (it treated \r as a space: formatting twice changed the file again, or refused to format at all).
+  {
+    const { format } = await import('../compiler/index.js');
+    const src = 'service Calc\r\r\n\r  action go() -> number\r    return 1\r';
+    let got;
+    try { const once = format(src); got = once === format(once) && once === 'service Calc\n\n  action go() -> number\n    return 1\n' ? 'ok' : JSON.stringify(once); } catch (e) { got = e.message; }
+    got === 'ok' ? ok('format reads a lone \\r as a line end, like the lexer') : bad('format reads a lone \\r as a line end, like the lexer', got);
+  }
+  // The fuzzer's properties hold at a tiny count (the full fixed-seed round runs in tests/run.js).
+  {
+    const { runFuzz, checkProgram } = await import('./fuzz.js');
+    const failures = await runFuzz({ seed: 42, count: 2, mutants: 3 });
+    const broken = await checkProgram({ 'main.clb': 'service Calc\n  action go(\n' });
+    const invalid = await checkProgram({ 'main.clb': 'service Calc\n  action go()\n    return nope\n' }, { valid: true });
+    (!failures.length && !broken.length && invalid.some((p) => p.includes('does not compile')))
+      ? ok('fuzz properties: generated programs pass, broken ones report clean diagnostics, invalid ones are caught')
+      : bad('fuzz properties', JSON.stringify({ failures: failures.map((f) => f.problems), broken, invalid }));
+  }
+  // Mutation testing: a weak test lets a flipped comparison survive, a strong one kills it.
+  {
+    const { runMutation, findMutants } = await import('../compiler/mutate.js');
+    const svc = 'service Shipping\n  action cost(total: number) -> number\n    require total >= 0, "No negative totals"\n    if total > 100\n      return 0\n    return 10\n';
+    const weak = { 'services/shipping.clb': svc, 'tests/shipping.test.clb': 'test "cheap orders pay"\n  expect Shipping.cost(10) is 10\n' };
+    const strong = { ...weak, 'tests/shipping.test.clb': weak['tests/shipping.test.clb'] + '\ntest "big orders ship free"\n  expect Shipping.cost(150) is 0\n  expect Shipping.cost(100) is 10\n\ntest "no negatives"\n  expect Shipping.cost(-1) fails with "No negative"\n' };
+    const changes = findMutants(weak, compile(weak).decls).map((m) => `${m.line}:${m.change}`);
+    const w = await runMutation({ files: weak, runTests });
+    const s = await runMutation({ files: strong, runTests });
+    const survivedWeak = w.results.filter((x) => x.status === 'survived').map((x) => `${x.file}:${x.line} ${x.change}`);
+    (changes.join('|') === '3:removed this `require`|3:`>=` → `<`|4:`>` → `<=`|5:returns `nothing` instead|6:returns `nothing` instead'
+      && survivedWeak.includes('services/shipping.clb:5 returns `nothing` instead') && survivedWeak.includes('services/shipping.clb:3 removed this `require`')
+      && s.survived === 0 && s.killed === 5 && s.score === 100 && w.score < 100)
+      ? ok(`mutation testing: weak tests let ${w.survived} of ${w.total} mutants survive (${w.score}%), strong tests kill all ${s.killed}`)
+      : bad('mutation testing', JSON.stringify({ changes, survivedWeak, strong: s }));
+  }
+  // `cluub test --coverage` maps V8 coverage to .clb lines: a branch never taken is uncovered, LCOV names .clb files;
+  // `--mutate --min-score` fails below the score.
+  {
+    const os = await import('node:os'), fsm = await import('node:fs'), pathm = await import('node:path'), cp = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const cli = pathm.join(pathm.dirname(fileURLToPath(import.meta.url)), '..', 'cli', 'cluub.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-cov-'));
+    try {
+      const write = (f, s) => { fsm.mkdirSync(pathm.dirname(pathm.join(dir, f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), s); };
+      write('app.clb', 'app Cov\n');
+      write('services/shipping.clb', 'service Shipping\n  about "Shipping costs"\n  action cost(total: number) -> number\n    about "What an order pays for shipping"\n    if total > 100\n      return 0\n    return 10\n');
+      write('tests/shipping.test.clb', 'test "cheap orders pay"\n  expect Shipping.cost(10) is 10\n');
+      const run = (...a) => cp.spawnSync(process.execPath, [cli, 'test', '--no-generate', ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+      const c = run('--coverage');
+      const lcov = fsm.existsSync(pathm.join(dir, 'coverage/lcov.info')) ? fsm.readFileSync(pathm.join(dir, 'coverage/lcov.info'), 'utf8') : '';
+      const m = run('--mutate', '--min-score', '90');
+      const m2 = run('--mutate=1');
+      const want = 'TN:\nSF:services/shipping.clb\nDA:5,1\nDA:6,0\nDA:7,1\nLF:3\nLH:2\nend_of_record\n';
+      (c.status === 0 && lcov === want && /services\/shipping\.clb\s+2\/3\s+66\.7\s+6/.test(c.stdout)
+        && m.status === 1 && /Mutation score: 66.7%/.test(m.stdout) && /services\/shipping\.clb:6\s+returns `nothing`/.test(m.stdout) && m2.status === 0 && /of 1\b/.test(m2.stdout))
+        ? ok('cluub test --coverage: an untaken branch is uncovered, LCOV names .clb files; --mutate --min-score fails below it')
+        : bad('cluub test --coverage and --mutate', JSON.stringify({ c: c.stdout + c.stderr, lcov, m: m.status + m.stdout + m.stderr, m2: m2.stdout }));
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
   }
   // Expect inside try/catch must still fail the test.
   {
@@ -2017,6 +2190,22 @@ service OrderService
     } catch (e) { res.error = e.message; }
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.values(res).every((v) => v === true) ? ok('cli flags: --fix=false, missing values, a filter that matches nothing') : bad('cli flags: --fix=false, missing values, a filter that matches nothing', JSON.stringify(res));
+  }
+  // port 0 means "any free port" (tests run while something else holds 3000); no port means 3000.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), net = await import('node:net');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-port-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'api A at "/api/a"\n  get one at "/"\n    return 1\n' }).server);
+    const blocker = net.createServer(); let blocked = false;
+    await new Promise((r) => { blocker.once('error', r); blocker.listen(3000, () => { blocked = true; r(); }); });
+    let srv, port = null, err = '';
+    try { srv = await startServer({ root: dir, dist, port: 0, quiet: true }); port = srv.port; } catch (e) { err = e.message; }
+    finally { await srv?.close(); if (blocked) blocker.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    port > 0 && port !== 3000 ? ok('port 0 is any free port, even while 3000 is taken') : bad('port 0 is any free port, even while 3000 is taken', JSON.stringify({ port, err }));
   }
   // Email providers: Resend and Postmark requests, SMTP with AUTH against a fake server, the dev log,
   // header encoding, and production without a provider.
@@ -3387,6 +3576,57 @@ service SupportBot
     expect('fix: never makes the error count go up', [withUses.files['main.clb']?.includes('n = OrderApi.list()'), withUses.diagnostics.filter((d) => d.severity === 'error').length, Object.keys(without.files), without.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)], [true, 0, [], ['E105']]);
   }
 
+  // ---------- store permissions: SQLite pushes the read rule into SQL with the same answers ----------
+  {
+    const { createBackendR, instantiate, createBackend, runInContext, sqlWhere } = await import('../runtime/core.js');
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const code = (saved) => { const r = compile({ 'main.clb': PERM_APP(saved) }); if (!r.ok) throw new Error(formatAll(r.diagnostics, r.sources)); return r.server; };
+    const users = [null, { id: '1', role: 'user' }, { id: '2', role: 'user' }, { id: '3', role: 'admin' }];
+    const answers = async (be, R) => {
+      const out = [];
+      for (const [i, u] of [[0, '1'], [1, '1'], [2, '2'], [3, '2']]) await runInContext({ user: { id: u, role: 'user' } }, () => be.get('Orders').add({ item: `i${i}`, ownerId: u, note: i % 2 ? 'odd' : 'even' }));
+      for (const user of users) await runInContext({ user }, async () => {
+        const s = be.get('Orders');
+        const all = (await s.all()).map((o) => o.id).join(',');
+        const odd = (await s.where((o) => o.note === 'odd', { field: 'note', op: 'is', value: () => 'odd' })).map((o) => o.id).join(',');
+        const page = (await s.list({ sortBy: (o) => o.item, sortField: 'item', descending: true, take: 2 })).map((o) => o.id).join(',');
+        const found = (await s.find('2'))?.id || '-';
+        // A loose part under `not` / `or` is dropped from the SQL together with its parameter.
+        const loose = (await s.where((o) => !o.item.includes('1') || o.note === 'odd', { or: [{ not: { field: 'item', op: 'has', value: () => '1' } }, { field: 'note', op: 'is', value: () => 'odd' }] })).length;
+        out.push(`${user?.id || 'none'}:${all}|${odd}|${page}|${await s.count()}|${found}|${loose}`);
+      });
+      out.push(`system:${(await be.get('Orders').all()).length}`);
+      return out.join(' ');
+    };
+    const mem = (() => { const R = createBackendR({}); return createBackend(instantiate(code(''), R), R); })();
+    await mem.seedStores();
+    const res = { mem: await answers(mem) };
+    // The read rule as SQL: the owner's rows for a user, every row for an admin, none when signed out.
+    const prog = instantiate(code(''), createBackendR({}));
+    const dl = { yes: '1', no: '0', col: (f) => f, has: (c, p) => `has(${c},${p})`, param: (v) => JSON.stringify(v) };
+    res.sql = [];
+    for (const user of users) await runInContext({ user }, async () => { res.sql.push(sqlWhere(prog.stores.Orders.readQuery, prog.models.Order, dl)); });
+    if (await import('node:sqlite').then(() => true, () => false)) {
+      const sqlite = await import('node:sqlite');
+      const { SqliteStore } = await import('../runtime/node.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-perm-'));
+      try {
+        const R = createBackendR({}); const p = instantiate(code(' saved in sqlite "p.db"'), R);
+        const be = createBackend(p, R, { storeFactory: (name, M, file, engine, ups, spec) => new SqliteStore(name, M, file, dir, sqlite, ups, spec) });
+        await be.seedStores();
+        res.sqlite = await answers(be);
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    } else res.sqlite = res.mem;
+    const want = { sql: ['(0 OR 0)', '(COALESCE(ownerId = "1", 0) OR 0)', '(COALESCE(ownerId = "2", 0) OR 0)', '1'] };
+    res.mem === res.sqlite && JSON.stringify(res.sql) === JSON.stringify(want.sql) && res.mem.startsWith('none:|||0|-|0 1:2,3|3|3,2|2|2|2 2:4,5|5|5,4|2|-|2 3:1,2,3,4,5|3,5|1,5|5|2|5 system:5')
+      ? ok('store permissions: SQLite filters reads in SQL and answers like memory') : bad('store permissions: SQLite filters reads in SQL and answers like memory', JSON.stringify(res));
+    const { explain } = await import('../compiler/explain.js');
+    const { parse } = await import('../compiler/parser.js');
+    const ex = explain(parse(PERM_APP(''), 'main.clb').decls, 'ba');
+    ex.includes('| Orders | read | `item.ownerId is user.id or user.role is "admin"` |') && ex.includes('| Logs | add | never')
+      ? ok('cluub explain lists store permissions') : bad('cluub explain lists store permissions', ex);
+  }
+
   // ---------- npm create cluub --fix ----------
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process');
@@ -3511,5 +3751,144 @@ service SupportBot
     expect('incremental compiler: same result as compile(), unchanged files not parsed again', steps, [
       [['app.clb', 'models/item.clb', 'data/items.clb', 'ui/pages/home.clb'], true], [['ui/pages/home.clb'], true], [['ui/pages/home.clb'], true],
       [['ui/pages/home.clb'], true], [[], true], [['ui/pages/about.clb'], true]]);
+  }
+
+  // ---------- cluub lsp: the language server, driven over stdio with real JSON-RPC messages ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process'), { pathToFileURL } = await import('node:url');
+    const expect = (label, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(label) : bad(label, `got  ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`));
+    const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-lsp-'));
+    const files = {
+      'app.clb': 'app Demo\n  about "Demo"\n',
+      'models/order.clb': 'model Order\n  about "An order"\n  total: number\n  note: text\n',
+      'data/orders.clb': 'store Orders holds Order\n  about "All orders"\n',
+      'services/order-service.clb': 'service OrderService\n  about "Order rules"\n  uses Orders\n\n  action place(total: number) -> Order\n    about "Place an order"\n    let stamp = now()\n    return Orders.add(Order(total: total, note: "{stamp}"))\n',
+      'api/order-api.clb': 'api OrderApi at "/api/orders"\n  about "Order endpoints"\n  uses OrderService\n\n  post place at "/" with total: number\n    return OrderService.place(total)\n',
+      // Diagnostics after a unicode character and after a """text block""" (UTF-16 columns).
+      'services/note-service.clb': 'service NoteService\n  about "Notes"\n\n  action note() -> text\n    let a = "héllo 😀 wörld" + bogusOne\n    let b = """\n      Hi 😀 {a}\n      """ + bogusTwo\n    return b\n',
+      'services/fix-service.clb': 'service FixService\n  about "Fixes"\n\n  action check(total: number) -> bool\n    return total == 1\n',
+      'models/thing.clb': 'model Thing\n  about "A thing"\n  size:number\n',
+    };
+    for (const [f, t] of Object.entries(files)) { fsm.mkdirSync(pathm.join(dir, pathm.dirname(f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), t); }
+    const uri = (f) => pathToFileURL(pathm.join(dir, f)).href;
+    const proc = cp.spawn(process.execPath, [pathm.join(root, 'cli/cluub.js'), 'lsp'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    let buf = Buffer.alloc(0), stderr = '';
+    const pending = new Map(), notes = [];
+    proc.stderr.on('data', (c) => { stderr += c; });
+    proc.stdout.on('data', (c) => {
+      buf = Buffer.concat([buf, c]);
+      for (;;) {
+        const e = buf.indexOf('\r\n\r\n'); if (e < 0) break;
+        const len = Number(buf.subarray(0, e).toString().match(/Content-Length: (\d+)/)[1]);
+        if (buf.length < e + 4 + len) break;
+        const msg = JSON.parse(buf.subarray(e + 4, e + 4 + len).toString('utf8'));
+        buf = buf.subarray(e + 4 + len);
+        if (!msg.method && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); } else notes.push(msg);
+      }
+    });
+    const write = (m) => { const j = JSON.stringify({ jsonrpc: '2.0', ...m }); proc.stdin.write(`Content-Length: ${Buffer.byteLength(j)}\r\n\r\n${j}`); };
+    let nextId = 1;
+    const request = (method, params) => new Promise((r) => { const id = nextId++; pending.set(id, r); write({ id, method, params }); });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const diagsFor = async (u) => { for (let i = 0; i < 200; i++) { const n = notes.filter((x) => x.method === 'textDocument/publishDiagnostics' && x.params.uri === u).pop(); if (n) return n.params.diagnostics; await sleep(25); } return null; };
+    const apply = (text, edits) => {
+      const at = (p) => text.split('\n').slice(0, p.line).reduce((o, l) => o + l.length + 1, 0) + p.character;
+      return edits.map((e) => [at(e.range.start), at(e.range.end), e.newText]).sort((a, b) => b[0] - a[0]).reduce((t, [s, e, n]) => t.slice(0, s) + n + t.slice(e), text);
+    };
+    const pos = (f, line, word, plus = 0) => ({ textDocument: { uri: uri(f) }, position: { line, character: files[f].split('\n')[line].indexOf(word) + plus } });
+    try {
+      const init = await request('initialize', { processId: null, rootUri: pathToFileURL(dir).href, capabilities: { textDocument: { rename: { prepareSupport: true } } } });
+      const caps = init.result.capabilities;
+      expect('lsp: initialize lists the capabilities', [caps.textDocumentSync.change, caps.hoverProvider, caps.definitionProvider, caps.referencesProvider, caps.renameProvider, caps.documentFormattingProvider, caps.codeActionProvider.codeActionKinds, caps.completionProvider.triggerCharacters], [1, true, true, true, { prepareProvider: true }, true, ['quickfix', 'source.fixAll.cluub'], ['.']]);
+      write({ method: 'initialized', params: {} });
+      for (const f of ['services/note-service.clb', 'services/fix-service.clb', 'api/order-api.clb']) write({ method: 'textDocument/didOpen', params: { textDocument: { uri: uri(f), languageId: 'cluub', version: 1, text: files[f] } } });
+      const lines = files['services/note-service.clb'].split('\n');
+      const d = (await diagsFor(uri('services/note-service.clb'))) || [];
+      expect('lsp: diagnostics with UTF-16 ranges after unicode and a """ block, code and link',
+        d.filter((x) => x.code === 'E105').map((x) => [x.range, x.severity, x.codeDescription.href]),
+        [[{ start: { line: 4, character: lines[4].indexOf('bogusOne') }, end: { line: 4, character: lines[4].indexOf('bogusOne') + 8 } }, 1, 'https://cluub-lang.github.io/reference/errors#e105'],
+          [{ start: { line: 7, character: lines[7].indexOf('bogusTwo') }, end: { line: 7, character: lines[7].indexOf('bogusTwo') + 8 } }, 1, 'https://cluub-lang.github.io/reference/errors#e105']]);
+      // An unsaved buffer with a half-written line: completion after `Orders.` lists the store methods.
+      const scratch = 'service Scratch\n  about "S"\n  uses Orders\n\n  action go()\n    Orders.\n';
+      write({ method: 'textDocument/didOpen', params: { textDocument: { uri: uri('services/scratch.clb'), languageId: 'cluub', version: 1, text: scratch } } });
+      const comp = await request('textDocument/completion', { textDocument: { uri: uri('services/scratch.clb') }, position: { line: 5, character: 11 } });
+      expect('lsp: completion after `Orders.` lists the store methods', ['all', 'get', 'add', 'update', 'remove', 'where', 'list'].every((m) => comp.result.items.some((i) => i.label === m)) && !comp.result.items.some((i) => i.label === 'OrderService'), true);
+      write({ method: 'textDocument/didClose', params: { textDocument: { uri: uri('services/scratch.clb') } } });
+      const top = await request('textDocument/completion', { textDocument: { uri: uri('services/fix-service.clb') }, position: { line: 2, character: 0 } });
+      expect('lsp: completion at the start of a line offers declarations', ['model', 'service', 'page'].every((k) => top.result.items.some((i) => i.label === k)), true);
+      const hover = await request('textDocument/hover', pos('services/order-service.clb', 6, 'now'));
+      expect('lsp: hover on a built-in', [hover.result.contents.value.startsWith('**now**()'), hover.result.contents.value.includes('https://cluub-lang.github.io/reference/builtins')], [true, true]);
+      const hoverDecl = await request('textDocument/hover', pos('api/order-api.clb', 5, 'OrderService'));
+      expect('lsp: hover on a service shows its about and actions', ['Order rules', 'action place(total: number) -> Order'].every((s) => hoverDecl.result.contents.value.includes(s)), true);
+      const def = await request('textDocument/definition', pos('api/order-api.clb', 5, 'OrderService'));
+      const defAction = await request('textDocument/definition', pos('api/order-api.clb', 5, 'place'));
+      expect('lsp: go to the definition of a service and of an action', [def.result.uri.endsWith('services/order-service.clb'), def.result.range.start, defAction.result.range.start],
+        [true, { line: 0, character: 8 }, { line: 4, character: 9 }]);
+      const refs = await request('textDocument/references', { ...pos('services/order-service.clb', 4, 'place'), context: { includeDeclaration: true } });
+      expect('lsp: references of an action', refs.result.map((r) => [r.uri.split('/').slice(-2).join('/'), r.range.start.line]).sort(), [['api/order-api.clb', 5], ['services/order-service.clb', 4]]);
+      const prep = await request('textDocument/prepareRename', pos('services/order-service.clb', 0, 'OrderService'));
+      const ren = await request('textDocument/rename', { ...pos('services/order-service.clb', 0, 'OrderService'), newName: 'OrderRules' });
+      const renamed = Object.fromEntries(Object.entries(ren.result.changes).map(([u, e]) => [u.split('/').slice(-2).join('/'), apply(files[u.split('/').slice(-2).join('/')], e)]));
+      expect('lsp: rename a service across two files', [prep.result.placeholder, Object.keys(renamed).sort(), renamed['api/order-api.clb']?.includes('uses OrderRules') && renamed['api/order-api.clb'].includes('OrderRules.place(total)'), renamed['services/order-service.clb']?.startsWith('service OrderRules\n')],
+        ['OrderService', ['api/order-api.clb', 'services/order-service.clb'], true, true]);
+      const clash = await request('textDocument/rename', { ...pos('services/order-service.clb', 0, 'OrderService'), newName: 'Orders' });
+      const lower = await request('textDocument/rename', { ...pos('services/order-service.clb', 0, 'OrderService'), newName: 'orderRules' });
+      expect('lsp: refuses renames that collide or are not valid names', [!!clash.error, !!lower.error, clash.result, lower.result], [true, true, undefined, undefined]);
+      const fmt = await request('textDocument/formatting', { textDocument: { uri: uri('models/thing.clb') }, options: { tabSize: 2, insertSpaces: true } });
+      expect('lsp: formatting', apply(files['models/thing.clb'], fmt.result), 'model Thing\n  about "A thing"\n  size: number\n');
+      const fd = (await diagsFor(uri('services/fix-service.clb'))) || [];
+      const qf = await request('textDocument/codeAction', { textDocument: { uri: uri('services/fix-service.clb') }, range: fd[0]?.range, context: { diagnostics: fd } });
+      expect('lsp: quick fix for a diagnostic', [fd.map((x) => x.code), qf.result.filter((a) => a.kind === 'quickfix').map((a) => [a.kind, a.title]), qf.result[0] && apply(files['services/fix-service.clb'], Object.values(qf.result[0].edit.changes)[0]).includes('return total is 1')],
+        [['E006'], [['quickfix', 'Fix: `==` → `is`']], true]);
+      const all = await request('textDocument/codeAction', { textDocument: { uri: uri('services/fix-service.clb') }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, context: { diagnostics: [], only: ['source.fixAll'] } });
+      expect('lsp: fix all (source.fixAll.cluub) for fix on save', [all.result.map((a) => a.kind), all.result[0] && apply(files['services/fix-service.clb'], all.result[0].edit.changes[uri('services/fix-service.clb')])],
+        [['source.fixAll.cluub'], files['services/fix-service.clb'].replace('==', 'is')]);
+      // Broken input never crashes the server.
+      proc.stdin.write('Content-Length: 5\r\n\r\n{oops');
+      const after = await request('textDocument/hover', { textDocument: { uri: 'untitled:Untitled-1' }, position: { line: 0, character: 0 } });
+      const gone = await request('textDocument/hover', { textDocument: { uri: uri('missing/nothing.clb') }, position: { line: 99, character: 99 } });
+      expect('lsp: survives broken messages and unknown files', [after.result, gone.result, proc.exitCode], [null, null, null]);
+      const down = await request('shutdown', null);
+      write({ method: 'exit' });
+      const code = await new Promise((r) => (proc.exitCode !== null ? r(proc.exitCode) : proc.on('exit', r)));
+      expect('lsp: shutdown and exit', [down.result, code, stderr.includes('failed')], [null, 0, false]);
+    } finally { proc.kill(); fsm.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---------- the VS Code extension package (.vsix) is a valid zip with the manifest and the grammar ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process'), zlib = await import('node:zlib');
+    const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-vsix-'));
+    const res = {};
+    try {
+      const out = pathm.join(dir, 'cluub.vsix');
+      cp.spawnSync(process.execPath, [pathm.join(root, 'editors/vscode/package.mjs'), '--out', out], { encoding: 'utf8' });
+      const z = fsm.readFileSync(out);
+      // Read the central directory, then every entry, and check each CRC-32.
+      const { crc32 } = await import('../editors/vscode/package.mjs');
+      const eocd = z.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      let at = z.readUInt32LE(eocd + 16);
+      const entries = {};
+      for (let n = z.readUInt16LE(eocd + 10); n > 0; n--) {
+        const name = z.subarray(at + 46, at + 46 + z.readUInt16LE(at + 28)).toString('utf8');
+        const local = z.readUInt32LE(at + 42), size = z.readUInt32LE(at + 20), crc = z.readUInt32LE(at + 16);
+        const start = local + 30 + z.readUInt16LE(local + 26) + z.readUInt16LE(local + 28);
+        const data = zlib.inflateRawSync(z.subarray(start, start + size));
+        entries[name] = crc32(data) === crc ? data.toString('utf8') : null;
+        at += 46 + z.readUInt16LE(at + 28) + z.readUInt16LE(at + 30) + z.readUInt16LE(at + 32);
+      }
+      const pkg = JSON.parse(entries['extension/package.json']);
+      res.names = Object.keys(entries).sort();
+      res.crcOk = Object.values(entries).every((v) => v !== null);
+      res.grammar = entries['extension/syntaxes/cluub.tmLanguage.json'] === fsm.readFileSync(pathm.join(root, 'editors/cluub.tmLanguage.json'), 'utf8');
+      res.grammarPath = pkg.contributes.grammars[0].path;
+      res.manifest = entries['extension.vsixmanifest'].includes(`Version="${pkg.version}" Publisher="cluub-lang"`);
+      res.contributes = [pkg.contributes.breakpoints, pkg.contributes.configurationDefaults['[cluub]']['editor.tabSize'], pkg.contributes.languages[0].extensions, Object.keys(pkg.dependencies || {})];
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { names: ['[Content_Types].xml', 'extension.vsixmanifest', 'extension/LICENSE.txt', 'extension/README.md', 'extension/extension.js', 'extension/language-configuration.json', 'extension/package.json', 'extension/syntaxes/cluub.tmLanguage.json'],
+      crcOk: true, grammar: true, grammarPath: './syntaxes/cluub.tmLanguage.json', manifest: true, contributes: [[{ language: 'cluub' }], 2, ['.clb'], []] };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('vscode: package.mjs builds a valid .vsix with the manifest and the grammar') : bad('vscode: package.mjs builds a valid .vsix with the manifest and the grammar', `got  ${JSON.stringify(res)}\nwant ${JSON.stringify(want)}`);
   }
 }

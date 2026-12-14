@@ -1,0 +1,8 @@
+# A whole-line comment
+service Calc
+  action double(n: number) -> number   # a trailing comment
+    # a comment inside a block
+    return n * 2
+
+test "comments are ignored"
+  expect Calc.double(4) is 8   # and here

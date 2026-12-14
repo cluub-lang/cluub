@@ -1,0 +1,4 @@
+# expect: E012
+service Thing
+  acton go()
+    return 1

@@ -140,6 +140,7 @@ export default defineConfig({
           { text: 'Errors & suggestions', link: '/guide/errors' },
           { text: 'Troubleshooting', link: '/guide/troubleshooting' },
           { text: 'Debugging', link: '/guide/debugging' },
+          { text: 'Editors', link: '/guide/editors' },
         ] },
         { text: 'Production', items: [
           { text: 'Deployment', link: '/guide/deployment' },

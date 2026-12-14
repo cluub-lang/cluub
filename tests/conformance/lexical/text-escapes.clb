@@ -1,0 +1,6 @@
+test "escapes in text"
+  let q = "say \"hi\""
+  expect q.count is 8
+  expect "a\{b\}".count is 4
+  expect "tab\there".count is 8
+  expect "back\\slash".count is 10

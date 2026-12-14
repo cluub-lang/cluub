@@ -1,0 +1,11 @@
+service Counter
+  action countdown(start: number) -> list of number
+    let n = start
+    let out = []
+    while n > 0
+      out.add(n)
+      n = n - 1
+    return out
+
+test "while"
+  expect Counter.countdown(3) is [3, 2, 1]

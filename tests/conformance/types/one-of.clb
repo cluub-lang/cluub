@@ -1,0 +1,7 @@
+model Todo
+  priority: text = "normal", one of ["low", "normal", "high"]
+
+test "one of"
+  expect Todo(priority: "urgent") fails
+  expect Todo(priority: "high").priority is "high"
+  expect Todo().priority is "normal"

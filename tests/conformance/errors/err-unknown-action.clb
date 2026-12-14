@@ -1,0 +1,7 @@
+# expect: E107
+service Calc
+  action one() -> number
+    return 1
+
+test "unknown action"
+  expect Calc.two() is 2

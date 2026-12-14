@@ -1,0 +1,5 @@
+# expect: E120
+service Calc
+  action one() -> number
+    expect 1 is 1
+    return 1

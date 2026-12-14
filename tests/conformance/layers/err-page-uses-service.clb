@@ -1,0 +1,14 @@
+# expect: E201
+service Calc
+  action one() -> number
+    return 1
+
+page Home at "/"
+  uses Calc
+  state n = 0
+
+  when loaded
+    n = Calc.one()
+
+  view
+    text "{n}"

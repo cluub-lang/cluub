@@ -1,0 +1,7 @@
+test "objects and fields"
+  let user = {name: "Ada", "full name": "Ada Lovelace"}
+  user.name = "Grace"
+  expect user.name is "Grace"
+  let scores = [1, 2, 3]
+  scores[0] = 10
+  expect scores is [10, 2, 3]

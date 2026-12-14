@@ -1,0 +1,7 @@
+service Greeter
+  action greet(name: text, times: number = 1) -> text
+    return "{name} x{times}"
+
+test "action parameters"
+  expect Greeter.greet("Ada") is "Ada x1"
+  expect Greeter.greet("Ada", 3) is "Ada x3"

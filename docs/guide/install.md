@@ -102,4 +102,4 @@ ANTHROPIC_API_KEY=...      # Claude
 
 ## Editor support
 
-Syntax highlighting is defined in `editors/cluub.tmLanguage.json` (TextMate format, works in VS Code, Sublime Text and others). A language server with inline errors and suggestions is on the [roadmap](/reference/roadmap). Until then, run `cluub dev`: it prints errors and suggestions on every save.
+Install the VS Code extension (in `editors/vscode/`) for highlighting, inline errors, completion, hover docs, go to definition, rename, formatting and fix on save. Other editors (Neovim, Helix, Zed, ...) use the same language server, `cluub lsp`, and the TextMate grammar in `editors/cluub.tmLanguage.json`. See [Editors](/guide/editors). Without an editor integration, `cluub dev` prints errors and suggestions on every save.

@@ -11,6 +11,7 @@ Check each item and report findings with severity and a fix.
 - **Secrets**: no keys or tokens in `.clb` files (E401) or in git history; `.env` is git-ignored; production keys come from real environment variables.
 - **AI keys**: `aiKeys` mode is intentional. With `"user"`/`"either"`, the app is served over HTTPS and no proxy logs request headers.
 - **Input**: every api parameter is typed; model rules bound lengths (`max`) and values (`one of`, `min`); no unbounded lists.
+- **Data permissions**: stores holding per-user or private data have `allow` lines (`allow read, update, remove when item.ownerId is user.id`, `allow add when user is not nothing`); once a store has one, everything not allowed is refused. Check each operation is listed only for who needs it, that `ownerId` is set from `user.id` in the service (never from api input), and that tests sign in as two users and see only their own items.
 - **Business rules** that protect data (ownership, state transitions) are enforced in services with `require`/`fail`, never only in the UI.
 - **Errors**: `fail` messages are user-facing and contain no internals; unexpected errors stay generic in production.
 - **Email and tokens**: reset or confirmation links use `makeToken` / `checkToken` (never a raw id), bound to something that changes after use; a reset request answers the same whether or not the address exists. Email keys and `SMTP_URL` live in `.env`.

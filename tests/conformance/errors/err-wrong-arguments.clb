@@ -1,0 +1,7 @@
+# expect: E108
+service Calc
+  action double(n: number) -> number
+    return n * 2
+
+test "too many"
+  expect Calc.double(1, 2, 3) is 2

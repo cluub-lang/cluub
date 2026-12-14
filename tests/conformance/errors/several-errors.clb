@@ -1,0 +1,16 @@
+# expect: E013, E105, E201
+model Item
+  title: text
+
+store Items holds Item
+
+api ItemApi at "/api/items"
+  uses Items
+
+  get list at "/"
+    return Items.all()
+
+page Home at "/"
+  view
+    headng "Hi"
+    text "{nope}"
