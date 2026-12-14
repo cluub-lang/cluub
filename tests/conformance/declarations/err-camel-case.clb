@@ -1,0 +1,3 @@
+# expect: E103
+model Thing
+  Name: text

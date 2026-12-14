@@ -1,8 +1,8 @@
 // Static types: infers a type for every expression after names are resolved (checker.js sets
 // `ref`), and reports what is certainly wrong. `any`, unknown values and client results stay
 // permissive: a check only fires when both sides are known.
-//   E109 field that the model doesn't have      E131 return value of the wrong type / missing return
-//   E132 value of the wrong type (state, property, argument, field)   E133 operator on the wrong type
+//   E109 field that the model doesn't have      E134 return value of the wrong type / missing return
+//   E135 value of the wrong type (state, property, argument, field)   E136 operator on the wrong type
 //   W110 `is` between unrelated types           W111 a value that may be `nothing` used as if present
 // Browser-safe, no dependencies.
 import { suggest } from './diagnostics.js';
@@ -67,7 +67,8 @@ function facts(e, positive) {
   if (!e) return [];
   switch (e.kind) {
     case 'Unary': return e.op === 'not' ? facts(e.expr, !positive) : [];
-    case 'IsEmpty': return positive ? [] : [key(e.expr)].filter(Boolean);
+    // A list that is not empty has a first and a last item.
+    case 'IsEmpty': { const k = key(e.expr); return positive || !k ? [] : [k, `${k}.first`, `${k}.last`]; }
     case 'Name': case 'Member': return positive ? [key(e)].filter(Boolean) : [];
     case 'Binary': {
       const { op, left: l, right: r } = e;
@@ -77,6 +78,11 @@ function facts(e, positive) {
         return [isLiteral(r) && key(l), isLiteral(l) && key(r)].filter(Boolean);
       }
       if (op === 'has') return positive ? [key(l)].filter(Boolean) : [];
+      // `xs.count > 0`, `xs.count >= 1`: xs has a first and a last item.
+      if (positive && l.kind === 'Member' && l.prop === 'count' && r.kind === 'Num' && ((op === '>' && r.value >= 0) || (op === '>=' && r.value >= 1))) {
+        const k = key(l.obj);
+        return k ? [k, `${k}.first`, `${k}.last`] : [];
+      }
       if (op === 'and') return positive ? [...facts(l, true), ...facts(r, true)] : [];
       if (op === 'or') {
         if (!positive) return [...facts(l, false), ...facts(r, false)];
@@ -137,7 +143,7 @@ class Typer {
         const init = this.expr(s.init, cx);
         cx.states.set(s.name, s.type ? this.type(s.type) : init.k === 'nothing' ? ANY : req(init));
         if (s.type && !fits(init, this.type(s.type)))
-          this.err('E132', `State "${s.name}" is ${show(this.type(s.type))}, but it starts as ${show(init)}.`, 'Change the starting value or the type.', s.init);
+          this.err('E135', `State "${s.name}" is ${show(this.type(s.type))}, but it starts as ${show(init)}.`, 'Change the starting value or the type.', s.init);
       }
       for (const p of d.takes || []) cx.scopes[0].set(p.name, p.type ? this.type(p.type) : p.default ? req(this.expr(p.default, cx)) : ANY);
       for (const n of (d.kind === 'Page' ? (d.pathText.match(/\{(\w+)\}/g) || []) : [])) cx.scopes[0].set(n.slice(1, -1), TEXT);
@@ -161,7 +167,7 @@ class Typer {
 
   missingReturn(end, cx, at) {
     if (end.term || !known(cx.ret) || cx.ret.opt) return;
-    this.err('E131', `${at.name} says it returns ${show(cx.ret)}, but it can reach its end without a \`return\`.`, 'Return a value on every path, or `fail` when there is nothing to return.', at, at.name.length);
+    this.err('E134', `${at.name} says it returns ${show(cx.ret)}, but it can reach its end without a \`return\`.`, 'Return a value on every path, or `fail` when there is nothing to return.', at, at.name.length);
   }
 
   // ---- statements: return { term } (true when the block always returns or fails) ----
@@ -198,11 +204,11 @@ class Typer {
         if (tg.kind === 'Name') {
           if (tg.ref?.kind === 'state' && cx.states.has(tg.name) && !this.lookup(tg.name, cx)) {
             const st = cx.states.get(tg.name);
-            if (!fits(vt, st)) this.err('E132', `State "${tg.name}" holds ${show(st)}, but this assigns ${show(vt)}.`, 'Assign a value of the same type, or change the state\'s starting value or type.', s.value);
+            if (!fits(vt, st)) this.err('E135', `State "${tg.name}" holds ${show(st)}, but this assigns ${show(vt)}.`, 'Assign a value of the same type, or change the state\'s starting value or type.', s.value);
           }
         } else {
           const dt = this.expr(tg, cx);
-          if (tg.kind === 'Member' && !fits(vt, dt)) this.err('E132', `"${tg.prop}" is ${show(dt)}, but this assigns ${show(vt)}.`, 'Assign a value of the field\'s type.', s.value);
+          if (tg.kind === 'Member' && !fits(vt, dt)) this.err('E135', `"${tg.prop}" is ${show(dt)}, but this assigns ${show(vt)}.`, 'Assign a value of the field\'s type.', s.value);
         }
         const k = key(tg);
         if (k) { this.forget(cx, k); if (known(vt) && !vt.opt) cx.facts.add(k); }
@@ -212,9 +218,9 @@ class Typer {
         const t = s.value ? E(s.value) : NOTHING;
         cx.rets?.push(t);
         if (cx.ret && s.value && !fits(t, cx.ret))
-          this.err('E131', `This returns ${show(t)}, but ${cx.owner.kind === 'Api' ? 'the route' : 'the action'} says it returns ${show(cx.ret)}.`, 'Return a value of the declared type, or change the type after `->`.', s.value);
+          this.err('E134', `This returns ${show(t)}, but ${cx.owner.kind === 'Api' ? 'the route' : 'the action'} says it returns ${show(cx.ret)}.`, 'Return a value of the declared type, or change the type after `->`.', s.value);
         else if (cx.ret && !s.value && known(cx.ret) && !cx.ret.opt)
-          this.err('E131', `This \`return\` gives back nothing, but the ${cx.owner.kind === 'Api' ? 'route' : 'action'} says it returns ${show(cx.ret)}.`, 'Return a value, or `fail` with a message.', s);
+          this.err('E134', `This \`return\` gives back nothing, but the ${cx.owner.kind === 'Api' ? 'route' : 'action'} says it returns ${show(cx.ret)}.`, 'Return a value, or `fail` with a message.', s);
         return true;
       }
       case 'Fail': E(s.message); if (s.status) E(s.status); return true;
@@ -377,7 +383,7 @@ class Typer {
 
   arith(t, at, op, e, cx) {
     if (known(t) && !(t.k === 'prim' && t.name === 'number'))
-      this.err('E133', `\`${op}\` needs numbers, but this is ${show(t)}.`, t.k === 'prim' && TEXTISH.has(t.name) ? 'Convert it first with `number(...)`.' : 'Use a number here.', at);
+      this.err('E136', `\`${op}\` needs numbers, but this is ${show(t)}.`, t.k === 'prim' && TEXTISH.has(t.name) ? 'Convert it first with `number(...)`.' : 'Use a number here.', at);
     else this.maybeNothing(t, at, cx, `\`${op}\` does arithmetic with it`);
   }
 
@@ -398,7 +404,7 @@ class Typer {
       case '+':
         if ((l.k === 'prim' && TEXTISH.has(l.name)) || (r.k === 'prim' && TEXTISH.has(r.name))) return TEXT;
         if (known(l) && known(r) && (l.k !== 'prim' || r.k !== 'prim' || l.name === 'bool' || r.name === 'bool') && !(l.k === 'list' && r.k === 'list'))
-          this.err('E133', `\`+\` can't add ${show(l)} and ${show(r)}.`, 'Add numbers, or join text with `"{a}{b}"`.', e);
+          this.err('E136', `\`+\` can't add ${show(l)} and ${show(r)}.`, 'Add numbers, or join text with `"{a}{b}"`.', e);
         if (l.k === 'list' && r.k === 'list') return ANY;
         for (const [t, at] of [[l, e.left], [r, e.right]]) if (t.k === 'prim' && t.name === 'number') this.maybeNothing(t, at, cx, '`+` does arithmetic with it');
         return l.k === 'prim' && r.k === 'prim' ? NUMBER : ANY;
@@ -409,7 +415,7 @@ class Typer {
         if (!related(l, r)) this.warn('W110', `This compares ${show(l)} with ${show(r)}, so it is never true.`, 'Compare values of the same type (convert with `text(...)` or `number(...)`).', e);
         return BOOL;
       case 'has':
-        if (l.k === 'prim' && ['number', 'bool'].includes(l.name)) this.err('E133', `\`has\` looks inside text, a list or an object, but this is ${show(l)}.`, 'Compare with `is` instead.', e.left);
+        if (l.k === 'prim' && ['number', 'bool'].includes(l.name)) this.err('E136', `\`has\` looks inside text, a list or an object, but this is ${show(l)}.`, 'Compare with `is` instead.', e.left);
         return BOOL;
     }
     return BOOL;
@@ -426,7 +432,7 @@ class Typer {
       const a = e.resolved.filled[i];
       if (!a || !p.type) return;
       const t = types[e.args.indexOf(a)], pt = this.type(p.type);
-      if (!fits(t, pt)) this.err('E132', `${label} expects "${p.name}" to be ${show(pt)}, but this is ${show(t)}.`, 'Pass a value of the parameter\'s type.', a.value);
+      if (!fits(t, pt)) this.err('E135', `${label} expects "${p.name}" to be ${show(pt)}, but this is ${show(t)}.`, 'Pass a value of the parameter\'s type.', a.value);
       else if (known(pt) && !pt.opt && !p.default) this.maybeNothing(t, a.value, cx, `${label} needs "${p.name}"`);
     });
   }
@@ -526,7 +532,7 @@ class Typer {
           const t = this.expr(a.value, cx);
           const p = d?.takes.find((x) => x.name === a.name);
           if (p?.type && !fits(t, this.type(p.type)))
-            this.err('E132', `${d.name} takes "${p.name}" as ${show(this.type(p.type))}, but this is ${show(t)}.`, 'Pass a value of the property\'s type.', a.value);
+            this.err('E135', `${d.name} takes "${p.name}" as ${show(this.type(p.type))}, but this is ${show(t)}.`, 'Pass a value of the property\'s type.', a.value);
         }
         for (const c of n.children || []) this.vnode(c, cx);
         return;

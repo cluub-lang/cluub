@@ -1,0 +1,8 @@
+model Profile
+  bio: text?
+  tags: list of text = []
+
+test "optional fields and lists"
+  let p = Profile()
+  expect p.bio is nothing
+  expect p.tags is empty

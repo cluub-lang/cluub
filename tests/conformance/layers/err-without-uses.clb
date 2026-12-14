@@ -1,0 +1,8 @@
+# expect: E106
+service Prices
+  action base() -> number
+    return 10
+
+service Checkout
+  action total() -> number
+    return Prices.base()

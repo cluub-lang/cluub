@@ -1,0 +1,5 @@
+test "is one of and has"
+  expect "b" is one of ["a", "b"]
+  expect "z" is not one of ["a", "b"]
+  expect [1, 2, 3] has 2
+  expect "hello" has "ell"

@@ -1,0 +1,6 @@
+# expect: E109
+model Todo
+  title: text
+
+test "unknown field"
+  let t = Todo(title: "a", colour: "red")

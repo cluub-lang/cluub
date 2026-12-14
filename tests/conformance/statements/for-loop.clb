@@ -1,0 +1,10 @@
+service Sums
+  action total(prices: list of number) -> number
+    let sum = 0
+    for p in prices
+      sum = sum + p
+    return sum
+
+test "for"
+  expect Sums.total([1, 2, 3]) is 6
+  expect Sums.total([]) is 0

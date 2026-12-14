@@ -1,0 +1,6 @@
+model Note
+  body: text, max 5
+
+test "text max is a length"
+  expect Note(body: "toolong") fails
+  expect Note(body: "short").body is "short"

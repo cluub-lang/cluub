@@ -1,0 +1,6 @@
+# expect: E115
+service Checkout
+  action go()
+    return 1
+  action go()
+    return 2

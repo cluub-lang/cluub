@@ -225,6 +225,23 @@ page Account at "/account" for signed in else go to "/login"
 
 A visitor who isn't signed in goes to `/login` (or sees "Please sign in" when there is no `else go to`); a signed-in user with another role sees "Not allowed". The page guard is for convenience: the api guard is what protects the data, so keep both. See [page guards](/reference/page#guards).
 
+## Data permissions
+
+Route guards decide who may call an api. `allow` lines on a store decide which items each user may read, add, change and remove, and the server checks them on every store call, whichever route got there:
+
+```cluub
+model Invoice
+  ownerId: text
+  total: number
+
+store Invoices holds Invoice
+  allow read when item.ownerId is user.id or user.role is "admin"
+  allow add when user is not nothing
+  allow update, remove when item.ownerId is user.id
+```
+
+Other users' invoices are left out of `all`, `where`, `list` and `count`, and `get` answers "not found" for them; a refused change fails with 403. Keep both: a guard on the api route (`for signed in`) and permissions on the store. See [store permissions](/reference/store#permissions).
+
 ## Not there yet
 
 * Encrypted SAML assertions, SAML single logout and sign-ins started at the identity provider, and a separate, stricter limit for the login route (`rateLimit` in `app.clb` covers every api route; for a tighter login limit use your proxy).

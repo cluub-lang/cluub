@@ -43,10 +43,11 @@ Run `cluub errors CODE` in a terminal for the same information.
 | <span id="e127">**E127**</span> | Seed item is not the stored model | Each line of a store's `seed` block creates one item of the model the store holds, like `Plan(name: "Free")`. |
 | <span id="e128">**E128**</span> | Nested page is not valid | A page `inside` another names an existing page (pages can nest any number of levels, but never inside themselves), its path starts with that page's path, and the outer page has a `slot` to draw it in. |
 | <span id="e130">**E130**</span> | Component styles are not valid | A component's `css` block is fixed text in triple quotes holding plain CSS rules: no `{expressions}`, `<`, `\`, `@import` or nested rules, and every `{` closed. See [scoped styles](/reference/component#scoped-styles). |
+| <span id="e131">**E131**</span> | Store permission is not valid | An `allow` line names an operation other than `read`, `add`, `update` or `remove`, names one a second time, or its condition reads a `user` field other than `id` and `role`. Join conditions for one operation with `or`. See [permissions](/reference/store#permissions). |
 | <span id="e129">**E129**</span> | Theme token is not valid | A `theme` line names a design token (see [theme](/reference/theme)) and gives it fixed text such as `"#7c3aed"` or `"12px"`; `mode` is `"light"` or `"dark"`. |
-| <span id="e131">**E131**</span> | Returned value does not match the declared type | An action or route with `-> T` returns a value of another type (`-> Order` but `return Orders.all()`, a `list of Order`), a bare `return`, or can reach its end without returning (every path needs a `return` or a `fail`). Return a value of the declared type or change the type. Optional types (`-> T?`) may return nothing. See [Static checking](/reference/types#static-checking). |
-| <span id="e132">**E132**</span> | Value of the wrong type | A value that can't be what its place expects: a state assigned a value of another type than it was declared or started with (`state count = 0` then `count = "x"`), a component property given the wrong type (`takes count: number` but `count: "x"`), a service or page action argument of the wrong type, or a model field assigned the wrong type. `any` is never reported. |
-| <span id="e133">**E133**</span> | Operator used on the wrong type | Arithmetic on something that isn't a number (`title * 2`; convert with `number(...)`), `+` with a yes/no value, a list or a model, or `has` on a number or yes/no value. `+` with text joins text and is fine. |
+| <span id="e134">**E134**</span> | Returned value does not match the declared type | An action or route with `-> T` returns a value of another type (`-> Order` but `return Orders.all()`, a `list of Order`), a bare `return`, or can reach its end without returning (every path needs a `return` or a `fail`). Return a value of the declared type or change the type. Optional types (`-> T?`) may return nothing. See [Static checking](/reference/types#static-checking). |
+| <span id="e135">**E135**</span> | Value of the wrong type | A value that can't be what its place expects: a state assigned a value of another type than it was declared or started with (`state count = 0` then `count = "x"`), a component property given the wrong type (`takes count: number` but `count: "x"`), a service or page action argument of the wrong type, or a model field assigned the wrong type. `any` is never reported. |
+| <span id="e136">**E136**</span> | Operator used on the wrong type | Arithmetic on something that isn't a number (`title * 2`; convert with `number(...)`), `+` with a yes/no value, a list or a model, or `has` on a number or yes/no value. `+` with text joins text and is fine. |
 | <span id="e201">**E201**</span> | Layer rule violated | Follow page → api → service → store/client. `import ... from npm` is only allowed in a `client`. Some statements belong to one layer: `notify`, `send email` and `transaction` in a service, `go to` and `stream ... into` in a page, `use theme` in a page or component. |
 | <span id="e202">**E202**</span> | Circular dependency between services | Move shared logic into a third service. |
 | <span id="e203">**E203**</span> | Components and layouts cannot use dependencies | Pass data to components with takes. |
@@ -74,10 +75,10 @@ Each line below is reported (see [Static checking](/reference/types#static-check
 let o = Orders.get(id)
 return o.totl                      E109  Order has no field "totl". Did you mean "total"?
 action count() -> text
-  return 5                         E131  This returns number, but the action says it returns text.
-state n = 0  ...  n = "x"          E132  State "n" holds number, but this assigns text.
-Card count: "x"                    E132  Card takes "count" as number, but this is text.
-return title * 2                   E133  `*` needs numbers, but this is text.
+  return 5                         E134  This returns number, but the action says it returns text.
+state n = 0  ...  n = "x"          E135  State "n" holds number, but this assigns text.
+Card count: "x"                    E135  Card takes "count" as number, but this is text.
+return title * 2                   E136  `*` needs numbers, but this is text.
 if order.id is 5                   W110  This compares id with number, so it is never true.
 let o = Orders.find(id)
 return o.total                     W111  "o" may be `nothing` here, but `.total` reads a field of it.

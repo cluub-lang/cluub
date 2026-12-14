@@ -1,0 +1,5 @@
+app Shop
+  port 4000
+
+test "an app with settings compiles"
+  expect true

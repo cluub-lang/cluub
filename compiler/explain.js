@@ -82,6 +82,15 @@ export function explain(decls, role = 'all', testFiles = {}) {
     }
     const br = by('Service').flatMap((s) => s.actions.flatMap((a) => rules(a.body).map((r) => `| ${s.name}.${a.name} | ${r.rule === 'fails' ? '(error case)' : r.rule} | ${r.message} |`)));
     if (br.length) { out.push('### Business rules\n| Where | Rule | Message shown |\n|---|---|---|'); out.push(...br); }
+    const perms = by('Store').filter((d) => d.allow?.length);
+    if (perms.length) {
+      out.push('\n### Data permissions\n| Store | Operation | Allowed when |\n|---|---|---|');
+      for (const d of perms) {
+        const ruled = new Set(d.allow.flatMap((r) => r.ops.map((o) => o.name)));
+        for (const r of d.allow) for (const o of r.ops) out.push(`| ${d.name} | ${o.name} | ${r.cond ? `\`${src(r.cond)}\`` : 'always'} |`);
+        for (const op of ['read', 'add', 'update', 'remove'].filter((x) => !ruled.has(x))) out.push(`| ${d.name} | ${op} | never (only code outside a request) |`);
+      }
+    }
     const routes = by('Api').flatMap((a) => a.routes.map((r) => `| ${r.method} | \`${(a.baseText.replace(/\/$/, '') + '/' + r.pathText.replace(/^\//, '')).replace(/\/$/, '') || '/'}\` | ${(r.allParams || routeParams(r, a.baseText)).map((p) => `${p.name}: ${typeName(p.type)}`).join(', ') || '—'} |`));
     if (routes.length) { out.push('\n### API endpoints\n| Method | Path | Inputs |\n|---|---|---|'); out.push(...routes); }
   }

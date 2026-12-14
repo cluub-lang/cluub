@@ -1,0 +1,11 @@
+service Prices
+  action base() -> number
+    return 10
+
+service Checkout
+  uses Prices
+  action total(n: number) -> number
+    return Prices.base() * n
+
+test "a service uses another service"
+  expect Checkout.total(3) is 30

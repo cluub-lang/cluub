@@ -1,0 +1,16 @@
+page Counter at "/"
+  state count = 0
+
+  action more()
+    count = count + 1
+
+  view
+    heading "Count: {count}"
+    button "More", on click more
+
+test "a click changes the page"
+  render Counter
+  expect screen has "Count: 0"
+  click "More"
+  click "More"
+  expect screen has "Count: 2"

@@ -193,6 +193,24 @@ console.log('\nClaude skills');
 console.log('\nRegressions');
 await runRegressions(ok, bad);
 
+console.log('\nConformance suite (tests/conformance)');
+{
+  const { runConformance } = await import('./conformance.js');
+  const results = await runConformance({ compile, runTests });
+  const failed = results.filter((r) => !r.ok);
+  failed.length ? bad(`conformance: ${failed.length} of ${results.length} programs fail`, failed.map((r) => `${r.name}: ${r.detail}`).join('\n'))
+    : ok(`${results.length} conformance programs (${results.filter((r) => r.detail.startsWith('reports')).length} expect diagnostics)`);
+}
+
+console.log('\nFuzzing (tests/fuzz.js, fixed seed)');
+{
+  const { runFuzz } = await import('./fuzz.js');
+  const started = Date.now();
+  const failures = await runFuzz({ seed: 1, count: 60, mutants: 8 });
+  failures.length ? bad(`fuzz: ${failures.length} failure(s)`, failures.slice(0, 3).map((f) => `seed ${f.seed} round ${f.round} (${f.kind}): ${f.problems.join('; ')}`).join('\n'))
+    : ok(`60 generated programs and 480 mutants keep every property (${Date.now() - started}ms; longer runs: node tests/fuzz.js --seed N --count 5000)`);
+}
+
 console.log('\nTheme');
 {
   const css = fs.readFileSync(path.join(ROOT, 'runtime/theme.css'), 'utf8');

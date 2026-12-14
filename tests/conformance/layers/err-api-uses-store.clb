@@ -1,0 +1,11 @@
+# expect: E201
+model Item
+  title: text
+
+store Items holds Item
+
+api ItemApi at "/api/items"
+  uses Items
+
+  get list at "/"
+    return Items.all()

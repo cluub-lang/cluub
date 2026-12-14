@@ -1,0 +1,9 @@
+service Orders
+  action find(id: text) -> text
+    if id is empty
+      fail "Give me an id"
+    fail "Order {id} was not found" status 404
+
+test "fail"
+  expect Orders.find("") fails with "Give me an id"
+  expect Orders.find("7") fails with "Order 7 was not found"

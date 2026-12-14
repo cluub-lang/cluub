@@ -1,0 +1,15 @@
+layout Main
+  view
+    header
+      text "Site"
+    slot
+
+page Home at "/"
+  layout Main
+  view
+    text "Body"
+
+test "layouts wrap the page"
+  render Home
+  expect screen has "Site"
+  expect screen has "Body"

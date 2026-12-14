@@ -1,0 +1,10 @@
+# expect: E202
+service A
+  uses B
+  action a() -> number
+    return B.b()
+
+service B
+  uses A
+  action b() -> number
+    return A.a()

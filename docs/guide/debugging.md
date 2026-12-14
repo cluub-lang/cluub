@@ -49,7 +49,7 @@ Add this to `.vscode/launch.json`, start `cluub dev --inspect`, then run **Attac
 }
 ```
 
-Click in the gutter of a `.clb` file (a service action, an api route, a test) to set a breakpoint, then call the api from the page or with `curl`. VS Code stops on that line and shows the variables. VS Code only offers breakpoints in languages it knows how to debug, so allow them in `.clb` files once, in `.vscode/settings.json`:
+Click in the gutter of a `.clb` file (a service action, an api route, a test) to set a breakpoint, then call the api from the page or with `curl`. VS Code stops on that line and shows the variables. With the [Cluub extension](/guide/editors#vs-code) installed, `.clb` files take breakpoints as they are. Without it, VS Code only offers breakpoints in languages it knows how to debug, so allow them in `.clb` files once, in `.vscode/settings.json`:
 
 ```json
 { "debug.allowBreakpointsEverywhere": true }

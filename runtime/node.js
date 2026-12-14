@@ -571,11 +571,13 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const heartbeat = setInterval(() => { for (const s of live) { if (s.missed++ >= 2) { s.destroy(); live.delete(s); } else s.write(wsFrame('', 0x9)); } }, 30000);
   heartbeat.unref?.();
 
-  port = Number(port || settings.port || 3000);
+  // 0 asks the system for any free port (tests); nothing given means the app's port, else 3000.
+  port = port === 0 || port === '0' ? 0 : Number(port || settings.port || 3000);
   await new Promise((resolve, reject) => {
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is already in use. Stop the other program or run with --port ${port + 1}.`) : e));
     server.listen(port, resolve);
   });
+  port = server.address().port; // the real one when 0 asked for any free port
   return {
     server, port,
     // SIGTERM: /ready turns 503, no new connections, in-flight requests get up to `wait` ms to finish.

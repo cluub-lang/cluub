@@ -27,6 +27,7 @@ export const LAYERS = {
   Page: ['Api'],
   Component: [], Layout: [],
 };
+const STORE_OPS = ['read', 'add', 'update', 'remove'];
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
 // Design tokens and the CSS variables they set.
@@ -197,11 +198,58 @@ class Checker {
       else if (!INDEXABLE.includes(field.type?.name)) this.err('E126', `"${f.name}" is a ${field.type?.name || 'value'}, which can't be indexed.`, 'Index text, number, bool, email, url, date or id fields.', f, f.name.length);
     }
     if (d.upgrades?.length) this.upgrades(d, m?.kind === 'Model' ? m : null);
+    if (d.allow?.length) this.permissions(d, m?.kind === 'Model' ? m : null);
     if (['postgres', 'mysql', 'mongo'].includes(d.engine) && d.savedIn?.kind === 'Str') {
       const text = d.savedIn.parts.map((p) => p.text ?? '').join('');
       const label = { postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' }[d.engine];
       if (/:\/\/[^/@\s]*:[^/@\s]+@/.test(text)) this.err('E401', `This ${label} address has a password written directly in the code.`, `Put the address in .env as DATABASE_URL and write \`saved in ${d.engine} env.DATABASE_URL\`.`, d.savedIn);
     }
+  }
+
+  // `allow read, update when item.ownerId is user.id`: known operations, each once; the condition may use
+  // the item's fields (nested model fields too) and the signed-in user's id and role.
+  permissions(d, m) {
+    const seen = new Set();
+    for (const rule of d.allow) {
+      for (const op of rule.ops) {
+        if (!STORE_OPS.includes(op.name)) { const s = suggest(op.name, STORE_OPS); this.err('E131', `\`${op.name}\` is not something a store allows.`, s ? `Did you mean \`${s}\`?` : `Write one or more of ${STORE_OPS.join(', ')}, like \`allow read, update when ...\`.`, op, op.name.length); }
+        else if (seen.has(op.name)) this.err('E131', `\`${op.name}\` is already allowed in ${d.name}.`, 'Join the conditions into one line with `or`, like `allow read when a or b`.', op, op.name.length);
+        seen.add(op.name);
+      }
+      if (!rule.cond) continue;
+      const walk = (e) => {
+        if (!e || typeof e !== 'object') return;
+        if (Array.isArray(e)) { e.forEach(walk); return; }
+        if (e.kind === 'Lambda') return;
+        if (e.kind === 'Member' && this.permissionMember(e, m)) return;
+        for (const [k, v] of Object.entries(e)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v);
+      };
+      walk(rule.cond);
+      this.expr(rule.cond, this.ctx(d, 'Store'), [new Map([['item', { kind: 'local' }]])]);
+    }
+  }
+
+  // Checks `item.a.b` against the model and `user.x` against id / role. True when the chain was handled.
+  permissionMember(e, m) {
+    const chain = [];
+    let x = e;
+    while (x.kind === 'Member') { chain.unshift(x); x = x.obj; }
+    if (x.kind !== 'Name') return false;
+    if (x.name === 'user') {
+      const p = chain[0];
+      if (!['id', 'role'].includes(p.prop)) this.err('E131', `A permission can use \`user.id\` and \`user.role\`, not \`user.${p.prop}\`.`, 'Store what you need on the item (like `ownerId`) and compare it with `user.id`.', p);
+      return true;
+    }
+    if (x.name !== 'item' || !m) return false;
+    let model = m;
+    for (const p of chain) {
+      if (!model) break;
+      const field = p.prop === 'id' ? { type: { name: 'id' } } : model.fields.find((f) => f.name === p.prop);
+      if (!field) { const names = ['id', ...model.fields.map((f) => f.name)], s = suggest(p.prop, names); this.err('E109', `${model.name} has no field "${p.prop}".`, s ? `Did you mean "${s}"?` : `Fields: ${names.join(', ')}.`, p); return true; }
+      const next = this.decls.get(field.type?.name);
+      model = next?.kind === 'Model' ? next : null;
+    }
+    return true;
   }
 
   // `upgrade N` blocks: only for saved stores, numbered upwards, and every field they write is in the model.

@@ -1,0 +1,3 @@
+# expect: E004
+test "open text"
+  let a = "never closed
