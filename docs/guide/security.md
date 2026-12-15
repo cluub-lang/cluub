@@ -144,7 +144,7 @@ Values are checked when a model is created, when an api receives parameters and 
 
 1. `cluub build`, then `cluub start` or `node dist/start.mjs`. Never `cluub dev`.
 2. TLS and gzip in a reverse proxy. `rateLimit`, plus `aiLimit` and `aiBudget` if the app calls AI with your key.
-3. `for signed in` / `for role` on every api route with private data, `CLUUB_SECRET` set (32+ random characters), and `CLUUB_URL` set if you use Google, GitHub, Microsoft, Okta or SAML sign-in.
+3. `for signed in` / `for role` on every api route with private data, `CLUUB_SECRET` set (32+ random characters), and `CLUUB_URL` set if you use Google, GitHub, Microsoft, Okta or SAML sign-in or `appUrl` (production refuses to start without it).
 4. Secrets in environment variables (they override `.env`). Never commit `.env`; it's in `.gitignore` by default.
 5. A supervisor that restarts the process.
 6. Backups of `storage/` (JSON, SQLite and uploaded files) or of your PostgreSQL database and S3 bucket.

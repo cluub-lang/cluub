@@ -125,7 +125,7 @@ service NoteService
 
 ## `appUrl`
 
-The app's public address, without a trailing slash: `CLUUB_URL` when it is set, else the address of the current request (`http://localhost:3000` in development and tests). Use it to build links in emails: `"{appUrl}/reset/{token}"`. Server only (**E205** in the UI).
+The app's public address, without a trailing slash: `CLUUB_URL` when it is set, else the address of the current request (`http://localhost:3000` in development and tests). In production a server whose code uses `appUrl` refuses to start without `CLUUB_URL`, because the request's address comes from its `Host` header, which the visitor chooses: a password-reset link could otherwise point at someone else's site. Use it to build links in emails: `"{appUrl}/reset/{token}"`. Server only (**E205** in the UI).
 
 ## Tokens
 

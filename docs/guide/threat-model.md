@@ -48,7 +48,7 @@ This page lists what a Cluub app protects, who might attack it, how, and what st
 ## What the app developer must still do
 
 * Decide who may see what, and put `for signed in` / `for role` on every api that needs it. Guards are the only access control for data.
-* Run behind HTTPS (a reverse proxy or the platform), and set `CLUUB_TRUST_PROXY=1` only when the proxy sets `X-Forwarded-For`.
+* Run behind HTTPS (a reverse proxy or the platform), and set `CLUUB_TRUST_PROXY=1` only when the proxy sets `X-Forwarded-For` (the address it adds, the last one, is used; with several proxies set their number).
 * Keep `CLUUB_SECRET` and keys in the environment, rotate them if they leak, and set a spending limit with each AI provider.
 * Review code an AI assistant writes, like any other change.
 * Back up the data (`cluub backup`, or the database's own backups).

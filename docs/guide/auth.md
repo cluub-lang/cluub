@@ -206,7 +206,7 @@ service PasswordService
     Accounts.update(account.id, {passwordHash: hashPassword(password)})
 ```
 
-The token lasts 30 minutes and works once, because it is bound to the old password hash. `requestReset` sends nothing for unknown addresses, so nobody can test which emails have accounts. The page at `/reset/{token}` reads the token from its path and calls an api route for `resetPassword`. Email setup: [`send email`](/reference/statements#send-email).
+The token lasts 30 minutes and works once, because it is bound to the old password hash. `requestReset` sends nothing for unknown addresses, so nobody can test which emails have accounts. In production set `CLUUB_URL`, so the link always points at your site (a server that uses `appUrl` refuses to start without it). The page at `/reset/{token}` reads the token from its path and calls an api route for `resetPassword`. Email setup: [`send email`](/reference/statements#send-email).
 
 ## Protecting pages
 

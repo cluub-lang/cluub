@@ -55,7 +55,7 @@ Services call these on the store by name, for example `Orders.get(id)`. Every ca
 
 ## Behaviour
 
-**IDs.** `add` keeps an `id` you pass (turned into text). Otherwise it assigns the next number as text: `"1"`, `"2"`, `"3"`… The counter always moves past the highest numeric id seen, so adding `id: "10"` makes the next automatic id `"11"`. Ids are compared as text, so `get(1)` and `get("1")` find the same item.
+**IDs.** `add` keeps an `id` you pass (turned into text). Otherwise it assigns the next number as text: `"1"`, `"2"`, `"3"`… The counter always moves past the highest numeric id seen, so adding `id: "10"` makes the next automatic id `"11"`, and it never goes back: removing the item with the highest id does not free that id for the next `add` (SQLite, PostgreSQL, MySQL and MongoDB keep the counter in a `_cluub_counters` table or collection, so this holds across restarts too). `clear()` starts again from `"1"`. A JSON file store works the counter out from the file when the server starts, so there an id removed from the top can come back after a restart. Ids are compared as text, so `get(1)` and `get("1")` find the same item.
 
 **Validation.** `add` builds a new model value from the item you pass (a model value or a plain object), so every model rule runs. `update` merges `changes` over the current item and builds a new value, so the rules run again on the result.
 
@@ -96,8 +96,8 @@ store Archive holds Order saved in sqlite "storage/app.db"
 A SQLite store uses Node's built-in `node:sqlite` (Node 22.13 or newer), so it adds no dependencies. Use it when a JSON file gets slow: a JSON store rewrites the whole file on every change, while SQLite writes only the changed row.
 
 * **Layout.** Each store is a table named after the store, with an `id` text primary key and a `data` column holding the model as JSON. Stores in the same file share the database.
-* **Changing the model.** Rows are validated against the current model when they are read, so adding a field with a default or an optional field just works. For anything else add an [`upgrade` block](#upgrades); a row that no longer fits fails with `A Order row in the Orders table no longer fits the model: <reason>`.
-* **Ids** continue from the highest numeric id, also after a restart.
+* **Changing the model.** Rows are validated against the current model when they are read, so adding a field with a default or an optional field just works. When the store opens, rows saved before the field existed get its default (or its type's empty value) written into them, the value the app reads for them, so `where`, `list` and `sortBy` in the database give the same answers as in the app (the same happens in PostgreSQL, MySQL and MongoDB). For anything else add an [`upgrade` block](#upgrades); a row that no longer fits fails with `A Order row in the Orders table no longer fits the model: <reason>`.
+* **Ids** come from a counter that never goes back, also after a restart (see [IDs](#behaviour)).
 * **Durability.** The database runs in WAL mode with a 5 second busy timeout. Keep `storage/` on a volume in Docker (`cluub build --docker` does this).
 * **Tests** still use fresh in-memory stores, so they stay fast and independent.
 * `where` runs in SQLite for simple conditions; see [Queries and indexes](#queries-and-indexes).
@@ -265,7 +265,7 @@ service OrderService
     return Orders.list(take: 10)
 ```
 
-* **Order.** `sortBy` gives the value to sort on. Items without a value (`nothing`) come last, also with `descending: yes`. Items with the same value keep the order they were added in, and without `sortBy` the order is the order they were added in. Text sorts by character code (`"B"` before `"a"`), the same everywhere.
+* **Order.** `sortBy` gives the value to sort on. Items without a value (`nothing`) come last, also with `descending: yes`. Items with the same value keep the order they were added in, and without `sortBy` the order is the order they were added in. Text sorts by Unicode code point (`"B"` before `"a"`, and `"ＡＢＣ"` before `"😀"`), the same everywhere.
 * **What runs in SQL.** A plain field (`sortBy: o => o.total`) becomes `ORDER BY`; `skip` and `take` become `LIMIT` / `OFFSET` when the `where` condition runs completely in SQL (see [what runs in SQL](#queries-and-indexes)). Otherwise the database still filters what it can and the app sorts and pages the rest, so the answer is the same in every store; only the speed differs.
 * **Paging.** `skip` and `take` are whole numbers from 0; anything else fails with 400 (`` `take` must be a whole number from 0, not -1 ``). Pass the page number from the api: `skip: page * 20, take: 20`.
 
@@ -293,7 +293,7 @@ Cluub talks to PostgreSQL itself (the wire protocol over `node:net` and `node:tl
 * **Startup.** The server connects, creates the tables and runs [upgrades](#upgrades) (in one transaction per store) before it accepts requests. A wrong password or an unreachable server stops startup with the reason: `Store Orders: password authentication failed for user "app"`.
 * **Connections.** Stores with the same address share a pool of up to 5 connections (`?pool=10` in the address changes it). Ordinary queries go to the least busy connection, and each `transaction` gets a connection of its own. Values are always sent as query parameters, never pasted into SQL.
 * **Ids.** When two requests add an item at the same moment, the one that loses the race takes the next id instead of failing.
-* **Ids** continue from the highest numeric id. `where` runs in PostgreSQL for simple conditions, as with SQLite ([Queries and indexes](#queries-and-indexes)).
+* **Ids** come from a counter that never goes back, as in SQLite. `where` runs in PostgreSQL for simple conditions, as with SQLite ([Queries and indexes](#queries-and-indexes)).
 * **Tests** use fresh in-memory stores, so `cluub test` doesn't need a database.
 
 ## MySQL stores
@@ -313,7 +313,8 @@ DATABASE_URL=mysql://app:secret@db.example.com:3306/shop?ssl-mode=required
 
 Like PostgreSQL, Cluub speaks the MySQL protocol itself (MySQL 8.0.17 or newer; tested with 8.4), so nothing is installed.
 
-* **Layout.** One table per store with `id`, `data` (the model as `JSON`) and `seq`, in `utf8mb4_bin`, so text compares and sorts by character code exactly as in the app. Upgrade versions live in `_cluub_versions`.
+* **Layout.** One table per store with `id`, `data` (the model as `JSON`) and `seq`, in `utf8mb4_0900_bin`, so text compares and sorts by code point exactly as in the app, and trailing spaces count (`"a"` and `"a "` are different). Upgrade versions live in `_cluub_versions`, id counters in `_cluub_counters`.
+* **Tables made by earlier versions of Cluub** use `utf8mb4_bin`, which ignores trailing spaces when comparing ids (`get("1 ")` finds item `"1"`). Field values are compared correctly either way. Cluub does not rebuild existing tables on its own; to switch one over, run `ALTER TABLE Orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;` once while the app is stopped (it rebuilds the table, and can't create duplicates).
 * **Address.** `mysql://user:password@host:port/database`, kept in `.env` (a literal address with a password is **E401**). `?ssl-mode=required` encrypts without checking the certificate, `verify-full` also checks it; `?pool=10` changes the pool size (default 5).
 * **Sign-in.** `caching_sha2_password` (the MySQL 8 default; over an unencrypted connection the password is sent encrypted with the server's RSA key) and `mysql_native_password`.
 * **Queries.** `where` and `list` run in MySQL as in PostgreSQL ([Queries and indexes](#queries-and-indexes), [Sorting and paging](#sorting-and-paging)), with values sent as prepared-statement parameters. Sessions use `READ COMMITTED`, like PostgreSQL, and `transaction` blocks work the same way.

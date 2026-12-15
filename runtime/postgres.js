@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -263,10 +263,27 @@ export class PgStore extends MemoryStore {
     const t = this.t, target = latestVersion(upgrades);
     await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data JSONB NOT NULL, seq BIGSERIAL)`);
     await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+    // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
+    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store TEXT PRIMARY KEY, n BIGINT NOT NULL)');
     await this.makeIndexes();
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = $1', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
-    if (from === target) return;
+    if (from !== target) await this.upgrade(upgrades, from, target);
+    await this.fillMissing();
+  }
+  // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
+  async fillMissing() {
+    const fields = this.M.def.fields.map((f) => f.name);
+    if (!fields.length) return;
+    const rows = (await this.db.query(`SELECT id, data FROM ${this.t} WHERE NOT (data ?& ARRAY[${fields.map((f) => `'${f}'`).join(', ')}]::text[])`)).rows;
+    for (const r of rows) {
+      const fill = missingValues(JSON.parse(r.data), this.M);
+      // jsonb || keeps the row's own values, so a row changed meanwhile is not overwritten.
+      if (fill) await this.db.query(`UPDATE ${this.t} SET data = $1::jsonb || data WHERE id = $2`, [JSON.stringify(fill), r.id]).catch(() => {}); // e.g. a `unique on` field: the row stays as it was
+    }
+  }
+  async upgrade(upgrades, from, target) {
+    const t = this.t;
     try {
       await this.db.transaction(async (q) => {
         const rows = (await q(`SELECT data FROM ${t} ORDER BY seq FOR UPDATE`)).rows.map((r) => JSON.parse(r.data));
@@ -293,7 +310,8 @@ export class PgStore extends MemoryStore {
   col(f, kind) { return f === 'id' ? 'id' : kind === 'number' ? `(data->>'${f}')::numeric` : kind === 'bool' ? `(data->>'${f}')::boolean` : `(data->>'${f}')`; }
   dialect(params) {
     return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(strpos(lower(${c}), lower(${p})) > 0, FALSE)`,
-      param: (v, kind) => { params.push(String(v)); return `$${params.length}::${kind === 'number' ? 'numeric' : kind === 'bool' ? 'boolean' : 'text'}`; } };
+      param: (v, kind) => { params.push(String(v)); return `$${params.length}::${kind === 'number' ? 'numeric' : kind === 'bool' ? 'boolean' : 'text'}`; },
+      asciiLower: true }; // lower() folds only ASCII letters in a database with LC_CTYPE C
   }
   // where: the condition runs in PostgreSQL as far as it can (see sqlWhere), then on each returned row.
   async where(fn, query) {
@@ -340,10 +358,14 @@ export class PgStore extends MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     const auto = m.id === undefined || m.id === '';
     await this.checkUnique(m);
-    // An automatic id is the highest number + 1. Two requests (or transactions) can pick the same one at
-    // once; the loser waits for the winner, sees the clash and takes the next number.
+    // An automatic id is one more than both the store's counter and the highest number saved (ids given
+    // by hand count too), and the counter keeps it: a removed item's id is never given again. Should an
+    // id given by hand at the same moment take it, the next number is tried.
     for (let attempt = 0; ; attempt++) {
-      if (auto) m.id = String((await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) + 1 AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n);
+      if (auto) {
+        const top = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n;
+        m.id = String((await this.q('INSERT INTO _cluub_counters (store, n) VALUES ($1, $2::bigint + 1) ON CONFLICT (store) DO UPDATE SET n = GREATEST(_cluub_counters.n + 1, EXCLUDED.n) RETURNING n', [this.name, String(top)])).rows[0].n);
+      }
       let r;
       try { r = await this.q(`INSERT INTO ${this.t} (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [m.id, JSON.stringify(m)]); }
       catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
@@ -363,5 +385,5 @@ export class PgStore extends MemoryStore {
   }
   async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); this.changed?.(); return true; }
   async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }
-  async clear() { await this.q(`DELETE FROM ${this.t}`); this.changed?.(); }
+  async clear() { await this.q(`DELETE FROM ${this.t}`); await this.q('DELETE FROM _cluub_counters WHERE store = $1', [this.name]); this.changed?.(); }
 }

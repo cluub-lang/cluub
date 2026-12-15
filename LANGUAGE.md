@@ -86,7 +86,7 @@ store Logs holds Log saved in mysql env.MYSQL_URL          # MySQL 8 (mysql://us
 upload photo, label "Photo", accept "image/*"   # page view: photo becomes {id, name, type, size, url}; field type `file`
 send email to account.email, subject "Welcome", text "Hi {account.name}"   # services; RESEND_API_KEY / POSTMARK_TOKEN / SMTP_URL + EMAIL_FROM
 let token = makeToken("reset", account.id, 30, account.passwordHash)        # signed link token; checkToken(token, "reset", bind) gives the id or nothing
-let link = "{appUrl}/reset/{token}"                                            # appUrl: CLUUB_URL or the request's address; tests read sentEmails
+let link = "{appUrl}/reset/{token}"                                            # appUrl: CLUUB_URL (required in production) or the request's address; tests read sentEmails
 # in a service action: every store change in the block happens, or none (E201 outside services/tests)
 transaction
   Accounts.update(from, {balance: a.balance - amount})
