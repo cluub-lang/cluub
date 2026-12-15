@@ -51,8 +51,9 @@ function lexFixes(file, src, applied) {
 }
 
 // ---------- renaming a name everywhere (E102, E103) ----------
-// Every place the name appears as code: plain tokens, `{expressions}` inside text, and the
-// store names in `when "Orders" changes` / `notify "Orders"`. Returns null when unsure.
+// Every place the name appears as code: plain tokens, `{expressions}` inside text, the
+// store names in `when "Orders" changes` / `notify "Orders"`, and the field names in view lists
+// such as `columns ["first_name", "age"]` and `series ["sales"]`. Returns null when unsure.
 function occurrences(file, src, name) {
   const toks = lex(src, file);
   const found = [];
@@ -62,6 +63,7 @@ function occurrences(file, src, name) {
     if (t.type !== 'string') return;
     const prev = toks[i - 1];
     if (t.value.length === 1 && t.value[0].text === name && prev?.type === 'name' && ['when', 'notify'].includes(prev.value)) found.push(offsetOf(src, t.line, t.col) + 1);
+    if (t.value.length === 1 && t.value[0].text === name && inFieldList(toks, i)) found.push(offsetOf(src, t.line, t.col) + 1);
     for (const p of t.value) {
       if (p.expr === undefined) continue;
       for (const s of lex(p.expr, file, { line: p.line, col: p.col, inline: true })) {
@@ -72,6 +74,13 @@ function occurrences(file, src, name) {
     }
   });
   return { found, names };
+}
+
+// Whether the string token at i is an item of `columns [...]` or `series [...]` (names of fields).
+function inFieldList(toks, i) {
+  let j = i - 1;
+  while (j >= 0 && (toks[j].type === 'string' || (toks[j].type === 'op' && toks[j].value === ',') || toks[j].type === 'newline')) j--;
+  return j > 0 && toks[j].type === 'op' && toks[j].value === '[' && toks[j - 1].type === 'name' && ['columns', 'series'].includes(toks[j - 1].value);
 }
 
 // Exported for the language server (`cluub lsp` rename). Returns null when the rename is unsafe.
