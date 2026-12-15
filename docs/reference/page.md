@@ -57,7 +57,7 @@ Members can appear in any order.
 
 | Member | What it does | Required? | Default |
 |---|---|---|---|
-| `at "/path"` | The URL. `{name}` segments become path parameters, readable by name anywhere in the page (as text). | Yes | none |
+| `at "/path"` | The URL. `{name}` segments become path parameters, readable by name anywhere in the page (as decoded text: `/users/Ann%20Lee` gives `Ann Lee`). When two pages match an address, the more specific one opens: fixed segments win over `{name}` ones, so `/users/new` opens before `/users/{name}` whatever file or order they are declared in. | Yes | none |
 | `inside OuterPage` | After `at`: this page is drawn in `OuterPage`'s `slot`. See [Pages inside pages](#pages-inside-pages). | No | a page of its own |
 | `for signed in` / `for role "admin"` | After `at`: only signed-in users (or users with that role, or one of a list of roles) see the page. Add `else go to "/signin"` to send other visitors to a page instead of showing a message. See [Guards](#guards). | No | open to everyone |
 | `about "text"` | Describes the page (W104 if missing). | No (suggested) | none |

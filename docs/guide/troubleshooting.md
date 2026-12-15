@@ -113,9 +113,9 @@ Could not reach Ollama at http://localhost:11434. Start it with `ollama serve`, 
 | A white page, and the browser console shows a module or 404 error | you opened `dist/public/index.html` from disk (`file://`), or the server isn't running | open the app through `cluub dev` or `cluub start`, at `http://localhost:3000` |
 | A white page with no console errors | the page's `view` is empty (warning **W106**), or every element sits in an `if` that is false | check `cluub check` for W106. Add something that always shows |
 | `Page not found. Nothing lives at /x.` | no page has that path | check the `at "/path"` on your pages |
-| `EventSource's response has a MIME type ("text/html")...` in the console | `dist/` was last written by `cluub dev`, and you're running `cluub start` | run `cluub build` before `cluub start` |
+| `GET /_cluub/reload 404` (or `EventSource's response has a MIME type`) in the console | `dist/` was last written by `cluub dev`, and you're running `cluub start` | run `cluub build` before `cluub start` |
 | `Refused to load ... because it violates the following Content Security Policy directive` | your `theme.css` or view loads a font, stylesheet or script from another site | copy the file into `assets/` and reference `/assets/...` |
-| An old version of the app | the browser cached the static files (`max-age=300`) | hard-reload, or wait five minutes after a deploy |
+| An old version of the app after a deploy | Cluub sends static files with `no-cache` and an `ETag`, so a proxy or CDN in front of the app is keeping them | make the proxy or CDN respect the app's `Cache-Control` header, or purge its cache after a deploy |
 
 ## "This page hit an error while drawing"
 
@@ -193,7 +193,7 @@ Generated tests are rebuilt from your code on every `cluub test`, so a failure m
 * **The rule exists, but something else fires first:** a `default` value or another rule that's checked earlier. Read the message to see which one.
 * **"works with valid input" fails with "Unexpected error":** the action crashed on sample input, for example by using a client result (`nothing` in tests) or the fake AI's reply as if it were real data. Handle `nothing`.
 * **"the X button works" fails with "The page crashed":** clicking with sample text in the inputs throws in the page. Run the same steps in the browser. (Buttons with a `disabled` rule get no generated test, and navigating away after the click is fine.)
-* **`There is no input with the placeholder ...`** in your own UI test: `type ... into` matches placeholders only, not labels.
+* **`There is no input with the placeholder or label ...`** in your own UI test: `type ... into` matches an input's placeholder, then its label (of `field` and `fields`), then its `aria-label`; check the text on screen.
 
 Don't edit files in `tests/generated/`: the next run overwrites them. Fix the code, or write your own test in `tests/`.
 

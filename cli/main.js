@@ -11,42 +11,73 @@ const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
 const bold = (s) => c(1, s), dim = (s) => c(2, s), green = (s) => c(32, s), red = (s) => c(31, s), yellow = (s) => c(33, s), cyan = (s) => c(36, s);
 
-const [cmd = 'help', ...rest] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+// `cluub --help`, `cluub -h`, `cluub --version` and `cluub -v` are the help and version commands.
+const TOP = { '--help': 'help', '-h': 'help', '--version': 'version', '-v': 'version' };
+const [cmd = 'help', ...rest] = TOP[argv[0]] ? [TOP[argv[0]], ...argv.slice(1)] : argv;
+// Every option the commands read. A switch never takes the next word; an option with a value always does.
+const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage'];
+const VALUED = { template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa', workers: '4', 'min-score': '80', using: 'claude' };
+const SHORT = { h: 'help', t: 'template' };
+const fail = (m) => { console.error(red(`✗ ${m}`)); process.exit(1); };
 const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) {
-  const BOOLEAN = ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage', 'mutate'];
-  if (rest[i].startsWith('--') && rest[i].includes('=')) { const [k, ...v] = rest[i].slice(2).split('='); flags[k] = v.join('='); }
+  const a = rest[i];
+  if (a === '--') { args.push(...rest.slice(i + 1)); break; }
+  if (!/^--?[a-zA-Z]/.test(a)) { args.push(a); continue; }
+  const eq = a.indexOf('=');
+  const raw = eq === -1 ? a : a.slice(0, eq);
+  const k = raw.startsWith('--') ? raw.slice(2) : SHORT[raw.slice(1)];
+  const inline = eq === -1 ? undefined : a.slice(eq + 1);
+  if (!k || !(BOOLEAN.includes(k) || k in VALUED || k === 'inspect' || k === 'mutate')) fail(`Unknown option ${raw}. Run \`cluub ${cmd === 'help' ? '' : `${cmd} `}--help\` to see the options.`);
+  if (inline !== undefined) flags[k] = inline;
   // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
-  else if (rest[i] === '--inspect') flags.inspect = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
   // --mutate takes a count only when a number follows (`cluub test --mutate orders` filters by "orders").
-  else if (rest[i] === '--mutate') flags.mutate = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
-  else if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !BOOLEAN.includes(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; }
-  else args.push(rest[i]);
+  else if (k === 'inspect' || k === 'mutate') flags[k] = /^\d+$/.test(rest[i + 1] || '') ? rest[++i] : true;
+  else if (BOOLEAN.includes(k)) flags[k] = true;
+  else flags[k] = rest[i + 1] !== undefined && !/^--?[a-zA-Z]/.test(rest[i + 1]) ? rest[++i] : true;
 }
 // A switch written as --fix=false (or no, n, 0) is off; any other value turns it on.
-for (const k of ['replace', 'no-generate', 'help', 'record-ai', 'docker', 'gitlab', 'azure', 'deploy', 'dry-run', 'fix', 'check', 'coverage']) {
+for (const k of BOOLEAN) {
   if (typeof flags[k] === 'string') flags[k] = !/^(no|n|false|0|off)$/i.test(flags[k]);
 }
 if (typeof flags.mutate === 'string' && /^(no|n|false|off|0)$/i.test(flags.mutate)) flags.mutate = false;
-// A flag that needs a value but got none.
-for (const k of ['template', 'db', 'port', 'out', 'for', 'workers']) {
-  if (flags[k] === true || flags[k] === '') { console.error(`\x1b[31m✗ --${k} needs a value, like --${k} ${{ template: 'showcase', db: 'sqlite', port: '3000', out: 'backups/today', for: 'qa', workers: '4' }[k]}.\x1b[0m`); process.exit(1); }
+// An option that needs a value but got none.
+for (const [k, example] of Object.entries(VALUED)) {
+  if (flags[k] === true || flags[k] === '') fail(`--${k} needs ${k === 'min-score' ? 'a percentage from 0 to 100' : 'a value'}, like --${k} ${example}.`);
 }
+if (flags.port !== undefined && !(/^\d+$/.test(flags.port) && Number(flags.port) <= 65535)) fail(`--port needs a port number from 0 to 65535, like --port 3000 (got "${flags.port}").`);
 
 const commands = {
   help, version: () => console.log(`cluub ${VERSION}`), new: newProject, build, dev, start, test, check, explain: explainCmd, ci: ciCmd, make, errors: errorsCmd, ai: aiCmd,
   backup: backupCmd, restore: restoreCmd, migrate: migrateCmd, fmt: fmtCmd, fix: fixCmd,
   lsp: async () => (await import('./lsp.js')).startServer(),
 };
-const run = commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
+const run = flags.help && cmd !== 'help' && commands[cmd] ? () => help(cmd) : commands[cmd] || (() => { console.error(red(`Unknown command "${cmd}".`) + ` Run ${cyan('cluub help')} to see all commands.`); process.exit(1); });
 Promise.resolve().then(run).catch((e) => { console.error(red(`✗ ${e.message}`)); if (process.env.CLUUB_DEBUG) console.error(e.stack); process.exit(1); });
 
-function help() {
-  console.log(`
+// `cluub <command> --help` shows only that command's lines (and does nothing else).
+function help(only = null) {
+  const text = helpText();
+  if (only) {
+    const lines = text.split('\n');
+    const mine = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith(`  cluub ${only}`) || (lines[i][`  cluub ${only}`.length] || ' ') !== ' ') continue;
+      mine.push(lines[i]);
+      while (lines[i + 1]?.startsWith('              ')) mine.push(lines[++i]); // its continued lines
+    }
+    if (mine.length) { console.log(`\n${mine.join('\n')}\n\nRun ${cyan('cluub help')} to see all commands.\n`); return; }
+  }
+  console.log(text);
+}
+
+function helpText() {
+  return `
 ${bold('Cluub')} ${dim(VERSION)}: one language for frontend, backend and AI.
 
 ${bold('Start')}
-  cluub new <name> [--template app|ai-chat|blank|showcase]   Create a project
+  cluub new <name> [--template|-t app|ai-chat|blank|showcase]   Create a project
               [--db json|sqlite|postgres|mysql|mongo] Where the stores keep their data (default json)
               [--fix]                              \`npm run dev\` fixes safe problems on every save
   cluub dev [--port 3000] [--fix]                   Run with live reload (--fix: fix problems on every save)
@@ -83,7 +114,7 @@ ${bold('Ship')}
   cluub restore <folder> [--replace]                Load a backup into the stores
   cluub errors [CODE]                               Look up an error code
   cluub migrate [--dry-run]                         Rewrite deprecated syntax to the current spelling
-`);
+`;
 }
 
 // ---------- project helpers ----------
@@ -571,7 +602,8 @@ async function mutationReport(root, r, { runTests, env, npm, aiReplies }) {
   console.log(dim(`Mutation testing: changing service and api code${Number.isFinite(limit) ? ` (at most ${limit} changes)` : ''} and running the tests against each change…`));
   const quiet = (opts) => runTests({ ...opts, env, npm, aiReplies });
   let n = 0;
-  const rep = await runMutation({ files: r.sources, runTests: quiet, limit, onMutant: (m) => { n++; if (process.stdout.isTTY) process.stdout.write(`\r${dim(`  ${n} tried`)}`); } });
+  // `cluub test --mutate orders`: only the tests whose name contains "orders" run against each change.
+  const rep = await runMutation({ files: r.sources, runTests: quiet, limit, testOptions: args[0] ? { filter: args[0] } : {}, onMutant: (m) => { n++; if (process.stdout.isTTY) process.stdout.write(`\r${dim(`  ${n} tried`)}`); } });
   if (process.stdout.isTTY) process.stdout.write('\r\x1b[K');
   const survived = rep.results.filter((x) => x.status === 'survived');
   if (survived.length) {
@@ -663,6 +695,9 @@ function check() {
   else process.exit(1);
 }
 
+// The formatter writes \n line endings; a file with \r\n endings (a Windows checkout) keeps them.
+const keepEol = (orig, next) => (orig.includes('\r\n') ? next.replace(/\r?\n/g, '\r\n') : next);
+
 // Applies `fix` to the project's files, writes the result and formats the changed files.
 // Returns the fixes made. With dryRun nothing is written.
 function applyFixes(root, { dryRun = false, selfWrites = null } = {}) {
@@ -676,7 +711,7 @@ function applyFixes(root, { dryRun = false, selfWrites = null } = {}) {
     selfWrites?.set(rel, text);
   };
   for (let [rel, text] of Object.entries(res.files)) {
-    try { text = format(text, rel); } catch { /* still has a syntax error: keep the fixed text as it is */ }
+    try { text = keepEol(text, format(text, rel)); } catch { /* still has a syntax error: keep the fixed text as it is */ }
     write(rel, text);
   }
   for (const m of res.moves) { fs.rmSync(path.join(root, m.from), { force: true }); selfWrites?.set(m.from, null); }
@@ -715,7 +750,7 @@ function fmtCmd() {
     const rel = path.relative(process.cwd(), full) || full;
     const src = fs.readFileSync(full, 'utf8');
     let out;
-    try { out = format(src, rel); } catch (e) {
+    try { out = keepEol(src, format(src, rel)); } catch (e) {
       failed++;
       if (e.diag) console.log(formatDiagnostic(e.diag, { [rel]: src.replace(/\r\n/g, '\n') }, color) + dim(`  ${rel} was not formatted (fix the error first).`));
       else console.log(red(`✗ ${rel}: ${e.message}`));
@@ -735,8 +770,14 @@ function explainCmd() {
   const root = findRoot();
   const r = compileProject(root, { withGenerated: true });
   if (!report(r, { quiet: true })) process.exit(1);
+  if (flags.for && !['po', 'ba', 'qa', 'dev', 'all'].includes(flags.for)) fail(`--for takes po, ba, qa or dev (got "${flags.for}").`);
   const md = explain(r.decls, flags.for || 'all');
-  if (flags.out) { fs.writeFileSync(path.resolve(flags.out), md); console.log(`${green('✓')} Wrote ${flags.out}`); }
+  if (flags.out) {
+    const out = path.resolve(flags.out);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, md);
+    console.log(`${green('✓')} Wrote ${flags.out}`);
+  }
   else console.log(md);
 }
 
@@ -756,7 +797,8 @@ function migrateCmd() {
 
 function errorsCmd() {
   const code = args[0]?.toUpperCase();
-  if (code) { console.log(CODES[code] ? `${bold(code)}: ${CODES[code]}\nMore: https://cluub-lang.github.io/reference/errors#${code.toLowerCase()}` : red(`Unknown code ${code}.`)); return; }
+  if (code && !CODES[code]) fail(`Unknown code ${code}. Run \`cluub errors\` to list them all.`);
+  if (code) { console.log(`${bold(code)}: ${CODES[code]}\nMore: https://cluub-lang.github.io/reference/errors#${code.toLowerCase()}`); return; }
   for (const [k, v] of Object.entries(CODES)) console.log(`${k.startsWith('E') ? red(k) : yellow(k)}  ${v}`);
 }
 

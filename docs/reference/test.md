@@ -39,7 +39,7 @@ A test has a name and a body; there are no other members. The body can use every
 | `expect call fails with "text"` | Same, and the error message must contain `text` (ignoring case). |
 | `render PageName` | Opens the page in a headless browser wired to the test's backend, runs `when loaded`, and waits until everything settles. |
 | `click "label"` | Clicks the first button or link whose text contains `label` (ignoring case), then waits. |
-| `type "value" into "placeholder"` | Types into the first input or multiline input whose placeholder contains `placeholder` (ignoring case), then waits. |
+| `type "value" into "placeholder"` | Types into the first input or multiline input whose placeholder contains `placeholder` (ignoring case), then waits. With no such placeholder, it finds the input by its label: the `label` of a `field` (or the field name, like `Item`, for `field` without a label and for the inputs of `fields draft, type Model`), the exact label text first, then a label that contains it, then an `aria-label`. So `type "Lamp" into "item"` fills the `item` input of `fields`. |
 | `go to "/path"` | Navigates the headless browser to a path, then waits. |
 | `screen` | All visible text of the current page, plus input values, placeholders and the toast message. |
 | `upload "cat.png" into "Photo"` | Chooses a small sample file in the page's `upload` field whose label contains `Photo`, waits for the upload, then waits for the page. |
@@ -95,7 +95,7 @@ UI failure messages:
 |---|---|
 | No matching button or link | `There is no button or link labelled "Save" on screen. Found: "Add", "Clear".` |
 | Button is disabled | `The "Save" button is disabled.` |
-| No matching input | `There is no input with the placeholder "Email" on screen.` |
+| No matching input | `There is no input with the placeholder or label "Email" on screen.` |
 | No page in the project | `This project has no pages to render.` |
 
 **Other errors.** If a statement throws outside `expect ... fails` (for example a service call that fails), the test fails with `Unexpected error: <message>`.

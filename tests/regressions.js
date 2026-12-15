@@ -2764,10 +2764,10 @@ service OrderService
       res.unknown = /Unknown database "oracle"/.test(bad);
       const my = dockerFiles({ name: 'Shop', storage: false, database: 'mysql' })['docker-compose.yml'];
       const mo = dockerFiles({ name: 'Shop', storage: true, database: 'mongo' })['docker-compose.yml'];
-      res.composeMysql = /image: mysql:8\.4/.test(my) && /DATABASE_URL: \$\{DATABASE_URL:-mysql:\/\/app:/.test(my) && /mysqladmin/.test(my);
+      res.composeMysql = /image: mysql:8\.4/.test(my) && /DATABASE_URL: \$\{DOCKER_DATABASE_URL:-mysql:\/\/app:/.test(my) && /mysqladmin/.test(my);
       res.composeMongo = /image: mongo:7/.test(mo) && /mongodb:\/\/app:/.test(mo) && /\nvolumes:\n  storage:\n  db:\n/.test(mo);
       const c = dockerFiles({ name: 'Shop', port: 3000, storage: false, postgres: true })['docker-compose.yml'];
-      res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
+      res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DOCKER_DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
     } catch (e) { res.error = e.message; }
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
@@ -4367,6 +4367,266 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
   // (end of runtime fixes)
 
   // ---------- bug hunt 2026-12-15: client and CLI fixes (add cases above this line) ----------
+  // A <select> created by one render (here: inside a tab the user opens) showed its first option, not the
+  // state: its value was set before its <option>s existed, which browsers ignore (as this small document does).
+  {
+    const { createFrontend, makeR, instantiate, h } = await import('../runtime/client.js');
+    const node = (tag) => {
+      const el = { tagName: tag.toUpperCase(), namespaceURI: 'http://www.w3.org/1999/xhtml', childNodes: [], attrs: {}, own: '',
+        appendChild(c) { this.childNodes.push(c); return c; }, removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); },
+        replaceChild(n, o) { this.childNodes[this.childNodes.indexOf(o)] = n; }, setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; },
+        querySelector() { return null; }, focus() {} };
+      Object.defineProperty(el, 'value', tag === 'select'
+        ? { get() { const o = this.childNodes.filter((c) => c.tagName === 'OPTION'); return (o.find((c) => c.selected) || o[0])?.value ?? ''; }, set(v) { for (const c of this.childNodes) if (c.tagName === 'OPTION') c.selected = c.value === String(v); } }
+        : { get() { return this.own; }, set(v) { this.own = String(v); } });
+      return el;
+    };
+    const doc = { createElement: node, createElementNS: (ns, t) => node(t), createTextNode: (t) => ({ nodeValue: t }), documentElement: { dataset: {} } };
+    const r = compile({ 'main.clb': 'page P at "/"\n  state priority = "high"\n  view\n    text "State: {priority}"\n    tabs\n      tab "One"\n        text "one"\n      tab "Two"\n        select priority, options ["low", "normal", "high"]\n' });
+    const root = node('div');
+    const fe = createFrontend(instantiate(r.client, makeR({ h })), { root, doc, request: async () => ({ status: 200, body: null }), onNavigate: () => {} });
+    fe.start('/'); await fe.settle();
+    const all = (n, out = []) => { if (n.tagName) { out.push(n); n.childNodes.forEach((c) => all(c, out)); } return out; };
+    all(root).find((n) => n.tagName === 'BUTTON' && n.childNodes.some((c) => c.nodeValue === 'Two'))?.onclick({ preventDefault() {} });
+    await fe.settle();
+    const got = all(root).find((n) => n.tagName === 'SELECT')?.value;
+    got === 'high' ? ok('a <select> made by one render shows the state value, not its first option') : bad('a <select> made by one render shows the state value, not its first option', `got ${got}`);
+  }
+  // Pages: path values are decoded (an address typed, reloaded or reached by Back showed "Ann%20Lee"), and
+  // the most specific page wins (/users/new opened the /users/{name} page when that was declared first).
+  {
+    const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
+    const r = compile({ 'ui/pages/user.clb': 'page User at "/users/{name}"\n  view\n    text "Name: [{name}]"\n', 'ui/pages/zz-new-user.clb': 'page NewUser at "/users/new"\n  view\n    text "New user form"\n', 'app.clb': 'app Demo\n' }, { enforceFolders: true });
+    const fe = createFrontend(instantiate(r.client, makeR({ h })), { headless: true, request: async () => ({ status: 200, body: null }) });
+    const at = async (to) => { fe.go(to); await fe.settle(); return textOf(fe.tree); };
+    const got = [await at('/users/Jos%C3%A9%20M'), await at('/users/Ann Lee'), await at('/users/100%'), await at('/users/new')];
+    const want = ['Name: [José M]', 'Name: [Ann Lee]', 'Name: [100%]', 'New user form'];
+    JSON.stringify(got) === JSON.stringify(want) ? ok('pages: path values are decoded; /users/new wins over /users/{name}') : bad('pages: path values are decoded; /users/new wins over /users/{name}', JSON.stringify(got));
+  }
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process');
+    // CLI options: --help/-h/--version/-v work on their own; `<command> --help` only prints help (`cluub fix --help`
+    // applied fixes); an unknown option is an error (it swallowed the next word: `test --verbose todo` ran every
+    // test); `--port abc` is an error; `cluub new -t` picks the template like `npm create cluub -t`.
+    {
+      const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-flags-'));
+      const res = {};
+      try {
+        // No NO_COLOR and no terminal: messages have no colour codes either.
+        const run = (cwd, ...a) => cp.spawnSync(process.execPath, [cli, ...a], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '' } });
+        res.top = ['--help', '-h', '--version', '-v'].map((a) => { const r = run(dir, a); return r.status === 0 && /cluub|Cluub/.test(r.stdout); });
+        res.newT = run(dir, 'new', 'p', '-t', 'blank').status === 0 && !fsm.existsSync(pathm.join(dir, 'p', 'models', 'todo.clb'));
+        const p = pathm.join(dir, 'p'), app = pathm.join(p, 'app.clb');
+        fsm.writeFileSync(app, 'app P\n  prot 3000\n');
+        const h = run(p, 'fix', '--help');
+        res.fixHelp = h.status === 0 && h.stdout.includes('cluub fix') && fsm.readFileSync(app, 'utf8').includes('prot');
+        const u = run(p, 'test', '--verbose', 'x');
+        res.unknown = u.status === 1 && u.stderr.includes('Unknown option --verbose');
+        res.port = run(p, 'start', '--port', 'abc').status === 1;
+        const v = run(p, 'build', '--out');
+        res.needsValue = v.status === 1 && v.stderr.includes('--out needs a value') && !v.stderr.includes('\x1b[');
+        fsm.writeFileSync(app, 'app P\n');
+        const mu = run(p, 'test', '--mutate', 'no-such-test');
+        res.mutateFilter = mu.status === 1 && mu.stderr.includes('No test name contains "no-such-test"');
+        // Exit codes and clear errors.
+        res.errors = [run(p, 'errors', 'E999').status, run(p, 'errors', 'E001').status];
+        res.explainOut = run(p, 'explain', '--out', 'docs/new/x.md').status === 0 && fsm.existsSync(pathm.join(p, 'docs', 'new', 'x.md'));
+        res.explainFor = run(p, 'explain', '--for', 'xyz').status === 1;
+        fsm.writeFileSync(pathm.join(dir, 'afile'), 'x');
+        const f = run(dir, 'new', 'afile');
+        res.newFile = f.status === 1 && f.stderr.includes('is a file') && !f.stderr.includes('ENOTDIR');
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+      const want = { top: [true, true, true, true], newT: true, fixHelp: true, unknown: true, port: true, needsValue: true, mutateFilter: true, errors: [1, 0], explainOut: true, explainFor: true, newFile: true };
+      JSON.stringify(res) === JSON.stringify(want) ? ok('cli: --help/--version, `<command> --help` does nothing else, unknown options and bad values are errors') : bad('cli: --help/--version, `<command> --help` does nothing else, unknown options and bad values are errors', JSON.stringify(res));
+    }
+    // `cluub fix` and `cluub fmt` keep \r\n line endings: fix turned a CRLF file into LF, and `fmt --check`
+    // failed on every CRLF file (a Windows checkout with autocrlf always failed CI).
+    {
+      const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-crlf-'));
+      const res = {};
+      try {
+        const run = (...a) => cp.spawnSync(process.execPath, [cli, ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+        const app = pathm.join(dir, 'app.clb');
+        fsm.writeFileSync(app, 'app Crlf\r\n  port 3000\r\n');
+        res.check = run('fmt', '--check').status;
+        fsm.writeFileSync(app, 'app Crlf\r\n  port   3000\r\n\r\n\r\n');
+        res.fmt = [run('fmt').status, fsm.readFileSync(app, 'utf8')];
+        fsm.writeFileSync(app, 'app Crlf\r\n  prot 3000\r\n');
+        res.fix = [run('fix').status, fsm.readFileSync(app, 'utf8')];
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+      const want = { check: 0, fmt: [0, 'app Crlf\r\n  port 3000\r\n'], fix: [0, 'app Crlf\r\n  port 3000\r\n'] };
+      JSON.stringify(res) === JSON.stringify(want) ? ok('cluub fix and cluub fmt keep CRLF line endings; fmt --check passes a formatted CRLF file') : bad('cluub fix and cluub fmt keep CRLF line endings; fmt --check passes a formatted CRLF file', JSON.stringify(res));
+    }
+    // npm create cluub without a terminal: an invalid name, an unknown option or an option without its value
+    // stops with exit 1 (it created "my-cluub-app", or the app template, and exited 0).
+    {
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-create2-'));
+      const res = {};
+      try {
+        const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+        fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
+        fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+        fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
+        const run = (...a) => { const r = cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' }); return [r.status, r.stderr.split('\n').find((l) => l.includes('✗')) ? 'error' : 'none']; };
+        res.badName = run('My App', '--template', 'blank');
+        res.dotName = run('my.app');
+        res.typo = run('a1', '--tmplate', 'blank');
+        res.noValue = run('a2', '--template');
+        res.shortNoValue = run('a3', '-t');
+        res.made = fsm.readdirSync(dir).filter((f) => !['create.mjs', 'node_modules'].includes(f));
+        res.noName = run('--template', 'blank');
+        res.defaultMade = fsm.existsSync(pathm.join(dir, 'my-cluub-app'));
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+      const want = { badName: [1, 'error'], dotName: [1, 'error'], typo: [1, 'error'], noValue: [1, 'error'], shortNoValue: [1, 'error'], made: [], noName: [0, 'none'], defaultMade: true };
+      JSON.stringify(res) === JSON.stringify(want) ? ok('npm create cluub: invalid names, unknown options and missing values stop with exit 1') : bad('npm create cluub: invalid names, unknown options and missing values stop with exit 1', JSON.stringify(res));
+    }
+    // `cluub ci --gitlab` with a Dockerfile named a job `image`, a reserved GitLab keyword (GitLab rejects the file).
+    {
+      const { ciFiles } = await import('../cli/ci.js');
+      const RESERVED = ['default', 'include', 'stages', 'variables', 'workflow', 'image', 'services', 'cache', 'before_script', 'after_script', 'types'];
+      const jobs = [[false, false], [true, false], [true, true]].map(([docker, deploy]) => {
+        const y = ciFiles({ provider: 'gitlab', docker, deploy })['.gitlab-ci.yml'];
+        return [...y.matchAll(/^([A-Za-z_][\w-]*):/gm)].map((m) => m[1]).filter((k) => k !== 'stages');
+      });
+      const flat = jobs.flat();
+      JSON.stringify(jobs) === JSON.stringify([['test'], ['test', 'docker-image'], ['test', 'docker-image', 'deploy']]) && !flat.some((j) => RESERVED.includes(j))
+        ? ok('cluub ci --gitlab: no job is named after a reserved GitLab keyword') : bad('cluub ci --gitlab: no job is named after a reserved GitLab keyword', JSON.stringify(jobs));
+    }
+    // `cluub build --docker` for a postgres/mysql/mongo project: the app got DATABASE_URL from .env, which
+    // `cluub new --db` points at the development database on 127.0.0.1 (with other credentials). And
+    // db.compose.yml shared the project name, service and volume with docker-compose.yml.
+    {
+      const { createProject } = await import('../cli/new.js');
+      const { dockerFiles } = await import('../cli/docker.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-docker-db-'));
+      const res = {};
+      try {
+        for (const [database, port, user] of [['postgres', 5432, /POSTGRES_USER: app\n/], ['mysql', 3306, /MYSQL_USER: app\n/], ['mongo', 27017, /MONGO_INITDB_ROOT_USERNAME: app\n/]]) {
+          const { dest } = createProject(`shop-${database}`, { template: 'app', database, cwd: dir });
+          const compose = dockerFiles({ name: 'Shop', storage: false, database })['docker-compose.yml'];
+          const url = compose.match(/^ {6}DATABASE_URL: (.*)$/m)?.[1] || '';
+          const dev = fsm.readFileSync(pathm.join(dest, 'db.compose.yml'), 'utf8');
+          res[database] = url.startsWith('${DOCKER_DATABASE_URL:-') && url.includes(`://app:`) && url.includes(`@db:${port}/`) && user.test(compose)
+            && /^name: shop-[a-z]+-dev-db$/m.test(dev) && fsm.readFileSync(pathm.join(dest, '.env.example'), 'utf8').includes('@127.0.0.1:');
+        }
+      } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+      Object.values(res).every(Boolean) ? ok('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL') : bad('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL', JSON.stringify(res));
+    }
+    // After a redeploy, browsers kept the old index.html and client program for 5 minutes (max-age=300), and a
+    // missing page module (/_cluub/pages/X.js) answered with index.html (200, text/html) instead of a 404.
+    {
+      const { startServer } = await import('../runtime/node.js');
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-static-'));
+      const dist = pathm.join(dir, 'dist');
+      fsm.mkdirSync(pathm.join(dist, 'public', '_cluub'), { recursive: true });
+      fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+      fsm.writeFileSync(pathm.join(dist, 'public', '_cluub', 'app.client.js'), 'export default 1;');
+      fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'app S\n' }).server);
+      const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+      const res = {};
+      try {
+        const at = (p, h = {}) => httpFetch(`http://127.0.0.1:${srv.server.address().port}${p}`, { headers: h });
+        const js = await at('/_cluub/app.client.js');
+        res.js = [js.status, js.headers.get('cache-control'), !!js.headers.get('etag')];
+        res.again = (await at('/_cluub/app.client.js', { 'if-none-match': js.headers.get('etag') })).status;
+        const page = await at('/orders/42');
+        res.page = [page.status, page.headers.get('cache-control'), (await page.text()).includes('app')];
+        fsm.writeFileSync(pathm.join(dist, 'public', '_cluub', 'app.client.js'), 'export default 22;'); // a redeploy
+        res.changed = (await at('/_cluub/app.client.js', { 'if-none-match': js.headers.get('etag') })).status;
+        res.missing = [(await at('/_cluub/pages/Gone.js')).status, (await at('/logo.png')).status, (await at('/_cluub/x')).status];
+      } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+      const want = { js: [200, 'no-cache', true], again: 304, page: [200, 'no-cache', true], changed: 200, missing: [404, 404, 404] };
+      JSON.stringify(res) === JSON.stringify(want) ? ok('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404') : bad('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404', JSON.stringify(res));
+    }
+    // Component and kit state was kept by list position: removing item A gave A's open panel to B. A row whose
+    // item has an id (store items always do) now keeps its state by that id; nested loops get their own keys.
+    {
+      const src = `component Panel
+  takes title: text, onRemove: action
+  state open = false
+  action toggle()
+    open = not open
+  view
+    card
+      button "Open {title}", on click toggle
+      if open
+        text "Details of {title}"
+      button "Remove {title}", on click onRemove(title)
+
+page Home at "/"
+  state items = [{id: "a", name: "A", parts: [{id: "p", name: "P"}]}, {id: "b", name: "B", parts: [{id: "p", name: "P"}]}, {id: "c", name: "C", parts: []}]
+  state names = ["X", "Y"]
+  action remove(n: text)
+    items = items.filter(x => x.name is not n)
+  action removeName(n: text)
+    names = names.filter(x => x is not n)
+  view
+    for item in items
+      Panel title: item.name, onRemove: remove
+      for item in item.parts
+        Panel title: "{item.name} inner", onRemove: remove
+    for n in names
+      Panel title: n, onRemove: removeName
+
+test "state stays with the item that has an id"
+  render Home
+  click "Open A"
+  expect screen has "Details of A"
+  click "Remove A"
+  expect screen.includes("Details of B") is false
+  click "Open C"
+  click "Remove B"
+  expect screen has "Details of C"
+
+test "rows of plain values keep their state by position"
+  render Home
+  click "Open X"
+  click "Remove X"
+  expect screen has "Details of Y"
+`;
+      const r = compile({ 'main.clb': src });
+      const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+      res && res.passed === 2 ? ok('component state follows the item id in a list, not its position') : bad('component state follows the item id in a list, not its position', r.ok ? res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') : formatAll(r.diagnostics, r.sources));
+    }
+    // `field x, type "multiline", placeholder "..."` dropped the placeholder, and the inputs of `fields draft,
+    // type Model` had none, so `type ... into` could not reach them: it now also matches an input's label.
+    {
+      const src = `model Repair
+  item: text, required
+  count: number = 1
+  notes: text
+
+page Home at "/"
+  state draft = {}
+  state story = ""
+  state saved = ""
+  action save()
+    saved = "{draft.item}/{draft.notes}/{story}"
+  view
+    fields draft, type Repair
+    field story, type "multiline", placeholder "Tell the story", label "Story"
+    button "Save", on click save
+    text "Saved: {saved}"
+
+test "multiline placeholder and fields labels"
+  render Home
+  type "Lamp" into "item"
+  type "Flickers" into "Notes"
+  type "Once upon" into "Tell the story"
+  click "Save"
+  expect screen has "Saved: Lamp/Flickers/Once upon"
+`;
+      const r = compile({ 'main.clb': src });
+      const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+      const { uiKit, h } = await import('../runtime/client.js');
+      const kit = uiKit({ errors: {}, local: (k, f) => f() }, { headless: true, focus() {} });
+      const ta = kit.field('', { key: 'k', name: 'story', type: 'multiline', placeholder: 'Tell the story' })[0].children.find((c) => c.tag === 'textarea');
+      res && res.passed === 1 && ta?.props.placeholder === 'Tell the story' ? ok('multiline field keeps its placeholder; `type ... into` finds fields inputs by label')
+        : bad('multiline field keeps its placeholder; `type ... into` finds fields inputs by label', r.ok ? res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') + ` placeholder=${ta?.props.placeholder}` : formatAll(r.diagnostics, r.sources));
+    }
+  }
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------

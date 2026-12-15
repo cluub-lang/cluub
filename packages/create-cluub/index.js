@@ -17,18 +17,27 @@ const bold = paint(1), dim = paint(2), green = paint(32), cyan = paint(36), red 
 
 // Options may come before or after the project name: `--template app`, `--template=app`, `-t app`,
 // `--db sqlite`, `--fix` (a switch: it never takes the next word, so it can't swallow the name).
+// An unknown option, or one without its value, stops with an error (a typo must not pick another template).
+const usage = 'npm create cluub@latest [name] -- [--template|-t app|ai-chat|blank|showcase] [--db json|sqlite|postgres|mysql|mongo] [--fix]';
+const stop = (m) => { console.error(red(`✗ ${m}`)); exit(1); };
 const args = argv.slice(2);
 let name, template, database, autofix;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--') continue;
   const m = args[i].match(/^--?([A-Za-z][\w-]*)(?:=(.*))?$/);
-  if (!m) { if (name === undefined) name = args[i]; continue; }
-  const key = m[1] === 't' ? 'template' : m[1];
-  const value = () => m[2] ?? (args[i + 1] !== undefined && !args[i + 1].startsWith('-') ? args[++i] : undefined);
+  if (!m) { if (name === undefined) name = args[i]; else stop(`Give one project name (got "${name}" and "${args[i]}").`); continue; }
+  const key = { t: 'template', h: 'help' }[m[1]] || m[1];
+  const value = () => {
+    const v = m[2] ?? (args[i + 1] !== undefined && !/^--?[A-Za-z]/.test(args[i + 1]) ? args[++i] : undefined);
+    if (v === undefined || v === '') stop(`${args[i].split('=')[0]} needs a value, like --${key} ${key === 'db' ? 'sqlite' : 'showcase'}.`);
+    return v;
+  };
   if (key === 'template') template = value();
   else if (key === 'db') database = value();
   else if (key === 'fix') autofix = m[2] === undefined || !/^(no|n|false|0)$/i.test(m[2]);
   else if (key === 'no-fix') autofix = false;
+  else if (key === 'help') { console.log(`Usage: ${usage}`); exit(0); }
+  else stop(`Unknown option ${args[i].split('=')[0]}. Usage: ${usage}`);
 }
 
 const pm = (env.npm_config_user_agent || 'npm').split('/')[0];
@@ -40,8 +49,9 @@ async function main() {
   const rl = interactive ? readline.createInterface({ input: stdin, output: stdout }) : null;
   try {
     while (!name || validateName(name)) {
-      if (name) console.log(red(`  ${validateName(name)}`));
-      if (!rl) { name = name && !validateName(name) ? name : 'my-cluub-app'; break; }
+      if (name && rl) console.log(red(`  ${validateName(name)}`));
+      // No terminal to ask in: a name that was given must be valid; with none, the default is used.
+      if (!rl) { if (name) throw new Error(validateName(name)); name = 'my-cluub-app'; break; }
       name = (await rl.question(`${cyan('?')} Project name ${dim('(my-cluub-app)')}: `)).trim() || 'my-cluub-app';
     }
     if (!template) {

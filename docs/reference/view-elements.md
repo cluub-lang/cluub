@@ -335,7 +335,7 @@ page OrderBoard at "/orders"
 | `date due` | a state holding `"2026-12-01"` text | `min`, `max`, `label` | The browser's date picker; the state gets the chosen date or `nothing`. |
 | `autocomplete city` | a text state | `options list`, `label`, `placeholder` | A text input that suggests the options while typing; any text is allowed. |
 | `combobox city` | a state | `options list` (texts, or items shown by their `name` / `title`), `label`, `placeholder` | Its own list, drawn the same in every browser: typing filters it, ↓ / ↑ move, Enter or a click picks, Escape closes. Unlike `autocomplete`, the state only ever holds one of the options (an item stays an item), and half-typed text is dropped when the field loses focus. Follows the ARIA combobox pattern (`aria-expanded`, `aria-activedescendant`, `role="listbox"`). In tests: `type "bos" into "City"` then `click "Boston"`. |
-| `field item` | a state (or a field of one, `draft.title`) | `label`, `type "number"` / `"email"` / `"multiline"`, `placeholder` | A labelled input. When an api call fails validation for a parameter with the same name (`Missing required value "item"`), the message shows under this input and the input is marked invalid until the user types. |
+| `field item` | a state (or a field of one, `draft.title`) | `label`, `type "number"` / `"email"` / `"multiline"`, `placeholder` (also for `"multiline"`) | A labelled input. When an api call fails validation for a parameter with the same name (`Missing required value "item"`), the message shows under this input and the input is marked invalid until the user types. |
 | `fields draft, type Signup` | a state holding the values (`state draft = {}`) | `type Model` (required, **E114**), `columns ["name", "email"]` to pick and order fields | A whole form: one labelled input per field, chosen by its type: text, number, email, url and date inputs, a checkbox for `bool`, a select for `one of [...]`. Lists, files and nested models are left out. The state gets the values as the user types, and the server's errors appear under each input. Send the state to an api parameter typed with the model. |
 | `modal editing` / `drawer editing` | a yes/no state | `label` | Shows its indented content as a dialog while the state is yes. Escape, the Close button or a click on the backdrop set it to no. Focus moves to the dialog when it opens. |
 | `tabs` with `tab "Name"` lines | | `label` | Tabs; each `tab` holds its content indented under it. Arrow keys move between tabs. |
@@ -450,7 +450,7 @@ page Todos at "/todos"
 ```
 
 * `nothing` gives zero repetitions. A text value repeats once per character. Any other single value repeats once.
-* There is no index variable and no keyed diffing: the DOM is patched position by position.
+* There is no index variable and no keyed diffing: the DOM is patched position by position. The state of components and kit elements (tabs, menus, ...) inside a row stays with the row's item when it has an `id` (store items always do), else with its position. See [component state](/reference/component).
 
 ## `if` / `else` in views
 

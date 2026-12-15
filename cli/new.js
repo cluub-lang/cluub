@@ -77,6 +77,7 @@ export function createProject(name, { template = 'app', cwd = process.cwd(), dat
   const src = path.join(HOME, 'templates', template);
   if (!TEMPLATES[template] || !fs.existsSync(src)) throw new Error(`Unknown template "${template}". Available: ${Object.keys(TEMPLATES).join(', ')}.`);
   const dest = path.resolve(cwd, name);
+  if (fs.existsSync(dest) && !fs.statSync(dest).isDirectory()) throw new Error(`"${name}" already exists and is a file, not a folder. Choose another name.`);
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`The folder "${name}" already exists and is not empty.`);
   // my-app -> MyApp, my--app- -> MyApp, 2fa-app -> App2faApp: always a valid PascalCase app name.
   let appName = name.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join('');
@@ -141,7 +142,10 @@ function useDatabase(dest, database, name) {
       const p = path.join(dest, f);
       if (f === '.env.example' || fs.existsSync(path.join(dest, '.env.example'))) fs.writeFileSync(p, (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '') + envLine);
     }
+    // A compose project of its own, so its container and volume never mix with docker-compose.yml's db
+    // service from `cluub build --docker` (which creates another user in its own volume).
     fs.writeFileSync(path.join(dest, 'db.compose.yml'), `# A local ${DB_LABEL[database]} for development: docker compose -f db.compose.yml up -d
+name: ${name.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-dev-db
 services:
   db:
 ${local.service}

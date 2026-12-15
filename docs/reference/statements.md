@@ -352,7 +352,7 @@ The expectation fails when:
 
 ### `type ... into`
 
-`type "Milk" into "New todo"` finds the first `input` or textarea whose **placeholder** contains the target text (ignoring case) and enters the value, as text, through the field's input handler. No match: `There is no input with the placeholder "New todo" on screen.`
+`type "Milk" into "New todo"` finds the first `input` or textarea whose **placeholder** contains the target text (ignoring case), else the one whose **label** is (then contains) that text (the label of a `field`, or the field name for the inputs of `fields`), else its `aria-label`, and enters the value, as text, through the field's input handler. No match: `There is no input with the placeholder or label "New todo" on screen.`
 
 ### `request`
 

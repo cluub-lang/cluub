@@ -27,6 +27,8 @@ npm create cluub@latest my-board -- --template showcase --db sqlite
 
 With npm, put `--` before the options so npm passes them on.
 
+An unknown option, an option without its value or an invalid project name stops with an error (exit code 1), so a typo never creates a different project. Without a terminal, a project with no name given is called `my-cluub-app`.
+
 ## What you get
 
 A project with `models/`, `services/`, `api/`, `ui/` and `tests/` folders, a `CLAUDE.md` and Claude skills for working on it, and these scripts:

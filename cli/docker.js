@@ -93,8 +93,9 @@ services:
     security_opt:
       - no-new-privileges:true
 ${DB ? `    environment:
-      # The database service below; set DATABASE_URL in .env to use another one.
-      DATABASE_URL: \${DATABASE_URL:-${DB.url}}
+      # The database service below. Not DATABASE_URL from .env: that is the development database on
+      # 127.0.0.1 (db.compose.yml). Set DOCKER_DATABASE_URL in .env to use another database.
+      DATABASE_URL: \${DOCKER_DATABASE_URL:-${DB.url}}
     depends_on:
       db:
         condition: service_healthy

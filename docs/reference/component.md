@@ -87,7 +87,7 @@ page Faq at "/faq"
       text "Send it back within 30 days."
 ```
 
-* **One copy per place.** Each use of a component keeps its own state: the two panels above open and close separately, and so does each row of a `for` loop. The place is the component's position on the page and its position in loops, so if a list is reordered, state stays with the position, not with the item.
+* **One copy per place.** Each use of a component keeps its own state: the two panels above open and close separately, and so does each row of a `for` loop. The place is the component's position on the page and, in a loop, its row: a row whose item has an `id` (store items always do) is known by that id, so when an item is removed, added or moved, its state goes with it; a row of plain values (text, numbers, objects without `id`) is known by its position. Items with the same `id` in one list share their state.
 * **Kept while the page is open.** State starts again when the visitor goes to another page and back. Data that must last belongs in the page or behind an api.
 * **Actions** change state and can call the component's `action` properties (to tell the page); they can't call apis, use `go to` or ask AI. Inputs in a component bind to its state (`input draft`).
 * **Slots.** The caller's indented lines are drawn where the component's view says `slot`, and they belong to the caller: they use the caller's state, actions and loop variables.
@@ -266,7 +266,7 @@ The first card passes `open` by name, so the component's `onOpen(name)` calls `o
 
 ## Edge cases & limits
 
-* **State follows position.** In a reordered list, a component's state stays at its position, not with its item.
+* **State follows the item's id, else its position.** In a list of items with an `id`, a component's state stays with its item. In a list of plain values, it stays at its position: remove the first of `["A", "B"]` and B gets A's state. Give the items an `id` (or loop over store items) when rows keep state.
 * **Property types are not checked at runtime.** `takes amount: number` documents intent; passing text is not caught.
 * **Slots are filled once.** If a component's view has the same slot twice, the content is drawn twice.
 * **Required properties are checked only by name.** Passing `nothing` to a required property is allowed.

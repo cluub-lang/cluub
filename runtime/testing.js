@@ -137,8 +137,17 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
       async type(value, target, at) {
         const f = ui();
         const want = String(target).toLowerCase();
-        const node = findNode(f.tree, (n) => ['input', 'textarea'].includes(n.tag) && String(n.props.placeholder || '').toLowerCase().includes(want));
-        if (!node) throw new TestFailure(`There is no input with the placeholder "${target}" on screen.`, at);
+        const box = (n) => ['input', 'textarea'].includes(n.tag);
+        // By placeholder; else by the text of its <label> (as `field` and `fields` draw it), the exact text
+        // first, or by its aria-label.
+        const byLabel = (exact) => {
+          const label = findNode(f.tree, (n) => n.tag === 'label' && n.props.for && (exact ? textOf(n.children).toLowerCase() === want : textOf(n.children).toLowerCase().includes(want)));
+          return label ? findNode(f.tree, (n) => box(n) && n.props.id === label.props.for) : null;
+        };
+        const node = findNode(f.tree, (n) => box(n) && String(n.props.placeholder || '').toLowerCase().includes(want))
+          || byLabel(true) || byLabel(false)
+          || findNode(f.tree, (n) => box(n) && String(n.props['aria-label'] || '').toLowerCase().includes(want));
+        if (!node) throw new TestFailure(`There is no input with the placeholder or label "${target}" on screen.`, at);
         node.props.oninput?.({ target: { value: String(value) } });
         await settle(at);
       },
