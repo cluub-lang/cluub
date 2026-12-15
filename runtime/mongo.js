@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, fieldKind, listCount, listInApp, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, fieldKind, listCount, listInApp, requestContext } from './core.js';
 import { PgPool, scramProof } from './postgres.js';
 import { msg as messages } from './messages.js';
 
@@ -272,15 +272,34 @@ export class MongoStore extends MemoryStore {
   // MongoDB session and transaction (MongoDB needs a replica set or a sharded cluster for that).
   async cmd(c) {
     await this.ready;
+    const part = await this.txPart();
+    if (!part) return this.db.query(c);
+    try { return await part.run(c); }
+    catch (e) {
+      if (e.code === 20 || /only allowed on a replica set|Transaction numbers/.test(e.message)) throw new Error('MongoDB transactions need a replica set (or a sharded cluster). Atlas and `mongod --replSet` work; a single stand-alone server does not.');
+      if (e.code === 112 || e.labels?.includes('TransientTransactionError')) throw new Fail(`Another change to the same ${this.label()} data happened at the same moment. Try again.`, 409);
+      throw e;
+    }
+  }
+  // A command outside any transaction (the counters). Inside a `transaction` block it goes over the
+  // transaction's own connection, without its session: waiting for another connection of the pool could
+  // wait forever when every one is held by a transaction.
+  async plain(c) {
+    const part = await this.txPart();
+    return part ? part.plain(c) : this.db.query(c);
+  }
+  // The current transaction's connection and session, or null outside a `transaction` block.
+  async txPart() {
     const tx = requestContext()?.tx;
-    if (!tx) return this.db.query(c);
-    const part = await tx.part(`mongo:${this.db.url}`, async () => {
+    if (!tx) return null;
+    return tx.part(`mongo:${this.db.url}`, async () => {
       const conn = await this.db.acquire();
       const lsid = { id: new Uuid(crypto.randomUUID()) }, txnNumber = 1n;
       let started = false;
       const send = (cmd, db) => conn.run(() => conn.send(cmd, db));
       const end = (cmd) => (started ? send({ ...cmd, lsid, txnNumber, autocommit: false }, 'admin') : null);
       return {
+        plain: (cmd) => send(cmd),
         run: (cmd) => {
           const first = !started; started = true;
           return send({ ...cmd, lsid, txnNumber, autocommit: false, ...(first ? { startTransaction: true, readConcern: { level: 'snapshot' } } : {}) });
@@ -290,32 +309,44 @@ export class MongoStore extends MemoryStore {
         release: () => { send({ endSessions: [lsid] }, 'admin').catch(() => {}).finally(() => this.db.release(conn)); },
       };
     });
-    try { return await part.run(c); }
-    catch (e) {
-      if (e.code === 20 || /only allowed on a replica set|Transaction numbers/.test(e.message)) throw new Error('MongoDB transactions need a replica set (or a sharded cluster). Atlas and `mongod --replSet` work; a single stand-alone server does not.');
-      if (e.code === 112 || e.labels?.includes('TransientTransactionError')) throw new Fail(`Another change to the same ${this.label()} data happened at the same moment. Try again.`, 409);
-      throw e;
-    }
   }
-  // All documents of a find or aggregate, following the cursor.
-  async docs(first) {
+  // All documents of a find or aggregate, following the cursor. At startup (setup) without waiting for it.
+  async docs(first, run = (c) => this.cmd(c)) {
     const out = [...first.cursor.firstBatch];
     let id = first.cursor.id;
     while (id) {
-      const more = await this.cmd({ getMore: BigInt(id), collection: this.c, batchSize: 1000 });
+      const more = await run({ getMore: BigInt(id), collection: this.c, batchSize: 1000 });
       out.push(...more.cursor.nextBatch); id = more.cursor.id;
     }
     return out;
   }
   async setup(upgrades) {
     const target = latestVersion(upgrades);
+    // Made here, not by the first insert: transactions can't create a collection at the same moment.
+    await this.db.query({ create: this.c }).catch((e) => { if (e.code !== 48) throw e; }); // 48: it already exists
     await this.makeIndexes();
     const v = (await this.db.query({ find: '_cluub_versions', filter: { _id: this.name }, limit: 1 })).cursor.firstBatch[0];
     const from = Number(v?.version || 0);
     if (from > target) throw new Error(`Collection ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
-    if (from === target) return;
+    if (from !== target) await this.upgrade(upgrades, from, target);
+    await this.fillMissing();
+  }
+  // Items saved before a field was added get its default (or empty value) written in, as the app reads them.
+  async fillMissing() {
+    const fields = this.M.def.fields.map((f) => f.name);
+    if (!fields.length) return;
+    const docs = await this.docs(await this.db.query({ find: this.c, filter: { $or: fields.map((f) => ({ [path(f)]: { $exists: false } })) } }), (c) => this.db.query(c));
+    for (const d of docs) {
+      const fill = missingValues(d.data || {}, this.M);
+      if (!fill) continue;
+      // Only while those fields are still missing, so an item changed meanwhile keeps its values.
+      const q = { _id: d._id, ...Object.fromEntries(Object.keys(fill).map((f) => [path(f), { $exists: false }])) };
+      await this.db.query({ update: this.c, updates: [{ q, u: { $set: Object.fromEntries(Object.entries(fill).map(([f, v]) => [path(f), v])) } }] }).catch(() => {}); // e.g. a `unique on` field: the item stays as it was
+    }
+  }
+  async upgrade(upgrades, from, target) {
     try {
-      const rows = (await this.docs(await this.db.query({ find: this.c, filter: {}, sort: { seq: 1 } }))).map((d) => d.data);
+      const rows = (await this.docs(await this.db.query({ find: this.c, filter: {}, sort: { seq: 1 } }), (c) => this.db.query(c))).map((d) => d.data);
       const up = upgradeRows(rows, upgrades, from, this.M).map((row) => new this.M(row));
       for (const m of up) await this.db.query({ update: this.c, updates: [{ q: { _id: String(m.id) }, u: { $set: { data: m.toJSON() } } }] });
       await this.db.query({ update: '_cluub_versions', updates: [{ q: { _id: this.name }, u: { $set: { version: target } }, upsert: true }] });
@@ -371,17 +402,16 @@ export class MongoStore extends MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     const auto = m.id === undefined || m.id === '';
     await this.checkUnique(m);
-    // The insertion counter is taken outside any transaction: two transactions never conflict over it.
+    // The counters are taken outside any transaction: two transactions never conflict over them.
     await this.ready;
-    const seq = (await this.db.query({ findAndModify: '_cluub_counters', query: { _id: this.name }, update: { $inc: { seq: 1 } }, upsert: true, new: true })).value.seq;
+    const seq = (await this.plain({ findAndModify: '_cluub_counters', query: { _id: this.name }, update: { $inc: { seq: 1 } }, upsert: true, new: true })).value.seq;
     for (let attempt = 0; ; attempt++) {
       if (auto) {
-        const inTx = !!requestContext()?.tx;
-        const top = (await (inTx ? this.db.query.bind(this.db) : this.cmd.bind(this))({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,18}$' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
-        // In a transaction the new id is reserved outside it, atomically, so two transactions adding at
-        // the same moment get different ids instead of a write conflict.
-        m.id = String(inTx ? (await this.db.query({ findAndModify: '_cluub_counters', query: { _id: `${this.name}#id` },
-          update: [{ $set: { n: { $add: [{ $max: [{ $ifNull: ['$n', 0] }, top?.n || 0] }, 1] } } }], upsert: true, new: true })).value.n : (top?.n || 0) + 1);
+        const top = (await this.plain({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,18}$' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
+        // One more than both the id counter and the highest number saved (ids given by hand count too),
+        // reserved atomically: a removed item's id is never given again, and two adds never get the same one.
+        m.id = String((await this.plain({ findAndModify: '_cluub_counters', query: { _id: `${this.name}#id` },
+          update: [{ $set: { n: { $add: [{ $max: [{ $ifNull: ['$n', 0] }, top?.n || 0] }, 1] } } }], upsert: true, new: true })).value.n);
       }
       try { await this.cmd({ insert: this.c, documents: [{ _id: m.id, seq, data: m.toJSON() }] }); this.changed?.(); return new this.M(m.toJSON()); }
       catch (e) {
@@ -404,5 +434,5 @@ export class MongoStore extends MemoryStore {
   async remove(id) { await this.get(id); await this.cmd({ delete: this.c, deletes: [{ q: { _id: String(id) }, limit: 1 }] }); this.changed?.(); return true; }
   // An aggregate, not the count command, which transactions don't allow.
   async count() { return Number((await this.cmd({ aggregate: this.c, pipeline: [{ $count: 'n' }], cursor: {} })).cursor.firstBatch[0]?.n || 0); }
-  async clear() { await this.cmd({ delete: this.c, deletes: [{ q: {}, limit: 0 }] }); this.changed?.(); }
+  async clear() { await this.cmd({ delete: this.c, deletes: [{ q: {}, limit: 0 }] }); await this.plain({ delete: '_cluub_counters', deletes: [{ q: { _id: `${this.name}#id` }, limit: 1 }] }); this.changed?.(); }
 }

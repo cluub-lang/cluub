@@ -208,10 +208,17 @@ export function parseLimit(v) {
 // limiter whose take() returns a promise (the counters live in the primary process), so callers await it.
 export function createLimiter(now = () => Date.now()) {
   const hits = new Map();
+  let swept = -Infinity;
   return {
     take(key, limit) {
       const t = now();
-      if (hits.size > 50000) for (const [k, h] of hits) if (t >= h.reset) hits.delete(k);
+      // Above 50,000 visitors, expired counters are swept at most once a second (not on every call), and
+      // the table never holds more than 200,000: the oldest counters go first.
+      if (hits.size > 50000 && t - swept >= 1000) {
+        swept = t;
+        for (const [k, h] of hits) if (t >= h.reset) hits.delete(k);
+        for (const k of hits.keys()) { if (hits.size <= 200000) break; hits.delete(k); }
+      }
       let h = hits.get(key);
       if (!h || t >= h.reset) { h = { n: 0, reset: t + limit.ms }; hits.set(key, h); }
       if (h.n >= limit.max) return Math.max(1, Math.ceil((h.reset - t) / 1000));
@@ -219,6 +226,7 @@ export function createLimiter(now = () => Date.now()) {
       return 0;
     },
     clear() { hits.clear(); },
+    get size() { return hits.size; },
   };
 }
 // "30 seconds", "2 minutes", "500 ms" (app setting timeout) -> milliseconds, or null.
@@ -510,7 +518,8 @@ export function sqlWhereParts(q, M, d) {
       return { sql: pre ? `(${pre} AND COALESCE(${col} = ${d.param(v, kind)}, ${d.no}))` : `COALESCE(${col} = ${d.param(v, kind)}, ${d.no})`, exact: true };
     }
     if (['<', '>', '<=', '>='].includes(q.op)) return kind === 'number' && fits('number', v) ? { sql: `(${col} ${q.op} ${d.param(v, kind)} OR ${col} IS NULL)`, exact: false } : ANY;
-    if (q.op === 'has') return kind === 'text' && typeof v === 'string' ? { sql: d.has(col, d.param(v, 'text')), exact: false } : ANY;
+    // A database whose lower() may only fold ASCII letters (d.asciiLower) gets no pre-filter for other text.
+    if (q.op === 'has') return kind === 'text' && typeof v === 'string' && !(d.asciiLower && /[^\x00-\x7f]/.test(v)) ? { sql: d.has(col, d.param(v, 'text')), exact: false } : ANY;
     if (q.op === 'oneOf') {
       if (!Array.isArray(v) || v.some((x) => x === null || x === undefined)) return ANY;
       const ok = v.filter((x) => fits(kind, x));
@@ -529,6 +538,16 @@ export function listCount(v, name) {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new Fail(`\`${name}\` must be a whole number from 0, not ${JSON.stringify(v)}`);
   return v;
 }
+// Text compares by code point (as the databases sort it), not by UTF-16 code unit.
+function compareKeys(a, b) {
+  if (typeof a === 'string' && typeof b === 'string') {
+    for (let i = 0, n = Math.min(a.length, b.length); i < n; i++) {
+      if (a.charCodeAt(i) !== b.charCodeAt(i)) return a.codePointAt(i) < b.codePointAt(i) ? -1 : 1;
+    }
+    return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 // In the app: sort (stable, so ties keep the order items were added; nothing comes last) then skip / take.
 export function listInApp(rows, o, { sort = true, slice = true } = {}) {
   let out = rows;
@@ -537,7 +556,7 @@ export function listInApp(rows, o, { sort = true, slice = true } = {}) {
     const keyed = out.map((x) => [key(x), x]);
     keyed.sort(([a], [b]) => {
       if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-      const c = a < b ? -1 : a > b ? 1 : 0;
+      const c = compareKeys(a, b);
       return o.descending ? -c : c;
     });
     out = keyed.map(([, x]) => x);
@@ -562,6 +581,26 @@ export function sqlList(o, M, d, seq) {
   return { sql: `WHERE ${w.sql} ORDER BY ${order}${limit}`, sort: !sortInSql, slice: !sliceInSql, filter: !w.exact };
 }
 const uniqueValue = (v) => v !== null && v !== undefined && v !== '';
+
+// A copy of a value with nothing shared: models stay models, actions (functions) stay as they are.
+function snapshot(v) {
+  if (v instanceof Model) return new v.constructor(structuredClone(v.toJSON()));
+  if (Array.isArray(v)) return v.map(snapshot);
+  if (typeof v === 'function' || v === null || typeof v !== 'object') return v;
+  if (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, snapshot(x)]));
+  try { return structuredClone(v); } catch { return v; }
+}
+
+// Rows saved before a field was added don't have it; reading them gives the field its default (or its type's
+// empty value). Database stores write those values into such rows when they open, so the database answers
+// queries the way the app reads the rows. Gives { field: value } for the fields the row lacks, or null.
+export function missingValues(row, M) {
+  const missing = M.def.fields.filter((f) => !Object.prototype.hasOwnProperty.call(row, f.name));
+  if (!missing.length) return null;
+  let full;
+  try { full = new M(row).toJSON(); } catch { return null; } // a row that doesn't fit the model is reported when it is read
+  return Object.fromEntries(missing.map((f) => [f.name, full[f.name] === undefined ? null : full[f.name]]));
+}
 
 // ---------- store upgrades (`upgrade N` blocks) ----------
 export const latestVersion = (ups) => Math.max(0, ...(ups || []).map((u) => u.version));
@@ -782,7 +821,8 @@ export function guardStore(raw, spec) {
       return x;
     },
     where: (fn, q) => (on() ? raw.where((x) => readable(x) && fn(x), both(rq, q)) : raw.where(fn, q)),
-    list: (o = {}) => (on() ? raw.list({ ...o, where: o.where ? (x) => readable(x) && o.where(x) : readable, query: both(rq, o.query) }) : raw.list(o)),
+    // The read rule is checked again on what comes back, whatever the database answered.
+    list: async (o = {}) => (on() ? (await raw.list({ ...o, where: o.where ? (x) => readable(x) && o.where(x) : readable, query: both(rq, o.query) })).filter(readable) : raw.list(o)),
     count: async () => (on() ? (await raw.where(readable, rq)).length : raw.count()),
     async add(item) {
       if (on() && !can('add', item instanceof raw.M ? item : new raw.M(item instanceof Model ? item.toJSON() : item))) throw deny('add');
@@ -1350,7 +1390,9 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
   R.queueJob = (job) => { const ctx = requestContext(); if (ctx?.heldJobs) ctx.heldJobs.push(job); else R.jobs.add(job); };
   R.later = (name, target, method, args) => {
     const ctx = requestContext();
-    const job = { name, run: () => target[method](...args), ctx: { user: ctx?.user ?? null, ip: ctx?.ip, aiKey: ctx?.aiKey, host: ctx?.host, proto: ctx?.proto } };
+    // The arguments as they are now: later changes to the same values (or a failed try's) don't reach the job.
+    const snap = args.map(snapshot);
+    const job = { name, run: () => target[method](...snap.map(snapshot)), ctx: { user: ctx?.user ?? null, ip: ctx?.ip, aiKey: ctx?.aiKey, host: ctx?.host, proto: ctx?.proto } };
     if (ctx?.tx) ctx.tx.jobs.push(job); else R.queueJob(job);
   };
   R.outbox = [];

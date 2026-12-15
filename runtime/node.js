@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -78,6 +78,9 @@ export class SqliteStore extends MemoryStore {
     this.t = t; this.full = full;
     this.upgrade(t, file, upgrades);
     this.makeIndexes(spec, file);
+    this.fillMissing();
+    // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
+    db.exec('CREATE TABLE IF NOT EXISTS _cluub_counters (store TEXT PRIMARY KEY, n INTEGER NOT NULL)');
     this.q = {
       all: db.prepare(`SELECT data FROM ${t} ORDER BY rowid`),
       one: db.prepare(`SELECT data FROM ${t} WHERE id = ?`),
@@ -87,7 +90,28 @@ export class SqliteStore extends MemoryStore {
       count: db.prepare(`SELECT COUNT(*) AS n FROM ${t}`),
       clear: db.prepare(`DELETE FROM ${t}`),
       maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t}`),
+      nextId: db.prepare('INSERT INTO _cluub_counters (store, n) VALUES (?, ?) ON CONFLICT(store) DO UPDATE SET n = max(n + 1, excluded.n) RETURNING n'),
+      resetId: db.prepare('DELETE FROM _cluub_counters WHERE store = ?'),
     };
+  }
+  // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
+  fillMissing() {
+    const fields = this.M.def.fields.map((f) => f.name);
+    if (!fields.length) return;
+    const rows = this.db.prepare(`SELECT id, data FROM ${this.t} WHERE ${fields.map((f) => `json_type(data, '$.${f}') IS NULL`).join(' OR ')}`).all();
+    if (!rows.length) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const r of rows) {
+        const fill = missingValues(JSON.parse(r.data), this.M);
+        if (!fill) continue;
+        const keys = Object.keys(fill);
+        // json_insert never overwrites, so a row changed meanwhile keeps its values.
+        try { this.db.prepare(`UPDATE ${this.t} SET data = json_insert(data, ${keys.map((k) => `'$.${k}', json(?)`).join(', ')}) WHERE id = ?`).run(...keys.map((k) => JSON.stringify(fill[k])), r.id); }
+        catch { /* e.g. a `unique on` field: the row stays as it was */ }
+      }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
   // `index on a, b` and `unique on email` become SQLite indexes on the JSON fields.
   makeIndexes(spec, file) {
@@ -104,7 +128,7 @@ export class SqliteStore extends MemoryStore {
   col(f) { return f === 'id' ? 'id' : `json_extract(data, '$.${f}')`; }
   dialect(params) {
     return { yes: '1', no: '0', col: (f) => this.col(f), has: (c, p) => `COALESCE(instr(lower(${c}), lower(${p})) > 0, 0)`,
-      param: (v) => { params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); return '?'; } };
+      param: (v) => { params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); return '?'; }, asciiLower: true };
   }
   // where: the condition runs in SQLite as far as it can (see sqlWhere), then on each returned row.
   // In a transaction: the app-wide lock, then BEGIN IMMEDIATE on this database file (once per file).
@@ -167,7 +191,7 @@ export class SqliteStore extends MemoryStore {
   async add(item) {
     await this.enter();
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
-    if (m.id === undefined || m.id === '') m.id = String((this.q.maxId.get().n || 0) + 1);
+    if (m.id === undefined || m.id === '') m.id = String(this.q.nextId.get(this.name, (this.q.maxId.get().n || 0) + 1).n);
     if (this.q.one.get(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
     await this.checkUnique(m);
     try { this.q.insert.run(m.id, JSON.stringify(m)); }
@@ -187,7 +211,7 @@ export class SqliteStore extends MemoryStore {
   }
   async remove(id) { await this.get(id); this.q.remove.run(String(id)); this.changed?.(); return true; }
   async count() { await this.enter(); return Number(this.q.count.get().n); }
-  async clear() { await this.enter(); this.q.clear.run(); this.changed?.(); }
+  async clear() { await this.enter(); this.q.clear.run(); this.q.resetId.run(this.name); this.changed?.(); }
 }
 
 // node:sqlite ships with Node 22.13+ (and 23.4+). Loaded only by apps that use it.
@@ -275,6 +299,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const usesOAuth = prog.apis.some((a) => a.routes.some((r) => r.method === 'OAUTH'));
   // Sign-in with an identity provider sends visitors back to CLUUB_URL; in production it must be set.
   if (usesOAuth && !dev && !env.CLUUB_URL) throw new Error('This app signs users in with an identity provider (Google, GitHub, Microsoft, Okta or SAML), so it needs its public address. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
+  // appUrl (links in emails, such as password resets) would otherwise come from the request's Host header,
+  // which the visitor chooses: in production the address must be set.
+  if (!dev && !env.CLUUB_URL && /\bR\.appUrl\(/.test(serverCode)) throw new Error('This app uses appUrl (for links such as password resets), so it needs its public address: without it the links would use whatever address the visitor sent. Set CLUUB_URL (for example https://shop.example.com) in the environment or .env.');
   const privateFiles = String(settings.files || '').toLowerCase() === 'private';
   const usesAuth = privateFiles || usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(serverCode);
   if (usesAuth && !R.authSecret) {
@@ -291,7 +318,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // loginLimit: sign-in routes (they sign someone in or check a password) per visitor address; 10 a minute unless set.
   const loginLimit = parseLimit(settings.loginLimit) || { max: 10, ms: 60000 };
   const timeout = parseDuration(settings.timeout), cors = parseCors(settings.cors);
-  const trustProxy = ['1', 'true'].includes(String(env.CLUUB_TRUST_PROXY || ''));
+  // CLUUB_TRUST_PROXY: 1 (or true) for one proxy in front of the app, or the number of proxies (see clientIp).
+  const trustProxy = /^(true|[1-9]\d?)$/i.test(String(env.CLUUB_TRUST_PROXY || '').trim()) ? (Number(env.CLUUB_TRUST_PROXY) || 1) : 0;
   // Logs, metrics and traces (runtime/observe.js). In JSON log mode the coloured lines below are not printed.
   const obs = createObserver({ env, app: prog.app.name });
   const pretty = !quiet && !obs.json;
@@ -420,7 +448,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
 
     // Batches: {"requests": [{"url": "/api/a"}, ...]} -> {"responses": [{status, body} | {again: true}]}. Only GET
     // api routes, at most 20; each counts toward rateLimit and has the app's timeout. A route that streams or
-    // redirects answers {again: true}, and the page asks for it on its own.
+    // redirects answers {again: true}, and the page asks for it on its own; so does a sign-in route (one that
+    // signs someone in or checks a password), which is never run in a batch, so loginLimit always applies.
     if (cleanPath === BATCH_PATH && req.method === 'POST') {
       const buf = await readBody(req, MAX_BODY);
       if (!buf) { tooLarge(req, res, 'Request body is larger than 1 MB.'); return; }
@@ -436,6 +465,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         let p;
         try { p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return { status: 400, body: { error: { code: 'bad_url', message: 'The request address is not valid.' } } }; }
         if (!backend.routes.some((r) => r.method === 'GET' && !r.oauth && r.re.test(p)) && p !== ME_PATH) return { again: true };
+        if (backend.routes.some((r) => r.method === 'GET' && r.login && r.re.test(p))) return { again: true };
         const wait = rateLimit ? await requestLimits.take(ip, rateLimit) : 0;
         if (wait) return { status: 429, body: { error: tooMany('Too many requests', wait).toJSON() } };
         const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto });
@@ -866,11 +896,14 @@ export async function restoreApp({ root, serverCode, from, replace = false }) {
   } finally { await closePostgres(); }
 }
 
-// The visitor's address. Behind a proxy or load balancer every request comes from the proxy, so
-// set CLUUB_TRUST_PROXY=1 to use the first address in X-Forwarded-For instead.
-function clientIp(req, trustProxy) {
+// The visitor's address. Behind a proxy or load balancer every request comes from the proxy, so set
+// CLUUB_TRUST_PROXY=1 to use the address the proxy adds to X-Forwarded-For instead: the last one, as the
+// visitor can send the header with made-up addresses in front. With N proxies in a row
+// (CLUUB_TRUST_PROXY=N), the Nth address from the end.
+export function clientIp(req, trustProxy) {
   if (trustProxy) {
-    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const list = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const fwd = list[Math.max(0, list.length - trustProxy)];
     if (fwd) return fwd;
   }
   return req.socket.remoteAddress || 'unknown';

@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { PgPool } from './postgres.js';
 import { msg as messages } from './messages.js';
 
@@ -273,7 +273,7 @@ export class MyClient {
 
 // ---------- the store ----------
 // One table per store (id, data as JSON, seq for insertion order) and upgrade versions in _cluub_versions.
-// Text compares and sorts by code point (utf8mb4_bin), as in the app.
+// Text compares and sorts by code point with no padding (utf8mb4_0900_bin: "a" and "a " differ), as in the app.
 const pools = new Map();
 export function myPool(url) {
   if (!pools.has(url)) pools.set(url, new PgPool(url, MyClient));
@@ -293,12 +293,29 @@ export class MyStore extends MemoryStore {
   }
   async setup(upgrades) {
     const t = this.t, target = latestVersion(upgrades);
-    await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id VARCHAR(191) NOT NULL PRIMARY KEY, data JSON NOT NULL, seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_bin`);
-    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store VARCHAR(191) NOT NULL PRIMARY KEY, version INT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_bin');
+    await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id VARCHAR(191) NOT NULL PRIMARY KEY, data JSON NOT NULL, seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin`);
+    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store VARCHAR(191) NOT NULL PRIMARY KEY, version INT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
+    // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
+    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store VARCHAR(191) NOT NULL PRIMARY KEY, n BIGINT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = ?', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from !== target) await this.upgrade(upgrades, from, target);
     await this.makeIndexes();
+    await this.fillMissing();
+  }
+  // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
+  async fillMissing() {
+    const fields = this.M.def.fields.map((f) => f.name);
+    if (!fields.length) return;
+    const rows = (await this.db.query(`SELECT id, data FROM ${this.t} WHERE NOT JSON_CONTAINS_PATH(data, 'all', ${fields.map((f) => `'$.${f}'`).join(', ')})`)).rows;
+    for (const r of rows) {
+      const fill = missingValues(typeof r.data === 'string' ? JSON.parse(r.data) : r.data, this.M);
+      if (!fill) continue;
+      const keys = Object.keys(fill);
+      // JSON_INSERT never overwrites, so a row changed meanwhile keeps its values.
+      await this.db.query(`UPDATE ${this.t} SET data = JSON_INSERT(data, ${keys.map((k) => `'$.${k}', CAST(? AS JSON)`).join(', ')}) WHERE id = ?`, [...keys.map((k) => JSON.stringify(fill[k])), r.id])
+        .catch(() => {}); // e.g. a `unique on` field: the row stays as it was
+    }
   }
   async upgrade(upgrades, from, target) {
     const t = this.t;
@@ -315,7 +332,7 @@ export class MyStore extends MemoryStore {
   col(f, kind) {
     if (f === 'id') return 'id';
     const v = this.raw(f);
-    return kind === 'number' ? `CAST(${v} AS DOUBLE)` : kind === 'bool' ? `(${v} = 'true')` : `(${v} COLLATE utf8mb4_bin)`;
+    return kind === 'number' ? `CAST(${v} AS DOUBLE)` : kind === 'bool' ? `(${v} = 'true')` : `(${v} COLLATE utf8mb4_0900_bin)`;
   }
   // What an `index on` indexes: MySQL can't index long text, so text fields keep their first 255 characters.
   // A query on an indexed field adds `key = value` (see narrow), which uses the index; the full comparison still decides.
@@ -387,8 +404,14 @@ export class MyStore extends MemoryStore {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
     const auto = m.id === undefined || m.id === '';
     await this.checkUnique(m);
+    // An automatic id is one more than both the store's counter and the highest number saved (ids given by
+    // hand count too), and the counter keeps it: a removed item's id is never given again.
     for (let attempt = 0; ; attempt++) {
-      if (auto) m.id = String((await this.q(`SELECT COALESCE(MAX(CAST(id AS UNSIGNED)), 0) + 1 AS n FROM ${this.t} WHERE id REGEXP '^[0-9]{1,18}$'`)).rows[0].n);
+      if (auto) {
+        const top = Number((await this.q(`SELECT COALESCE(MAX(CAST(id AS UNSIGNED)), 0) AS n FROM ${this.t} WHERE id REGEXP '^[0-9]{1,18}$'`)).rows[0].n);
+        const r = await this.q('INSERT INTO _cluub_counters (store, n) VALUES (?, LAST_INSERT_ID(? + 1)) ON DUPLICATE KEY UPDATE n = LAST_INSERT_ID(GREATEST(n + 1, VALUES(n)))', [this.name, top]);
+        m.id = String(r.insertId);
+      }
       try {
         await this.q(`INSERT INTO ${this.t} (id, data) VALUES (?, ?)`, [m.id, JSON.stringify(m)]);
         this.changed?.();
@@ -414,5 +437,5 @@ export class MyStore extends MemoryStore {
   duplicate() { return new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); }
   async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = ?`, [String(id)]); this.changed?.(); return true; }
   async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }
-  async clear() { await this.q(`DELETE FROM ${this.t}`); this.changed?.(); }
+  async clear() { await this.q(`DELETE FROM ${this.t}`); await this.q('DELETE FROM _cluub_counters WHERE store = ?', [this.name]); this.changed?.(); }
 }

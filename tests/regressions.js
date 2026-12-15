@@ -4363,6 +4363,173 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
   }
 
   // ---------- bug hunt 2026-12-15: runtime fixes (add cases above this line) ----------
+  // Database stores answer like JSON stores for rows saved before a field was added (where, list, sortBy,
+  // and `allow read` on list), never give a removed item's id again (clear starts over), `has` finds
+  // non-ASCII text in another case, and MySQL tells "a" from "a ".
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { createBackendR, instantiate, createBackend, runInContext, MemoryStore } = await import('../runtime/core.js');
+    const { FileStore, SqliteStore } = await import('../runtime/node.js');
+    const V1 = 'model Todo\n  title: text, required\n\nmodel Doc\n  title: text, required\n  ownerId: text\n\nstore Todos holds Todo\nstore Docs holds Doc\n';
+    const V2 = `model Todo\n  title: text, required\n  done: bool = false\n  note: text\n  rank: number = 0\n\nmodel Doc\n  title: text, required\n  ownerId: text\n  visibility: text = "private"\n\nmodel Tag\n  name: text\n
+store Todos holds Todo\nstore Docs holds Doc\n  allow read when item.ownerId is user.id or not (item.visibility is "private")\nstore Tags holds Tag\n  unique on name\n
+service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return Todos.where(t => t.done is false)\n  action blank() -> list of Todo\n    return Todos.where(t => t.note is "")
+  action zero() -> list of Todo\n    return Todos.where(t => t.rank is 0)\n  action firstByRank() -> list of Todo\n    return Todos.list(sortBy: t => t.rank, take: 1)
+  action search(q: text) -> list of Todo\n    return Todos.where(t => t.title has q)\n  action page() -> list of Doc\n    return Docs.list(take: 10)\n  action tags(q: text) -> list of Tag\n    return Tags.list(where: t => t.name is q)\n`;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-hunt-store-'));
+    const T = `CluubH${Date.now().toString(36)}`;
+    const engines = [['json', (t, M, ups) => new FileStore(t, M, `${t}.json`, dir, ups)]];
+    if (await import('node:sqlite').then(() => true, () => false)) { const sqlite = await import('node:sqlite'); engines.push(['sqlite', (t, M, ups, spec) => new SqliteStore(t, M, 'h.db', dir, sqlite, ups, spec)]); }
+    const pgUrl = process.env.CLUUB_TEST_POSTGRES_URL, myUrl = process.env.CLUUB_TEST_MYSQL_URL, mgUrl = process.env.CLUUB_TEST_MONGO_URL;
+    const pg = pgUrl && await import('../runtime/postgres.js'), my = myUrl && await import('../runtime/mysql.js'), mg = mgUrl && await import('../runtime/mongo.js');
+    if (pg) engines.push(['postgres', (t, M, ups, spec) => new pg.PgStore(t, M, pgUrl, ups, spec)]);
+    if (my) engines.push(['mysql', (t, M, ups, spec) => new my.MyStore(t, M, myUrl, ups, spec)]);
+    if (mg) engines.push(['mongo', (t, M, ups, spec) => new mg.MongoStore(t, M, mgUrl, ups, spec)]);
+    const open = (src, engine, make) => {
+      const R = createBackendR({});
+      const be = createBackend(instantiate(compile({ 'main.clb': src }).server, R), R, { storeFactory: (name, M, file, e, ups, spec) => make(`${T}${engine}${name}`, M, ups, spec) });
+      return be;
+    };
+    const res = {}, made = [];
+    for (const [engine, make] of engines) {
+      try {
+        const a = open(V1, engine, make);
+        for (const n of ['Todos', 'Docs']) { made.push(a.get(n)); await a.get(n).ready; }
+        await a.get('Todos').add({ title: 'Old one' });
+        await a.get('Docs').add({ title: 'Alice salary review', ownerId: 'alice' });
+        const b = open(V2, engine, make);
+        for (const n of ['Todos', 'Docs', 'Tags']) { made.push(b.get(n)); await b.get(n).ready; }
+        const todos = b.get('Todos'), S = b.get('S');
+        await todos.add({ title: 'Été new', rank: 5 });
+        await todos.add({ title: 'a ', done: true, rank: 1 });
+        const t = (l) => l.map((x) => x.title).join('|');
+        const out = [t(await S.open()), t(await S.blank()), t(await S.zero()), t(await S.firstByRank()), t(await S.search('été'))];
+        out.push(JSON.stringify((await runInContext({ user: { id: 'bob', role: 'user' } }, () => S.page())).map((d) => d.title)));
+        await todos.remove('3');
+        out.push((await todos.add({ title: 'after removing 3' })).id);
+        await todos.clear();
+        out.push((await todos.add({ title: 'after clear' })).id);
+        const tags = b.get('Tags');
+        await tags.add({ name: 'a ' });
+        let added = 'added'; try { await tags.add({ name: 'a' }); } catch (e) { added = e.message; }
+        out.push(JSON.stringify((await S.tags('a')).map((x) => x.name)), added, String(await tags.find('1 ')));
+        res[engine] = out.join(' / ');
+      } catch (e) { res[engine] = `error: ${e.message}`; }
+    }
+    // Clean up the tables.
+    for (const s of made) {
+      try {
+        if (pg && s instanceof pg.PgStore) await s.db.query(`DROP TABLE IF EXISTS ${s.t}`);
+        if (my && s instanceof my.MyStore) await s.db.query(`DROP TABLE IF EXISTS ${s.t}`);
+        if (mg && s instanceof mg.MongoStore) await s.db.query({ drop: s.c });
+      } catch { /* already gone */ }
+    }
+    await pg?.closePostgres(); await my?.closeMysql(); await mg?.closeMongo();
+    fsm.rmSync(dir, { recursive: true, force: true });
+    const want = 'Old one|Été new / Old one|Été new|a  / Old one / Old one / Été new / [] / 4 / 1 / ["a"] / added / null';
+    Object.values(res).every((v) => v === want) ? ok(`database stores: old rows get new fields' defaults, list keeps allow read, ids never reused, has and padding (${Object.keys(res).join(', ')})`)
+      : bad('database stores: old rows get new fields\' defaults, list keeps allow read, ids never reused, has and padding', `want ${want}\n${JSON.stringify(res, null, 1)}`);
+    // list() under `allow read` checks the rule again on what the store returns.
+    const prog = instantiate(compile({ 'main.clb': 'model Doc\n  ownerId: text\n\nstore Docs holds Doc\n  allow read when item.ownerId is user.id\n' }).server, createBackendR({}));
+    const leaky = new MemoryStore('Docs', prog.models.Doc);
+    await leaky.add({ ownerId: 'alice' });
+    leaky.list = async () => leaky.all(); // a store whose database answer ignores the rule
+    const R2 = createBackendR({});
+    const be2 = createBackend(prog, R2, { storeFactory: () => leaky });
+    const seen = await runInContext({ user: { id: 'bob', role: 'user' } }, () => be2.get('Docs').list({}));
+    seen.length === 0 ? ok('allow read: list() checks the rule again on what the store returns') : bad('allow read: list() checks the rule again on what the store returns', JSON.stringify(seen));
+  }
+  // MongoDB transactions take the store's counters over their own connection: with every pooled
+  // connection held by a transaction, they still finish (needs a replica set in CLUUB_TEST_MONGO_URL).
+  {
+    const u = process.env.CLUUB_TEST_MONGO_URL;
+    const { MongoStore, closeMongo } = await import('../runtime/mongo.js');
+    const { createBackendR, instantiate, createBackend, runInContext } = await import('../runtime/core.js');
+    let label = 'mongo: transactions that add with every pooled connection busy still finish';
+    if (!u) ok(`${label}: skipped (set CLUUB_TEST_MONGO_URL to run it)`);
+    else {
+      const url = `${u}${u.includes('?') ? '&' : '?'}pool=2`;
+      const T = `CluubHtx${Date.now().toString(36)}`;
+      const src = 'model Order\n  item: text\n\nstore Orders holds Order\n\nservice Shop\n  uses Orders\n  action buy(item: text) -> Order\n    transaction\n      let n = Orders.count()\n      let o = Orders.add(Order(item: item))\n      return o\n';
+      const R = createBackendR({});
+      const be = createBackend(instantiate(compile({ 'main.clb': src }).server, R), R, { storeFactory: (name, M, f, e, ups, spec) => new MongoStore(T, M, url, ups, spec) });
+      const store = be.get('Orders');
+      let got;
+      try {
+        await store.ready;
+        if (!(await store.db.query({ hello: 1 })).setName) got = 'standalone';
+        else {
+          let timer;
+          const late = new Promise((r) => { timer = setTimeout(() => r('still waiting after 10 s'), 10000); });
+          got = await Promise.race([late, Promise.all([1, 2, 3, 4].map((i) => runInContext({ user: null }, () => be.get('Shop').buy(`x${i}`)))).then((l) => l.map((o) => o.id).sort().join(','))]);
+          clearTimeout(timer);
+        }
+      } catch (e) { got = e.message; }
+      finally { await store.db.query({ drop: T }).catch(() => {}); await closeMongo(); }
+      if (got === 'standalone') ok(`${label}: skipped (CLUUB_TEST_MONGO_URL is not a replica set)`);
+      else got === '1,2,3,4' ? ok(label) : bad(label, got);
+    }
+  }
+  // `run X.y(o) later` gets o as it was on that line; text sorts by code point like the databases;
+  // the rate limiter sweeps at most once a second and keeps at most 200,000 counters.
+  {
+    const { createBackendR, instantiate, createBackend, runInContext, createJobs, listInApp, createLimiter } = await import('../runtime/core.js');
+    const src = 'model Order\n  item: text\n  status: text = "new"\n\nstore Log holds Order\n\nservice Mailer\n  uses Log\n  action receipt(o: Order, tags: list of text) -> Order\n    return Log.add(Order(item: "{o.item} {tags}", status: o.status))\n\nservice Shop\n  uses Mailer\n  action buy(item: text) -> Order\n    let o = Order(item: item)\n    let tags = ["a"]\n    run Mailer.receipt(o, tags) later\n    o.status = "changed after the run line"\n    tags.push("b")\n    return o\n';
+    const R = createBackendR({});
+    const be = createBackend(instantiate(compile({ 'main.clb': src }).server, R), R);
+    R.jobs = createJobs({ manual: true });
+    await runInContext({ user: null }, () => be.get('Shop').buy('tea'));
+    await R.jobs.drain();
+    const saw = (await be.get('Log').all()).map((x) => `${x.item}:${x.status}`).join();
+    const sorted = listInApp([{ n: '😀 party' }, { n: 'ＡＢＣ' }, { n: 'b' }], { sortBy: (x) => x.n }).map((x) => x.n).join(',');
+    let t = 0;
+    const lim = createLimiter(() => t), day = { max: 1000, ms: 864e5 };
+    const t0 = Date.now();
+    for (let i = 0; i < 250000; i++) lim.take(`k${i}`, day);
+    t = 1500; lim.take('last', day);
+    const quick = Date.now() - t0 < 5000;
+    const got = [saw, sorted, quick, lim.size <= 200001];
+    const want = ['tea a:new', 'b,ＡＢＣ,😀 party', true, true];
+    JSON.stringify(got) === JSON.stringify(want) ? ok('jobs get their arguments as they were; text sorts by code point; rate limiter stays fast with many visitors')
+      : bad('jobs get their arguments as they were; text sorts by code point; rate limiter stays fast with many visitors', JSON.stringify(got));
+  }
+  // Server: sign-in routes never run inside /_cluub/batch (loginLimit applies), CLUUB_TRUST_PROXY uses
+  // the address the proxy added (the last one), and production needs CLUUB_URL when the app uses appUrl.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer, clientIp } = await import('../runtime/node.js');
+    const serve = async (src, env, dev) => {
+      const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-hunt-srv-'));
+      const dist = pathm.join(dir, 'dist');
+      fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+      fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+      fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+      fsm.writeFileSync(pathm.join(dir, '.env'), `CLUUB_SECRET=${'k'.repeat(40)}\n${env}`);
+      try { const srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev }); return { srv, base: `http://127.0.0.1:${srv.server.address().port}`, dir }; }
+      catch (e) { fsm.rmSync(dir, { recursive: true, force: true }); return { error: e.message }; }
+    };
+    const res = {};
+    const VAULT = 'app Vault\n  loginLimit "3 per minute"\n\nmodel Pin\n  hash: text\n\nstore Pins holds Pin\n\nservice PinService\n  uses Pins\n  action unlock(pin: text) -> text\n    let p = Pins.find("1")\n    require p is not nothing, "no pin"\n    require checkPassword(pin, p.hash), "Wrong PIN"\n    return "open"\n\napi VaultApi at "/api/vault"\n  uses PinService\n  get unlock at "/unlock" with pin: text\n    return PinService.unlock(pin)\n  get hello at "/hello"\n    return "hi"\n';
+    const v = await serve(VAULT, '', false);
+    try {
+      const requests = [...Array.from({ length: 5 }, (_, i) => ({ url: `/api/vault/unlock?pin=000${i}` })), { url: '/api/vault/hello' }];
+      const r = await (await httpFetch(`${v.base}/_cluub/batch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests }) })).json();
+      res.batch = r.responses.map((x) => (x.again ? 'again' : x.status)).join();
+    } catch (e) { res.batch = e.message; } finally { await v.srv?.close(); fsm.rmSync(v.dir, { recursive: true, force: true }); }
+    const req = (xff) => ({ headers: { 'x-forwarded-for': xff }, socket: { remoteAddress: '10.0.0.1' } });
+    res.ip = [clientIp(req('6.6.6.6, 203.0.113.7'), 1), clientIp(req('6.6.6.6, 203.0.113.7, 10.0.0.2'), 2), clientIp(req('203.0.113.7'), 2), clientIp(req('6.6.6.6'), 0)].join();
+    const RESET = 'model Account\n  email: email\n\nstore Accounts holds Account\n\nservice Links\n  action reset() -> text\n    return "{appUrl}/reset"\n\napi LinkApi at "/api/link"\n  uses Links\n  get reset at "/"\n    return Links.reset()\n';
+    const prod = await serve(RESET, '', false);
+    res.prod = prod.error && /uses appUrl/.test(prod.error) && /CLUUB_URL/.test(prod.error);
+    if (prod.srv) { await prod.srv.close(); fsm.rmSync(prod.dir, { recursive: true, force: true }); }
+    const dev = await serve(RESET, '', true);
+    try { res.dev = await (await httpFetch(`${dev.base}/api/link`)).json() === `${dev.base}/reset`; } catch (e) { res.dev = e.message; } finally { await dev.srv?.close(); if (dev.dir) fsm.rmSync(dev.dir, { recursive: true, force: true }); }
+    const set = await serve(RESET, 'CLUUB_URL=https://shop.example.com/\n', false);
+    try { res.set = await (await httpFetch(`${set.base}/api/link`, { headers: { host: 'attacker.example' } })).json() === 'https://shop.example.com/reset'; } catch (e) { res.set = e.message; } finally { await set.srv?.close(); if (set.dir) fsm.rmSync(set.dir, { recursive: true, force: true }); }
+    const want = { batch: 'again,again,again,again,again,200', ip: '203.0.113.7,203.0.113.7,203.0.113.7,10.0.0.1', prod: true, dev: true, set: true };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('server: no sign-in routes in batches, X-Forwarded-For from the right, CLUUB_URL needed for appUrl in production')
+      : bad('server: no sign-in routes in batches, X-Forwarded-For from the right, CLUUB_URL needed for appUrl in production', JSON.stringify(res));
+  }
   // (end of runtime fixes)
 
   // ---------- bug hunt 2026-12-15: client and CLI fixes (add cases above this line) ----------
