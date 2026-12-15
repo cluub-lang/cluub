@@ -67,8 +67,11 @@ export function vsixEntries() {
       <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="" />
       <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="${esc(pkg.repository.url)}" />
       <Property Id="Microsoft.VisualStudio.Services.GitHubFlavoredMarkdown" Value="true" />
+      <Property Id="Microsoft.VisualStudio.Services.Branding.Color" Value="${esc(pkg.galleryBanner.color)}" />
+      <Property Id="Microsoft.VisualStudio.Services.Branding.Theme" Value="${esc(pkg.galleryBanner.theme)}" />
     </Properties>
     <License>extension/LICENSE.txt</License>
+    <Icon>extension/icon.png</Icon>
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Code" />
@@ -78,11 +81,12 @@ export function vsixEntries() {
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png" Addressable="true" />
   </Assets>
 </PackageManifest>
 `;
   const types = `<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json" /><Default Extension=".js" ContentType="application/javascript" /><Default Extension=".md" ContentType="text/markdown" /><Default Extension=".txt" ContentType="text/plain" /><Default Extension=".vsixmanifest" ContentType="text/xml" /></Types>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json" /><Default Extension=".js" ContentType="application/javascript" /><Default Extension=".md" ContentType="text/markdown" /><Default Extension=".txt" ContentType="text/plain" /><Default Extension=".png" ContentType="image/png" /><Default Extension=".svg" ContentType="image/svg+xml" /><Default Extension=".vsixmanifest" ContentType="text/xml" /></Types>
 `;
   const read = (...p) => fs.readFileSync(path.join(...p));
   return [
@@ -92,6 +96,8 @@ export function vsixEntries() {
     { name: 'extension/extension.js', data: read(HERE, 'extension.js') },
     { name: 'extension/language-configuration.json', data: read(HERE, 'language-configuration.json') },
     { name: 'extension/README.md', data: read(HERE, 'README.md') },
+    { name: 'extension/icon.png', data: read(HERE, 'icon.png') },
+    { name: 'extension/file-icon.svg', data: read(HERE, 'file-icon.svg') },
     { name: 'extension/LICENSE.txt', data: read(REPO, 'LICENSE') },
     { name: 'extension/syntaxes/cluub.tmLanguage.json', data: read(REPO, 'editors', 'cluub.tmLanguage.json') },
   ];

@@ -4345,10 +4345,11 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       res.grammar = entries['extension/syntaxes/cluub.tmLanguage.json'] === fsm.readFileSync(pathm.join(root, 'editors/cluub.tmLanguage.json'), 'utf8');
       res.grammarPath = pkg.contributes.grammars[0].path;
       res.manifest = entries['extension.vsixmanifest'].includes(`Version="${pkg.version}" Publisher="cluub-lang"`);
+      res.icon = [pkg.icon, entries['extension.vsixmanifest'].includes('<Icon>extension/icon.png</Icon>'), pkg.contributes.languages[0].icon?.light, !!entries['extension/icon.png']];
       res.contributes = [pkg.contributes.breakpoints, pkg.contributes.configurationDefaults['[cluub]']['editor.tabSize'], pkg.contributes.languages[0].extensions, Object.keys(pkg.dependencies || {})];
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
-    const want = { names: ['[Content_Types].xml', 'extension.vsixmanifest', 'extension/LICENSE.txt', 'extension/README.md', 'extension/extension.js', 'extension/language-configuration.json', 'extension/package.json', 'extension/syntaxes/cluub.tmLanguage.json'],
-      crcOk: true, grammar: true, grammarPath: './syntaxes/cluub.tmLanguage.json', manifest: true, contributes: [[{ language: 'cluub' }], 2, ['.clb'], []] };
+    const want = { names: ['[Content_Types].xml', 'extension.vsixmanifest', 'extension/LICENSE.txt', 'extension/README.md', 'extension/extension.js', 'extension/file-icon.svg', 'extension/icon.png', 'extension/language-configuration.json', 'extension/package.json', 'extension/syntaxes/cluub.tmLanguage.json'],
+      crcOk: true, grammar: true, grammarPath: './syntaxes/cluub.tmLanguage.json', manifest: true, icon: ['icon.png', true, './file-icon.svg', true], contributes: [[{ language: 'cluub' }], 2, ['.clb'], []] };
     // `--out=path` was ignored (the .vsix went to editors/vscode/ instead); a typo must not be ignored either.
     {
       const out = pathm.join(os.tmpdir(), `cluub-vsix-eq-${process.pid}`, 'x.vsix');

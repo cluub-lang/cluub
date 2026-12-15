@@ -4,6 +4,11 @@
   "description": "Cluub language support: highlighting, inline errors, completion, hover docs, go to definition, rename, formatting, quick fixes and fix on save.",
   "version": "0.1.1",
   "publisher": "cluub-lang",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0072B2",
+    "theme": "dark"
+  },
   "license": "MIT",
   "homepage": "https://cluub-lang.github.io/guide/editors",
   "repository": {
@@ -38,7 +43,11 @@
         "extensions": [
           ".clb"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./file-icon.svg",
+          "dark": "./file-icon.svg"
+        }
       }
     ],
     "grammars": [
