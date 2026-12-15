@@ -13,6 +13,9 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- In production a server whose code uses `appUrl` refuses to start without `CLUUB_URL`, so links such as password resets can't be pointed at another host through the `Host` header.
+- `CLUUB_TRUST_PROXY` also takes the number of proxies in a row (`CLUUB_TRUST_PROXY=2`).
+- MySQL tables made by earlier versions keep `utf8mb4_bin` for ids; see the store reference for the one-time `ALTER TABLE`.
 - `cluub --help`/`-h` and `cluub --version`/`-v` work; `cluub <command> --help` prints that command's options.
 - Unknown command-line options, and a `--port` that is not a port number, are errors (exit 1) instead of being ignored or swallowing the next word.
 - `cluub new` accepts `-t` for `--template`, like `npm create cluub`.
@@ -20,6 +23,17 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `list()` on a store with `allow read` checks the rule again on the items the database returns, so it can never return items the user may not read.
+- SQLite, PostgreSQL, MySQL and MongoDB stores give the same answers as JSON stores for `where`, `list` and `sortBy` on fields added after rows were saved: when a store opens, those rows get the field's default (or empty value) written in.
+- Automatic ids are never reused: SQLite, PostgreSQL, MySQL and MongoDB stores keep a per-store counter in `_cluub_counters` (started from the current highest id), so removing the newest item no longer frees its id for the next `add` (an old session cookie could otherwise reach the next account). `clear()` still starts again from 1.
+- MongoDB `transaction` blocks that add items no longer deadlock when every pooled connection is held by a transaction, and the first transactions on a new collection no longer fail.
+- Sign-in routes (routes that sign someone in or check a password) are never run inside `/_cluub/batch`, so `loginLimit` always applies.
+- `CLUUB_TRUST_PROXY` uses the address the proxy added (the last one in `X-Forwarded-For`), not the client-supplied first one.
+- `run Service.action(args) later` gives the job a copy of its arguments, so changes made after the line (or in a failed try) don't reach it.
+- `where(x => x.field has "...")` in SQLite (and PostgreSQL with an ASCII-only `lower()`) finds non-ASCII text in another case.
+- MySQL stores tell `"a"` from `"a "`: new tables and all field comparisons use `utf8mb4_0900_bin`.
+- `list(sortBy:)` sorts text by code point in the app too, so memory and database stores agree.
+- The rate limiter stays fast with many visitors: it sweeps expired counters at most once a second and keeps at most 200,000.
 - A `<select>` created in a single render (inside a tab, menu or other kit element) shows the state value instead of its first option.
 - Page path parameters are decoded (`/users/Ann%20Lee` gives `Ann Lee`), also after a reload or Back/Forward.
 - The most specific page wins: `/users/new` opens before `/users/{name}`, whatever the declaration order.
