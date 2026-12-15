@@ -44,7 +44,7 @@ for (const k of BOOLEAN) {
 if (typeof flags.mutate === 'string' && /^(no|n|false|off|0)$/i.test(flags.mutate)) flags.mutate = false;
 // An option that needs a value but got none.
 for (const [k, example] of Object.entries(VALUED)) {
-  if (flags[k] === true || flags[k] === '') fail(`--${k} needs a value, like --${k} ${example}.`);
+  if (flags[k] === true || flags[k] === '') fail(`--${k} needs ${k === 'min-score' ? 'a percentage from 0 to 100' : 'a value'}, like --${k} ${example}.`);
 }
 if (flags.port !== undefined && !(/^\d+$/.test(flags.port) && Number(flags.port) <= 65535)) fail(`--port needs a port number from 0 to 65535, like --port 3000 (got "${flags.port}").`);
 

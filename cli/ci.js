@@ -32,7 +32,7 @@ test:
     - npx cluub test
     - npx cluub build
 ${docker ? `
-image:
+docker-image:
   stage: image
   image: docker:28
   services:

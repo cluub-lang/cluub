@@ -2764,10 +2764,10 @@ service OrderService
       res.unknown = /Unknown database "oracle"/.test(bad);
       const my = dockerFiles({ name: 'Shop', storage: false, database: 'mysql' })['docker-compose.yml'];
       const mo = dockerFiles({ name: 'Shop', storage: true, database: 'mongo' })['docker-compose.yml'];
-      res.composeMysql = /image: mysql:8\.4/.test(my) && /DATABASE_URL: \$\{DATABASE_URL:-mysql:\/\/app:/.test(my) && /mysqladmin/.test(my);
+      res.composeMysql = /image: mysql:8\.4/.test(my) && /DATABASE_URL: \$\{DOCKER_DATABASE_URL:-mysql:\/\/app:/.test(my) && /mysqladmin/.test(my);
       res.composeMongo = /image: mongo:7/.test(mo) && /mongodb:\/\/app:/.test(mo) && /\nvolumes:\n  storage:\n  db:\n/.test(mo);
       const c = dockerFiles({ name: 'Shop', port: 3000, storage: false, postgres: true })['docker-compose.yml'];
-      res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
+      res.compose = /\n  db:\n    image: postgres:18-alpine/.test(c) && /condition: service_healthy/.test(c) && /DATABASE_URL: \$\{DOCKER_DATABASE_URL:-postgres:\/\/app:/.test(c) && /\nvolumes:\n  db:\n/.test(c) && !/storage:/.test(c);
     } catch (e) { res.error = e.message; }
     finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.entries(res).every(([k, v]) => k.endsWith('-why') || v === true) && !res.error
@@ -4478,6 +4478,38 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     const want = { badName: [1, 'error'], dotName: [1, 'error'], typo: [1, 'error'], noValue: [1, 'error'], shortNoValue: [1, 'error'], made: [], noName: [0, 'none'], defaultMade: true };
     JSON.stringify(res) === JSON.stringify(want) ? ok('npm create cluub: invalid names, unknown options and missing values stop with exit 1') : bad('npm create cluub: invalid names, unknown options and missing values stop with exit 1', JSON.stringify(res));
+  }
+  // `cluub ci --gitlab` with a Dockerfile named a job `image`, a reserved GitLab keyword (GitLab rejects the file).
+  {
+    const { ciFiles } = await import('../cli/ci.js');
+    const RESERVED = ['default', 'include', 'stages', 'variables', 'workflow', 'image', 'services', 'cache', 'before_script', 'after_script', 'types'];
+    const jobs = [[false, false], [true, false], [true, true]].map(([docker, deploy]) => {
+      const y = ciFiles({ provider: 'gitlab', docker, deploy })['.gitlab-ci.yml'];
+      return [...y.matchAll(/^([A-Za-z_][\w-]*):/gm)].map((m) => m[1]).filter((k) => k !== 'stages');
+    });
+    const flat = jobs.flat();
+    JSON.stringify(jobs) === JSON.stringify([['test'], ['test', 'docker-image'], ['test', 'docker-image', 'deploy']]) && !flat.some((j) => RESERVED.includes(j))
+      ? ok('cluub ci --gitlab: no job is named after a reserved GitLab keyword') : bad('cluub ci --gitlab: no job is named after a reserved GitLab keyword', JSON.stringify(jobs));
+  }
+  // `cluub build --docker` for a postgres/mysql/mongo project: the app got DATABASE_URL from .env, which
+  // `cluub new --db` points at the development database on 127.0.0.1 (with other credentials). And
+  // db.compose.yml shared the project name, service and volume with docker-compose.yml.
+  {
+    const { createProject } = await import('../cli/new.js');
+    const { dockerFiles } = await import('../cli/docker.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-docker-db-'));
+    const res = {};
+    try {
+      for (const [database, port, user] of [['postgres', 5432, /POSTGRES_USER: app\n/], ['mysql', 3306, /MYSQL_USER: app\n/], ['mongo', 27017, /MONGO_INITDB_ROOT_USERNAME: app\n/]]) {
+        const { dest } = createProject(`shop-${database}`, { template: 'app', database, cwd: dir });
+        const compose = dockerFiles({ name: 'Shop', storage: false, database })['docker-compose.yml'];
+        const url = compose.match(/^ {6}DATABASE_URL: (.*)$/m)?.[1] || '';
+        const dev = fsm.readFileSync(pathm.join(dest, 'db.compose.yml'), 'utf8');
+        res[database] = url.startsWith('${DOCKER_DATABASE_URL:-') && url.includes(`://app:`) && url.includes(`@db:${port}/`) && user.test(compose)
+          && /^name: shop-[a-z]+-dev-db$/m.test(dev) && fsm.readFileSync(pathm.join(dest, '.env.example'), 'utf8').includes('@127.0.0.1:');
+      }
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    Object.values(res).every(Boolean) ? ok('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL') : bad('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL', JSON.stringify(res));
   }
   // (end of client and CLI fixes)
 
