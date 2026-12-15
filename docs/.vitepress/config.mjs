@@ -123,6 +123,7 @@ export default defineConfig({
           { text: 'Why Cluub', link: '/guide/introduction' },
           { text: 'Install & first app', link: '/guide/install' },
           { text: '10-minute tour', link: '/guide/tour' },
+          { text: 'Full-stack example', link: '/guide/full-stack-example' },
           { text: 'Full tutorial →', link: '/tutorial/' },
         ] },
         { text: 'Build', items: [

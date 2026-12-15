@@ -112,4 +112,4 @@ cluub explain --for po   # what users can do
 cluub explain --for qa   # what's tested, edge cases to try
 ```
 
-That's the whole language for most apps. Next: [Project structure & layers](/guide/structure).
+That's the whole language for most apps. Next: [Project structure & layers](/guide/structure), or a complete app with sign-in, permissions and tests: the [full-stack example](/guide/full-stack-example).

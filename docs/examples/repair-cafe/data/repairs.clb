@@ -1,0 +1,6 @@
+store Repairs holds Repair saved in "storage/repairs.json"
+  about "Every repair: waiting, on a fixer's bench, or done"
+  allow read when item.ownerId is user.id or user.role is "fixer"
+  allow add when item.ownerId is user.id
+  allow update when user.role is "fixer"
+  allow remove when item.ownerId is user.id and item.status is "waiting"

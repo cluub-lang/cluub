@@ -1,0 +1,79 @@
+page Queue at "/queue" for role "fixer" else go to "/login"
+  about "The fixers' view: what is waiting, my bench, every repair and the numbers"
+  title "Fixer queue"
+  layout Main
+  uses FixerApi
+  state waiting = []
+  state bench = []
+  state everything = []
+  state stats = []
+  state closing = false
+  state current = ""
+  state outcome = ""
+  state newFixer = ""
+  state notice = ""
+
+  when loaded
+    waiting = FixerApi.queue()
+    bench = FixerApi.bench()
+    everything = FixerApi.everything()
+    stats = FixerApi.stats()
+
+  when "Repairs" changes
+    waiting = FixerApi.queue()
+    bench = FixerApi.bench()
+    everything = FixerApi.everything()
+    stats = FixerApi.stats()
+
+  action claim(id: text)
+    about "Take a repair to my bench"
+    FixerApi.claim(id)
+
+  action close(id: text)
+    about "Open the form to close a repair"
+    current = id
+    outcome = ""
+    closing = true
+
+  action finish(fixed: bool)
+    about "Close the repair as fixed or not"
+    FixerApi.finish(current, fixed, outcome)
+    closing = false
+
+  action promote()
+    about "Make another account a fixer"
+    let fixer = FixerApi.promote(newFixer)
+    notice = "{fixer.name} is a fixer from their next sign-in."
+    newFixer = ""
+
+  view
+    heading "Fixer queue"
+    tabs
+      tab "Waiting"
+        for r in waiting
+          RepairCard repair: r
+            slot actions
+              button "Claim", on click claim(r.id), style primary
+        if waiting is empty
+          text "Nothing is waiting. Time for tea."
+      tab "My bench"
+        for r in bench
+          RepairCard repair: r
+            slot actions
+              button "Close", on click close(r.id)
+        if bench is empty
+          text "Your bench is empty."
+      tab "All repairs"
+        table everything, columns ["item", "category", "status", "ownerName", "fixerName"], pageSize 10, search, label "All repairs"
+      tab "Numbers"
+        chart stats, type "donut", label "Repairs by category"
+      tab "Team"
+        field newFixer, label "Email", type "email", placeholder "fixer@example.com"
+        button "Make fixer", on click promote
+        if notice is not empty
+          text notice
+    modal closing, label "Close the repair"
+      field outcome, label "What you did", placeholder "Replaced the switch"
+      row
+        button "Fixed it", on click finish(true), style primary
+        button "Could not fix it", on click finish(false)

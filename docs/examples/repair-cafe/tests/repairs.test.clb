@@ -1,0 +1,81 @@
+test "bringing something in: the AI takes a first look"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  sign in vic
+  let lamp = RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  expect lamp.status is "waiting"
+  expect lamp.ownerName is "Vic"
+  expect lamp.category is "electronics"
+  expect lamp.firstStep is not empty
+
+test "the model rules and the two-repair limit"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  sign in vic
+  expect RepairService.submit("TV", "No picture, only sound") fails with "at least 3 characters"
+  RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  RepairService.submit("Rain jacket", "The zip came off on one side")
+  expect RepairService.submit("Kettle", "It switches off before it boils") fails with "already have 2 repairs"
+
+test "without an AI key, a keyword guess fills in"
+  expect RepairService.guess("Bike", "The chain keeps slipping off").category is "bikes"
+  expect RepairService.guess("Radio", "Crackles, then goes quiet").category is "electronics"
+  expect RepairService.guess("Kitchen chair", "One leg is loose").category is "furniture"
+  expect RepairService.guess("Rain jacket", "The zip came off").category is "textiles"
+  expect RepairService.guess("Teapot", "The lid is chipped").category is "other"
+
+test "visitors only see their own repairs; fixers see all"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  let ana = Accounts.add(Account(email: "ana@example.com", name: "Ana"))
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  sign in vic
+  let lamp = RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  sign in ana
+  expect RepairService.mine().count is 0
+  expect Repairs.all().count is 0
+  expect Repairs.get(lamp.id) fails with "not found"
+  expect Repairs.add(Repair(item: "Chair", problem: "One leg is loose", ownerId: vic.id)) fails with "permission"
+  sign in fran
+  expect FixerService.everything().count is 1
+
+test "claiming and closing a repair"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  let sam = Accounts.add(Account(email: "sam@example.com", name: "Sam", role: "fixer"))
+  sign in vic
+  let lamp = RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  sign in fran
+  expect FixerService.claim(lamp.id).fixerName is "Fran"
+  expect FixerService.claim(lamp.id) fails with "already working"
+  sign in sam
+  expect FixerService.finish(lamp.id, true, "Done") fails with "Only the fixer who claimed"
+  sign in fran
+  expect FixerService.finish(lamp.id, true, "") fails with "Say what you did"
+  expect FixerService.finish(lamp.id, true, "Replaced the switch").status is "fixed"
+  sign in vic
+  expect RepairService.mine().first.outcome is "Replaced the switch"
+
+test "only waiting repairs can be withdrawn, and only by their owner"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  let ana = Accounts.add(Account(email: "ana@example.com", name: "Ana"))
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  sign in vic
+  let lamp = RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  sign in ana
+  expect RepairService.withdraw(lamp.id) fails with "not found"
+  sign in fran
+  FixerService.claim(lamp.id)
+  sign in vic
+  expect RepairService.withdraw(lamp.id) fails with "already working"
+  expect Repairs.remove(lamp.id) fails with "permission"
+  expect Repairs.update(lamp.id, {status: "fixed"}) fails with "permission"
+
+test "the fixer api is for fixers only"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  let visitor = request get "/api/fixers/queue"
+  expect visitor.status is 401
+  sign in vic
+  let notFixer = request get "/api/fixers/queue"
+  expect notFixer.status is 403
+  sign in fran
+  let fixer = request get "/api/fixers/queue"
+  expect fixer.status is 200

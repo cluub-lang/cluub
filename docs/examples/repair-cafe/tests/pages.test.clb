@@ -1,0 +1,44 @@
+test "visitors are sent to sign in"
+  render MyRepairs
+  expect screen has "Welcome to the repair café"
+
+test "bringing something in from the page"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  sign in vic
+  render MyRepairs
+  expect screen has "Hello Vic"
+  click "Bring something in"
+  type "Desk lamp" into "Desk lamp"
+  type "It flickers, then goes dark" into "It flickers"
+  click "Add to the queue"
+  expect screen has "Desk lamp"
+  expect screen has "waiting"
+  click "Details"
+  expect screen has "Looks like electronics"
+  click "Withdraw"
+  expect screen has "You have nothing in the queue"
+
+test "a fixer claims and closes a repair, and the owner sees it"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  sign in vic
+  RepairService.submit("Desk lamp", "It flickers, then goes dark")
+  sign in fran
+  render Queue
+  expect screen has "Desk lamp"
+  click "Claim"
+  expect screen has "Nothing is waiting"
+  click "My bench"
+  click "Close"
+  type "Replaced the switch" into "Replaced"
+  click "Fixed it"
+  expect screen has "Your bench is empty"
+  sign in vic
+  render MyRepairs
+  expect screen has "fixed"
+
+test "visitors cannot open the fixer queue"
+  let vic = Accounts.add(Account(email: "vic@example.com", name: "Vic"))
+  sign in vic
+  render Queue
+  expect screen has "Not allowed"

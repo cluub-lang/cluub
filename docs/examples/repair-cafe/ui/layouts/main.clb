@@ -1,0 +1,9 @@
+layout Main
+  about "The header and footer around every page"
+  view
+    header
+      nav
+        link "Repair café" to "/"
+    slot
+    footer
+      text "Mended things last longer than new ones.", class "small text-muted"

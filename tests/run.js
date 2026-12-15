@@ -152,6 +152,53 @@ if (fs.existsSync(tdir)) {
   }
 }
 
+// Full-stack example: the page's blocks, each under a "### `path.clb`" heading, are exactly the files
+// of docs/examples/repair-cafe, and together they build one project whose tests pass.
+{
+  console.log('\nFull-stack example (docs/guide/full-stack-example.md = docs/examples/repair-cafe)');
+  const page = path.join(ROOT, 'docs/guide/full-stack-example.md');
+  const dir = path.join(ROOT, 'docs/examples/repair-cafe');
+  const fromPage = {};
+  const problems = [];
+  let heading = null;
+  const lines = fs.readFileSync(page, 'utf8').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const h = lines[i].match(/^#{2,4} `([\w/.-]+\.clb)`$/);
+    if (h) { heading = h[1]; continue; }
+    if (lines[i] !== '```cluub') continue;
+    let end = i + 1;
+    while (end < lines.length && lines[end] !== '```') end++;
+    const code = lines.slice(i + 1, end).join('\n') + '\n';
+    if (!heading) problems.push(`line ${i + 1}: a cluub block that is not under a "### \`path.clb\`" heading`);
+    else if (heading in fromPage) problems.push(`line ${i + 1}: a second block for ${heading}`);
+    else fromPage[heading] = code;
+    i = end;
+  }
+  const fromFolder = {};
+  const readDir = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const full = path.join(d, e.name);
+    const rel = path.relative(dir, full).split(path.sep).join('/');
+    if (e.isDirectory()) { if (rel !== 'tests/generated') readDir(full); } else if (e.name.endsWith('.clb')) fromFolder[rel] = fs.readFileSync(full, 'utf8');
+  } };
+  readDir(dir);
+  for (const f of Object.keys(fromFolder)) if (!(f in fromPage)) problems.push(`${f} is in the folder but not on the page`);
+  for (const f of Object.keys(fromPage)) if (!(f in fromFolder)) problems.push(`${f} is on the page but not in the folder`);
+  else if (fromPage[f] !== fromFolder[f]) problems.push(`${f} differs between the page and the folder`);
+  problems.length ? bad('the page shows exactly the files of the example project', problems.join('\n'))
+    : ok(`the page shows exactly the ${Object.keys(fromFolder).length} files of the example project`);
+  let r = compile(fromFolder, { enforceFolders: true });
+  if (!r.ok) bad('example compiles', formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources));
+  else {
+    const typeWarnings = r.diagnostics.filter((d) => ['W110', 'W111'].includes(d.code));
+    typeWarnings.length ? bad('example: no type warnings', formatAll(typeWarnings, r.sources)) : ok(`example compiles with no type warnings (${r.diagnostics.length} suggestions)`);
+    r = compile({ ...fromFolder, ...generateTests(r.decls) }, { enforceFolders: true });
+    const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+    if (!res) bad('example generated tests compile', formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources));
+    else if (res.failed) bad('example tests', res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n'));
+    else ok(`example: ${res.passed} hand-written and generated tests pass`);
+  }
+}
+
 // Reference coverage: every keyword the compiler knows is documented.
 console.log('\nReference coverage');
 {

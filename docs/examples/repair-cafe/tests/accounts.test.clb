@@ -1,0 +1,31 @@
+test "the first account runs the café as a fixer, later ones are visitors"
+  AccountService.register("fran@example.com", "Fran", "solder and tea")
+  expect AccountService.me().role is "fixer"
+  AccountService.register("vic@example.com", "Vic", "my lamp is broken")
+  expect AccountService.me().role is "visitor"
+
+test "emails are unique and passwords are checked"
+  AccountService.register("vic@example.com", "Vic", "my lamp is broken")
+  expect AccountService.register("vic@example.com", "Victor", "another long one") fails with "already exists"
+  expect AccountService.register("new@example.com", "New", "short") fails with "at least 10 characters"
+  expect AccountService.login("vic@example.com", "wrong password") fails with "Wrong email or password"
+  expect AccountService.login("vic@example.com", "my lamp is broken") is "Vic"
+
+test "register, me and logout over HTTP"
+  let registered = request post "/api/account/register" with {email: "vic@example.com", name: "Vic", password: "my lamp is broken"}
+  expect registered.status is 200
+  let me = request get "/api/account/me"
+  expect me.body.name is "Vic"
+  expect me.body.passwordHash is nothing
+  request post "/api/account/logout"
+  let after = request get "/api/account/me"
+  expect after.status is 401
+  let again = request post "/api/account/login" with {email: "vic@example.com", password: "my lamp is broken"}
+  expect again.body is "Vic"
+
+test "fixers can make someone else a fixer"
+  let fran = Accounts.add(Account(email: "fran@example.com", name: "Fran", role: "fixer"))
+  Accounts.add(Account(email: "sam@example.com", name: "Sam"))
+  sign in fran
+  expect FixerApi.promote("sam@example.com").role is "fixer"
+  expect FixerApi.promote("nobody@example.com") fails with "Nobody has registered"

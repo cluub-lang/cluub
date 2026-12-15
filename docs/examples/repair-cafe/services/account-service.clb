@@ -1,0 +1,33 @@
+service AccountService
+  about "Registering, signing in, and who may fix things"
+  uses Accounts
+
+  action register(email: email, name: text, password: text) -> text
+    about "Create an account and sign it in; the very first account runs the café as a fixer"
+    require password.count >= 10, "Use at least 10 characters for the password"
+    let role = "visitor"
+    if Accounts.count() is 0
+      role = "fixer"
+    let account = Accounts.add(Account(email: email, name: name, passwordHash: hashPassword(password), role: role))
+    sign in account
+    return account.name
+
+  action login(email: email, password: text) -> text
+    about "Sign in with email and password"
+    let found = Accounts.where(a => a.email is email).first
+    require found is not nothing and checkPassword(password, found.passwordHash), "Wrong email or password"
+    sign in found
+    return found.name
+
+  action me() -> Profile
+    about "Who is signed in, without the password hash"
+    require user is not nothing, "Please sign in"
+    let account = Accounts.get(user.id)
+    return Profile(name: account.name, email: account.email, role: account.role)
+
+  action promote(email: email) -> Profile
+    about "Make another account a fixer; they get the role at their next sign-in"
+    let account = Accounts.where(a => a.email is email).first
+    require account is not nothing, "Nobody has registered with that email yet"
+    let changed = Accounts.update(account.id, {role: "fixer"})
+    return Profile(name: changed.name, email: changed.email, role: changed.role)

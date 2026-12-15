@@ -11,7 +11,7 @@ Zero dependencies · bring your own AI key · tests that write themselves</p>
   <a href="https://github.com/cluub-lang/cluub/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-009E73" alt="MIT licence"></a>
 </p>
 
-<p align="center"><a href="https://cluub-lang.github.io/">Documentation</a> · <a href="https://cluub-lang.github.io/guide/tour">10-minute tour</a> · <a href="https://cluub-lang.github.io/playground">Playground</a> · <a href="https://www.npmjs.com/package/@cluub-lang/cluub">npm</a> · <a href="https://github.com/cluub-lang/cluub/issues">Issues</a></p>
+<p align="center"><a href="https://cluub-lang.github.io/">Documentation</a> · <a href="https://cluub-lang.github.io/guide/tour">10-minute tour</a> · <a href="https://cluub-lang.github.io/guide/full-stack-example">Full-stack example</a> · <a href="https://cluub-lang.github.io/playground">Playground</a> · <a href="https://www.npmjs.com/package/@cluub-lang/cluub">npm</a> · <a href="https://github.com/cluub-lang/cluub/issues">Issues</a></p>
 
 ---
 
@@ -94,7 +94,7 @@ Or let each user of your app bring theirs: set `aiKeys "user"` and add the built
 | `templates/` | `app`, `ai-chat`, `blank` and `showcase` (a tour of most features) starters |
 | `skills/` | Claude skills copied into every new project (feature, backend, frontend, naming, tests, reviews, fixes, security, accessibility, debugging) |
 | `.claude/`, `CLAUDE.md` | Claude skills and rules for contributing to Cluub itself |
-| `docs/` | the [documentation site](https://cluub-lang.github.io/) (VitePress) with a live playground |
+| `docs/` | the [documentation site](https://cluub-lang.github.io/) (VitePress) with a live playground, and `docs/examples/repair-cafe`, the [full-stack example](https://cluub-lang.github.io/guide/full-stack-example) as a project |
 | `editors/` | TextMate grammar for syntax highlighting, and the VS Code extension (`editors/vscode/`) that runs the language server `cluub lsp` ([Editors](https://cluub-lang.github.io/guide/editors)) |
 | `LANGUAGE.md` | the complete language reference (also what `cluub make` gives the AI) |
 | `tests/` | self-test: templates, examples, every docs sample, regressions (`npm test`) |

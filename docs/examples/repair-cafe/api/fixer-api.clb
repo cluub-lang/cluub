@@ -1,0 +1,24 @@
+api FixerApi at "/api/fixers" for role "fixer"
+  about "The fixers' queue, bench and numbers"
+  uses FixerService, AccountService
+
+  get queue at "/queue"
+    return FixerService.queue()
+
+  get bench at "/bench"
+    return FixerService.bench()
+
+  get everything at "/all"
+    return FixerService.everything()
+
+  get stats at "/stats"
+    return FixerService.stats()
+
+  put claim at "/{id}/claim"
+    return FixerService.claim(id)
+
+  put finish at "/{id}/finish" with fixed: bool, outcome: text
+    return FixerService.finish(id, fixed, outcome)
+
+  post promote at "/promote" with email: email
+    return AccountService.promote(email)

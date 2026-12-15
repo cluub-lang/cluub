@@ -1,0 +1,54 @@
+page MyRepairs at "/" for signed in else go to "/login"
+  about "What I brought in and how it is going"
+  title "My repairs"
+  layout Main
+  uses RepairApi, AccountApi
+  state me = {name: "", role: ""}
+  state repairs = []
+  state adding = false
+  state draft = {item: "", problem: ""}
+
+  when loaded
+    me = AccountApi.me()
+    repairs = RepairApi.mine()
+
+  when "Repairs" changes
+    repairs = RepairApi.mine()
+
+  action open()
+    about "Open the form"
+    adding = true
+
+  action submit()
+    about "Put the item in the queue"
+    RepairApi.submit(draft.item, draft.problem)
+    adding = false
+    draft = {item: "", problem: ""}
+
+  action withdraw(id: text)
+    about "Take an item back before anyone starts"
+    RepairApi.withdraw(id)
+
+  action signOut()
+    about "Sign out"
+    AccountApi.logout()
+    go to "/login"
+
+  view
+    row
+      heading "Hello {me.name}", class "grow"
+      if me.role is "fixer"
+        link "Fixer queue" to "/queue"
+      button "Sign out", on click signOut, style ghost
+    button "Bring something in", on click open, style primary
+    for r in repairs
+      RepairCard repair: r
+        slot actions
+          if r.status is "waiting"
+            button "Withdraw", on click withdraw(r.id), style danger
+    if repairs is empty
+      text "You have nothing in the queue."
+    modal adding, label "Bring something in"
+      field draft.item, label "What is broken?", placeholder "Desk lamp"
+      field draft.problem, label "What happens?", placeholder "It flickers, then goes dark"
+      button "Add to the queue", on click submit, style primary
