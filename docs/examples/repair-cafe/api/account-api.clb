@@ -1,0 +1,15 @@
+api AccountApi at "/api/account"
+  about "Register, sign in, sign out, and who is signed in"
+  uses AccountService
+
+  post register at "/register" with email: email, name: text, password: text
+    return AccountService.register(email, name, password)
+
+  post login at "/login" with email: email, password: text
+    return AccountService.login(email, password)
+
+  post logout at "/logout"
+    sign out
+
+  get me at "/me" for signed in
+    return AccountService.me()

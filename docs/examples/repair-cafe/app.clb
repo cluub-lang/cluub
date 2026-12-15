@@ -1,0 +1,6 @@
+app RepairCafe
+  about "A neighbourhood repair café: people bring broken things, volunteer fixers mend them"
+  port 3000
+  ai "claude"
+  aiLimit "20 per hour"
+  loginLimit "5 per minute"

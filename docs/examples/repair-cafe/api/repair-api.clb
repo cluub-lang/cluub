@@ -1,0 +1,12 @@
+api RepairApi at "/api/repairs" for signed in
+  about "What visitors do with their own repairs"
+  uses RepairService
+
+  get mine at "/mine"
+    return RepairService.mine()
+
+  post submit at "/" with item: text, problem: text
+    return RepairService.submit(item, problem)
+
+  delete withdraw at "/{id}"
+    RepairService.withdraw(id)

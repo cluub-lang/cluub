@@ -1,0 +1,27 @@
+page SignIn at "/login"
+  about "Sign in, or register to bring something in"
+  title "Sign in"
+  layout Main
+  uses AccountApi
+  state email = ""
+  state name = ""
+  state password = ""
+
+  action signIn()
+    about "Sign in and open my repairs"
+    AccountApi.login(email, password)
+    go to "/"
+
+  action register()
+    about "Create an account and open my repairs"
+    AccountApi.register(email, name, password)
+    go to "/"
+
+  view
+    heading "Welcome to the repair café"
+    field email, label "Email", type "email", placeholder "you@example.com"
+    field password, label "Password", type "password", placeholder "At least 10 characters"
+    button "Sign in", on click signIn, style primary
+    subheading "New here?"
+    field name, label "Your name", placeholder "Your name"
+    button "Register", on click register

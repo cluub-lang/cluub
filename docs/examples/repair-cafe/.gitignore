@@ -1,0 +1,6 @@
+dist/
+storage/
+coverage/
+tests/generated/
+.env
+node_modules/

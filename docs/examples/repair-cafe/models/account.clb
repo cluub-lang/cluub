@@ -1,0 +1,12 @@
+model Account
+  about "Someone who uses the café: a visitor or a volunteer fixer"
+  email: email, required
+  name: text, required "Tell us your name", min 2, max 60
+  passwordHash: text
+  role: text = "visitor", one of ["visitor", "fixer"]
+
+model Profile
+  about "What pages may know about the signed-in person: never the password hash"
+  name: text
+  email: email
+  role: text

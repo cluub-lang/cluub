@@ -1,0 +1,52 @@
+service RepairService
+  about "What visitors do: bring things in, follow them, take them back"
+  uses Repairs, Accounts
+
+  action submit(item: text, problem: text) -> Repair
+    about "Bring in a broken thing; the AI takes a first look"
+    require user is not nothing, "Please sign in"
+    let open = Repairs.where(r => r.ownerId is user.id and r.status is one of ["waiting", "fixing"])
+    require open.count < 2, "You already have 2 repairs in the queue. Wait until one is done."
+    let owner = Accounts.get(user.id)
+    # Check the model rules before paying for an AI call.
+    Repair(item: item, problem: problem, ownerId: user.id, ownerName: owner.name)
+    let firstLook = triage(item, problem)
+    return Repairs.add(Repair(item: item, problem: problem, ownerId: user.id, ownerName: owner.name, category: firstLook.category, difficulty: firstLook.difficulty, firstStep: firstLook.firstStep))
+
+  action triage(item: text, problem: text) -> Triage
+    about "Ask the AI for a category, a difficulty and a first step; without an AI key, guess"
+    try
+      return ask ai """
+        A volunteer at a repair café will look at this.
+        Item: {item}
+        Problem: {problem}
+        Give its category, how hard the repair looks, and the first thing to check.
+        """ -> Triage
+    catch failure
+      log "AI triage unavailable, guessing instead: {failure.message}"
+      return guess(item, problem)
+
+  action guess(item: text, problem: text) -> Triage
+    about "A keyword guess, used when no AI is available"
+    let words = "{item} {problem}".lower()
+    let category = "other"
+    if words has "bike" or words has "tyre" or words has "chain"
+      category = "bikes"
+    else if words has "lamp" or words has "radio" or words has "toaster" or words has "cable"
+      category = "electronics"
+    else if words has "chair" or words has "table" or words has "drawer"
+      category = "furniture"
+    else if words has "shirt" or words has "jacket" or words has "zip" or words has "seam"
+      category = "textiles"
+    return Triage(category: category, difficulty: "medium", firstStep: "Ask a fixer to take a look")
+
+  action mine() -> list of Repair
+    about "The signed-in person's own repairs"
+    require user is not nothing, "Please sign in"
+    return Repairs.where(r => r.ownerId is user.id)
+
+  action withdraw(id: text)
+    about "Take back a repair that nobody has started on"
+    let repair = Repairs.get(id)
+    require repair.status is "waiting", "A fixer is already working on this"
+    Repairs.remove(id)

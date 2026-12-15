@@ -1,0 +1,42 @@
+service FixerService
+  about "What volunteer fixers do with the queue"
+  uses Repairs, Accounts
+
+  action queue() -> list of Repair
+    about "Everything waiting for a fixer"
+    return Repairs.where(r => r.status is "waiting")
+
+  action bench() -> list of Repair
+    about "The repairs the signed-in fixer is working on"
+    require user is not nothing, "Please sign in"
+    return Repairs.where(r => r.fixerId is user.id and r.status is "fixing")
+
+  action everything() -> list of Repair
+    about "Every repair the signed-in person may see"
+    return Repairs.all()
+
+  action claim(id: text) -> Repair
+    about "Take a waiting repair to your bench"
+    require user is not nothing, "Please sign in"
+    let repair = Repairs.get(id)
+    require repair.status is "waiting", "Someone is already working on this"
+    let fixer = Accounts.get(user.id)
+    return Repairs.update(id, {status: "fixing", fixerId: user.id, fixerName: fixer.name})
+
+  action finish(id: text, fixed: bool, outcome: text) -> Repair
+    about "Close a repair on your bench, fixed or not"
+    require user is not nothing, "Please sign in"
+    let repair = Repairs.get(id)
+    require repair.status is "fixing", "This repair is not on anyone's bench"
+    if repair.fixerId is not user.id
+      fail "Only the fixer who claimed this repair can close it" status 403
+    require outcome is not empty, "Say what you did, so the owner knows"
+    let status = "unfixable"
+    if fixed
+      status = "fixed"
+    return Repairs.update(id, {status: status, outcome: outcome})
+
+  action stats() -> list of any
+    about "How many repairs of each category, for the chart"
+    let all = Repairs.all()
+    return ["electronics", "textiles", "furniture", "bikes", "other"].map(c => {label: c, value: all.where(r => r.category is c).count})

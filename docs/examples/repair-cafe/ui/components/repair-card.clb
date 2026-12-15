@@ -1,0 +1,20 @@
+component RepairCard
+  about "One repair: what it is, where it stands, and details that open on request"
+  takes repair: Repair
+  state open = false
+  action toggle()
+    open = not open
+  view
+    card
+      row
+        text repair.item, class "bold grow"
+        badge repair.status
+        button "Details", on click toggle, style ghost
+      if open
+        text repair.problem
+        text "Looks like {repair.category} ({repair.difficulty}). First step: {repair.firstStep}", class "text-muted"
+        if repair.fixerName is not empty
+          text "On the bench of {repair.fixerName}"
+        if repair.outcome is not empty
+          text "Outcome: {repair.outcome}"
+      slot actions

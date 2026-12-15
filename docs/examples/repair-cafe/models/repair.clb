@@ -1,0 +1,19 @@
+model Repair
+  about "One broken thing someone brought in"
+  item: text, required "Say what is broken", min 3, max 80
+  problem: text, required "Describe the problem", min 10, max 500
+  ownerId: text
+  ownerName: text
+  status: text = "waiting", one of ["waiting", "fixing", "fixed", "unfixable"]
+  fixerId: text = ""
+  fixerName: text = ""
+  category: text = "other", one of ["electronics", "textiles", "furniture", "bikes", "other"]
+  difficulty: text = "unknown", one of ["easy", "medium", "hard", "unknown"]
+  firstStep: text = ""
+  outcome: text = ""
+
+model Triage
+  about "The AI's first look at a repair"
+  category: text, one of ["electronics", "textiles", "furniture", "bikes", "other"]
+  difficulty: text, one of ["easy", "medium", "hard"]
+  firstStep: text, required, max 200
