@@ -4361,4 +4361,13 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     }
     JSON.stringify(res) === JSON.stringify(want) ? ok('vscode: package.mjs builds a valid .vsix with the manifest and the grammar') : bad('vscode: package.mjs builds a valid .vsix with the manifest and the grammar', `got  ${JSON.stringify(res)}\nwant ${JSON.stringify(want)}`);
   }
+
+  // ---------- bug hunt 2026-12-15: runtime fixes (add cases above this line) ----------
+  // (end of runtime fixes)
+
+  // ---------- bug hunt 2026-12-15: client and CLI fixes (add cases above this line) ----------
+  // (end of client and CLI fixes)
+
+  // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------
+  // (end of compiler fixes)
 }
