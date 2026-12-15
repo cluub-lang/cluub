@@ -1083,7 +1083,6 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     throw new Error(`Unknown dependency ${name}`);
   };
   // Static path segments win over {params}: /todos/stats is matched before /todos/{id}.
-  const score = (p) => p.split('/').map((seg) => (seg.startsWith('{') ? '1' : '0')).join('');
   // An oauth route answers at its path (start) and at path/callback (the provider's reply). SAML: the identity
   // provider POSTs its reply (HTTP-POST binding), and path/metadata describes the app for the identity provider.
   const oauthRoutes = (r, api) => {
@@ -1093,7 +1092,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       ...(r.provider === 'saml' ? [at('metadata', 'GET', `${base}/metadata`)] : [])];
   };
   const routes = prog.apis.flatMap((api) => api.routes.flatMap((r) => r.method !== 'OAUTH' ? [{ ...r, api, re: pathRegex(r.path) }] : oauthRoutes(r, api)))
-    .sort((a, b) => a.path.split('/').length - b.path.split('/').length || score(a.path).localeCompare(score(b.path)));
+    .sort(bySpecificity);
 
   const privateFiles = () => String(prog.app?.settings?.files || '').toLowerCase() === 'private';
   // `cache "30 seconds"` on a get route: answers per address (path and query) and signed-in user, kept
@@ -1260,6 +1259,11 @@ export function errorResponse(e, where, dev, onError) {
   onError?.(e, where);
   return { status: 500, body: { error: { code: 'internal', message: dev ? `Unexpected error in ${where}: ${e.message}${clbLocation(e) ? ` (at ${clbLocation(e)})` : ''}` : 'Something went wrong on the server.' } } };
 }
+
+// Routes and pages are tried most specific first: fewer segments, then fixed segments before `{param}`
+// ones (`/users/new` before `/users/{name}`), then in the order they were declared.
+const pathScore = (p) => p.split('/').map((seg) => (seg.startsWith('{') ? '1' : '0')).join('');
+export function bySpecificity(a, b) { return a.path.split('/').length - b.path.split('/').length || pathScore(a.path).localeCompare(pathScore(b.path)); }
 
 export function pathRegex(path) {
   const src = path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\?\{([A-Za-z_]\w*)\\?\}/g, '(?<$1>[^/]+)');

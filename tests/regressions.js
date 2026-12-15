@@ -4366,6 +4366,42 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
   // (end of runtime fixes)
 
   // ---------- bug hunt 2026-12-15: client and CLI fixes (add cases above this line) ----------
+  // A <select> created by one render (here: inside a tab the user opens) showed its first option, not the
+  // state: its value was set before its <option>s existed, which browsers ignore (as this small document does).
+  {
+    const { createFrontend, makeR, instantiate, h } = await import('../runtime/client.js');
+    const node = (tag) => {
+      const el = { tagName: tag.toUpperCase(), namespaceURI: 'http://www.w3.org/1999/xhtml', childNodes: [], attrs: {}, own: '',
+        appendChild(c) { this.childNodes.push(c); return c; }, removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); },
+        replaceChild(n, o) { this.childNodes[this.childNodes.indexOf(o)] = n; }, setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; },
+        querySelector() { return null; }, focus() {} };
+      Object.defineProperty(el, 'value', tag === 'select'
+        ? { get() { const o = this.childNodes.filter((c) => c.tagName === 'OPTION'); return (o.find((c) => c.selected) || o[0])?.value ?? ''; }, set(v) { for (const c of this.childNodes) if (c.tagName === 'OPTION') c.selected = c.value === String(v); } }
+        : { get() { return this.own; }, set(v) { this.own = String(v); } });
+      return el;
+    };
+    const doc = { createElement: node, createElementNS: (ns, t) => node(t), createTextNode: (t) => ({ nodeValue: t }), documentElement: { dataset: {} } };
+    const r = compile({ 'main.clb': 'page P at "/"\n  state priority = "high"\n  view\n    text "State: {priority}"\n    tabs\n      tab "One"\n        text "one"\n      tab "Two"\n        select priority, options ["low", "normal", "high"]\n' });
+    const root = node('div');
+    const fe = createFrontend(instantiate(r.client, makeR({ h })), { root, doc, request: async () => ({ status: 200, body: null }), onNavigate: () => {} });
+    fe.start('/'); await fe.settle();
+    const all = (n, out = []) => { if (n.tagName) { out.push(n); n.childNodes.forEach((c) => all(c, out)); } return out; };
+    all(root).find((n) => n.tagName === 'BUTTON' && n.childNodes.some((c) => c.nodeValue === 'Two'))?.onclick({ preventDefault() {} });
+    await fe.settle();
+    const got = all(root).find((n) => n.tagName === 'SELECT')?.value;
+    got === 'high' ? ok('a <select> made by one render shows the state value, not its first option') : bad('a <select> made by one render shows the state value, not its first option', `got ${got}`);
+  }
+  // Pages: path values are decoded (an address typed, reloaded or reached by Back showed "Ann%20Lee"), and
+  // the most specific page wins (/users/new opened the /users/{name} page when that was declared first).
+  {
+    const { createFrontend, makeR, instantiate, h, textOf } = await import('../runtime/client.js');
+    const r = compile({ 'ui/pages/user.clb': 'page User at "/users/{name}"\n  view\n    text "Name: [{name}]"\n', 'ui/pages/zz-new-user.clb': 'page NewUser at "/users/new"\n  view\n    text "New user form"\n', 'app.clb': 'app Demo\n' }, { enforceFolders: true });
+    const fe = createFrontend(instantiate(r.client, makeR({ h })), { headless: true, request: async () => ({ status: 200, body: null }) });
+    const at = async (to) => { fe.go(to); await fe.settle(); return textOf(fe.tree); };
+    const got = [await at('/users/Jos%C3%A9%20M'), await at('/users/Ann Lee'), await at('/users/100%'), await at('/users/new')];
+    const want = ['Name: [José M]', 'Name: [Ann Lee]', 'Name: [100%]', 'New user form'];
+    JSON.stringify(got) === JSON.stringify(want) ? ok('pages: path values are decoded; /users/new wins over /users/{name}') : bad('pages: path values are decoded; /users/new wins over /users/{name}', JSON.stringify(got));
+  }
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------

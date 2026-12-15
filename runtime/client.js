@@ -1,6 +1,6 @@
 // Cluub UI runtime: a ~250 line virtual DOM, router, typed api client and
 // global error handling. Runs in the browser, or headless for tests.
-import { makeR, instantiate, pathRegex, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation, UPLOAD_PATH } from './core.js';
+import { makeR, instantiate, pathRegex, bySpecificity, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation, UPLOAD_PATH } from './core.js';
 
 // ---------- the end user's own AI key ----------
 // Kept only in this browser: sessionStorage by default (gone when the tab closes),
@@ -71,6 +71,7 @@ function create(doc, v, svg = false) {
   const el = inSvg ? doc.createElementNS(SVG_NS, v.tag) : doc.createElement(v.tag);
   setProps(el, {}, v.props);
   for (const c of v.children) el.appendChild(create(doc, c, inSvg));
+  selectValue(el, v.props);
   return el;
 }
 function patchChildren(doc, el, oldK, newK) {
@@ -87,6 +88,12 @@ function patchNode(doc, parent, dom, o, v) {
   if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { parent.replaceChild(create(doc, v, parent.namespaceURI === SVG_NS), dom); return; }
   setProps(dom, o.props, v.props);
   patchChildren(doc, dom, o.children, v.children);
+  selectValue(dom, v.props);
+}
+// A <select> can only show a value once its <option>s are there: set it again after the children.
+function selectValue(el, props) {
+  if (el.tagName !== 'SELECT' || props.value === undefined || props.value === null) return;
+  if (el.value !== String(props.value)) el.value = props.value;
 }
 
 export function textOf(nodes) {
@@ -383,12 +390,15 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
   buildApi();
 
-  let matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
+  const matchersOf = (pages) => pages.map((p) => ({ p, path: p.path.replace(/\/$/, '') || '/' })).sort(bySpecificity).map(({ p, path }) => ({ p, re: pathRegex(path) }));
+  let matchers = matchersOf(prog.pages);
+  // Path values arrive encoded in the address (/users/Ann%20Lee): pages get them decoded, as the server does.
+  const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
   function match(to) {
     const clean = to.split('?')[0].replace(/\/+$/, '') || '/';
     // The query string (?page=2&q=tea) is readable in the page as `query`.
     const query = Object.fromEntries(new URLSearchParams(to.split('?')[1] || ''));
-    for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: { ...(m.groups || {}) }, query }; }
+    for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decode(v)])), query }; }
     return null;
   }
 
@@ -649,7 +659,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     replace(next) {
       prog = next;
       buildApi();
-      matchers = prog.pages.map((p) => ({ p, re: pathRegex(p.path.replace(/\/$/, '') || '/') }));
+      matchers = matchersOf(prog.pages);
       byName = Object.fromEntries(prog.pages.map((p) => [p.name, p]));
       const reopen = (kept) => { go(path, true); return kept; };
       if (!page?.def) return reopen(true); // not found, blocked or still checking: nothing to keep
