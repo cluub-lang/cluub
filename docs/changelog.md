@@ -11,8 +11,28 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - The VS Code extension restarts the language server when it crashes (5 times in 3 minutes at most, then it says so), restarts it when a `cluub.server` setting or the workspace folders change, and falls back to a global `cluub` before `npx --no-install cluub`. Its client code is now tested in `npm test` (`tests/vscode.js`, with a fake `vscode` module and a real `cluub lsp`). Extension version 0.1.1.
 - The VS Code extension has the Cluub logo as its icon (Extensions view and Marketplace) and as the file icon of `.clb` files.
 
+### Changed
+
+- `cluub --help`/`-h` and `cluub --version`/`-v` work; `cluub <command> --help` prints that command's options.
+- Unknown command-line options, and a `--port` that is not a port number, are errors (exit 1) instead of being ignored or swallowing the next word.
+- `cluub new` accepts `-t` for `--template`, like `npm create cluub`.
+- In tests, `type "..." into "..."` also finds an input by its label (and `aria-label`) when no placeholder matches, so the inputs of `fields draft, type Model` can be filled.
+
 ### Fixed
 
+- A `<select>` created in a single render (inside a tab, menu or other kit element) shows the state value instead of its first option.
+- Page path parameters are decoded (`/users/Ann%20Lee` gives `Ann Lee`), also after a reload or Back/Forward.
+- The most specific page wins: `/users/new` opens before `/users/{name}`, whatever the declaration order.
+- Component and kit state in a `for` loop follows the item's `id` (store items always have one), so removing an item no longer moves its state to the next one.
+- `cluub build --docker`: the app in `docker-compose.yml` connects to the compose `db` service with its credentials, instead of the development `DATABASE_URL` from `.env` (override with `DOCKER_DATABASE_URL`). `db.compose.yml` is a Compose project of its own (`<name>-dev-db`), so its volume no longer collides with the one from `cluub build --docker`.
+- `cluub ci --gitlab` with a Dockerfile writes a valid `.gitlab-ci.yml` (the image job is `docker-image`; `image` is a reserved GitLab keyword).
+- After a redeploy, browsers pick up the new client at once: static files are served `no-cache` with an ETag (304 while unchanged). A missing `/_cluub/` file or asset answers 404 instead of `index.html`.
+- `cluub fix`, `cluub dev --fix` and `cluub fmt` keep `\r\n` line endings, and `cluub fmt --check` accepts a formatted CRLF file.
+- `cluub fix --help`, `cluub build --help` and `cluub test --help` only print help (they used to run the command).
+- `cluub test --mutate <filter>` honours the filter.
+- `cluub errors <unknown code>` exits 1; `cluub explain --out dir/file.md` creates the folder; `cluub new <existing file>` gives a clear error; option errors have no colour codes without a terminal.
+- `npm create cluub` without a terminal exits 1 on an invalid name instead of creating `my-cluub-app`, and exits 1 on an unknown option or an option without its value.
+- `field x, type "multiline", placeholder "..."` shows its placeholder.
 - `cluub dev`: fixing a save that had errors reloaded the page and lost its state; it is now a hot update (a `.env` or CSS change made while the project didn't compile is applied too).
 - `cluub dev`: a backend edit restarted the server with a new temporary session secret, signing everyone out; the secret now lasts as long as `cluub dev` runs.
 - `cluub dev`: a page loaded while a rebuild was running never caught up with that build; each page now tells the dev server which build it runs.
