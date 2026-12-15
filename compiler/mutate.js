@@ -95,7 +95,7 @@ export async function runMutation({ files, runTests, limit = Infinity, onMutant 
   if (!base.ok) throw new Error('The project does not compile, so it cannot be mutated.');
   const baseRun = await runTests({ serverCode: base.server, clientCode: base.client, ...testOptions });
   if (baseRun.failed) throw new Error(`${baseRun.failed} test${baseRun.failed === 1 ? '' : 's'} already fail without any change; fix ${baseRun.failed === 1 ? 'it' : 'them'} first.`);
-  if (!baseRun.passed) throw new Error('There are no tests to run against the mutants.');
+  if (!baseRun.passed) throw new Error(testOptions.filter ? `No test name contains "${testOptions.filter}".` : 'There are no tests to run against the mutants.');
   let all = findMutants(files, base.decls);
   if (all.length > limit) { const step = all.length / limit; all = Array.from({ length: limit }, (_, i) => all[Math.floor(i * step)]); }
   const results = [];

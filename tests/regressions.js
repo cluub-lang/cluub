@@ -4402,6 +4402,83 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     const want = ['Name: [José M]', 'Name: [Ann Lee]', 'Name: [100%]', 'New user form'];
     JSON.stringify(got) === JSON.stringify(want) ? ok('pages: path values are decoded; /users/new wins over /users/{name}') : bad('pages: path values are decoded; /users/new wins over /users/{name}', JSON.stringify(got));
   }
+  // CLI options: --help/-h/--version/-v work on their own; `<command> --help` only prints help (`cluub fix --help`
+  // applied fixes); an unknown option is an error (it swallowed the next word: `test --verbose todo` ran every
+  // test); `--port abc` is an error; `cluub new -t` picks the template like `npm create cluub -t`.
+  {
+    const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-flags-'));
+    const res = {};
+    try {
+      // No NO_COLOR and no terminal: messages have no colour codes either.
+      const run = (cwd, ...a) => cp.spawnSync(process.execPath, [cli, ...a], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '' } });
+      res.top = ['--help', '-h', '--version', '-v'].map((a) => { const r = run(dir, a); return r.status === 0 && /cluub|Cluub/.test(r.stdout); });
+      res.newT = run(dir, 'new', 'p', '-t', 'blank').status === 0 && !fsm.existsSync(pathm.join(dir, 'p', 'models', 'todo.clb'));
+      const p = pathm.join(dir, 'p'), app = pathm.join(p, 'app.clb');
+      fsm.writeFileSync(app, 'app P\n  prot 3000\n');
+      const h = run(p, 'fix', '--help');
+      res.fixHelp = h.status === 0 && h.stdout.includes('cluub fix') && fsm.readFileSync(app, 'utf8').includes('prot');
+      const u = run(p, 'test', '--verbose', 'x');
+      res.unknown = u.status === 1 && u.stderr.includes('Unknown option --verbose');
+      res.port = run(p, 'start', '--port', 'abc').status === 1;
+      const v = run(p, 'build', '--out');
+      res.needsValue = v.status === 1 && v.stderr.includes('--out needs a value') && !v.stderr.includes('\x1b[');
+      fsm.writeFileSync(app, 'app P\n');
+      const mu = run(p, 'test', '--mutate', 'no-such-test');
+      res.mutateFilter = mu.status === 1 && mu.stderr.includes('No test name contains "no-such-test"');
+      // Exit codes and clear errors.
+      res.errors = [run(p, 'errors', 'E999').status, run(p, 'errors', 'E001').status];
+      res.explainOut = run(p, 'explain', '--out', 'docs/new/x.md').status === 0 && fsm.existsSync(pathm.join(p, 'docs', 'new', 'x.md'));
+      res.explainFor = run(p, 'explain', '--for', 'xyz').status === 1;
+      fsm.writeFileSync(pathm.join(dir, 'afile'), 'x');
+      const f = run(dir, 'new', 'afile');
+      res.newFile = f.status === 1 && f.stderr.includes('is a file') && !f.stderr.includes('ENOTDIR');
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { top: [true, true, true, true], newT: true, fixHelp: true, unknown: true, port: true, needsValue: true, mutateFilter: true, errors: [1, 0], explainOut: true, explainFor: true, newFile: true };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('cli: --help/--version, `<command> --help` does nothing else, unknown options and bad values are errors') : bad('cli: --help/--version, `<command> --help` does nothing else, unknown options and bad values are errors', JSON.stringify(res));
+  }
+  // `cluub fix` and `cluub fmt` keep \r\n line endings: fix turned a CRLF file into LF, and `fmt --check`
+  // failed on every CRLF file (a Windows checkout with autocrlf always failed CI).
+  {
+    const cli = new URL('../cli/cluub.js', import.meta.url).pathname;
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-crlf-'));
+    const res = {};
+    try {
+      const run = (...a) => cp.spawnSync(process.execPath, [cli, ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+      const app = pathm.join(dir, 'app.clb');
+      fsm.writeFileSync(app, 'app Crlf\r\n  port 3000\r\n');
+      res.check = run('fmt', '--check').status;
+      fsm.writeFileSync(app, 'app Crlf\r\n  port   3000\r\n\r\n\r\n');
+      res.fmt = [run('fmt').status, fsm.readFileSync(app, 'utf8')];
+      fsm.writeFileSync(app, 'app Crlf\r\n  prot 3000\r\n');
+      res.fix = [run('fix').status, fsm.readFileSync(app, 'utf8')];
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { check: 0, fmt: [0, 'app Crlf\r\n  port 3000\r\n'], fix: [0, 'app Crlf\r\n  port 3000\r\n'] };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('cluub fix and cluub fmt keep CRLF line endings; fmt --check passes a formatted CRLF file') : bad('cluub fix and cluub fmt keep CRLF line endings; fmt --check passes a formatted CRLF file', JSON.stringify(res));
+  }
+  // npm create cluub without a terminal: an invalid name, an unknown option or an option without its value
+  // stops with exit 1 (it created "my-cluub-app", or the app template, and exited 0).
+  {
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-create2-'));
+    const res = {};
+    try {
+      const root = pathm.resolve(new URL('..', import.meta.url).pathname);
+      fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
+      fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+      fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
+      const run = (...a) => { const r = cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' }); return [r.status, r.stderr.split('\n').find((l) => l.includes('✗')) ? 'error' : 'none']; };
+      res.badName = run('My App', '--template', 'blank');
+      res.dotName = run('my.app');
+      res.typo = run('a1', '--tmplate', 'blank');
+      res.noValue = run('a2', '--template');
+      res.shortNoValue = run('a3', '-t');
+      res.made = fsm.readdirSync(dir).filter((f) => !['create.mjs', 'node_modules'].includes(f));
+      res.noName = run('--template', 'blank');
+      res.defaultMade = fsm.existsSync(pathm.join(dir, 'my-cluub-app'));
+    } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { badName: [1, 'error'], dotName: [1, 'error'], typo: [1, 'error'], noValue: [1, 'error'], shortNoValue: [1, 'error'], made: [], noName: [0, 'none'], defaultMade: true };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('npm create cluub: invalid names, unknown options and missing values stop with exit 1') : bad('npm create cluub: invalid names, unknown options and missing values stop with exit 1', JSON.stringify(res));
+  }
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------

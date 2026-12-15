@@ -77,6 +77,7 @@ export function createProject(name, { template = 'app', cwd = process.cwd(), dat
   const src = path.join(HOME, 'templates', template);
   if (!TEMPLATES[template] || !fs.existsSync(src)) throw new Error(`Unknown template "${template}". Available: ${Object.keys(TEMPLATES).join(', ')}.`);
   const dest = path.resolve(cwd, name);
+  if (fs.existsSync(dest) && !fs.statSync(dest).isDirectory()) throw new Error(`"${name}" already exists and is a file, not a folder. Choose another name.`);
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`The folder "${name}" already exists and is not empty.`);
   // my-app -> MyApp, my--app- -> MyApp, 2fa-app -> App2faApp: always a valid PascalCase app name.
   let appName = name.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join('');
