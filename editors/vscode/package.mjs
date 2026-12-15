@@ -1,6 +1,6 @@
 // Builds the VS Code extension package (.vsix) with Node built-ins only (no vsce).
 // A .vsix is a zip with extension.vsixmanifest, [Content_Types].xml and the extension under extension/.
-//   node editors/vscode/package.mjs [--out path/to/cluub.vsix]
+//   node editors/vscode/package.mjs [--out path/to/cluub.vsix | --out=path/to/cluub.vsix]
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -97,6 +97,22 @@ export function vsixEntries() {
   ];
 }
 
+// `--out path` or `--out=path`; anything else is refused (a typo must not write the file somewhere else).
+export function outArg(argv) {
+  let out;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--out' || a === '-o') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('-')) throw new Error(`${a} needs a file name: --out path/to/cluub.vsix`);
+      out = argv[++i];
+    } else if (a.startsWith('--out=')) {
+      out = a.slice(6);
+      if (!out) throw new Error('--out= needs a file name: --out=path/to/cluub.vsix');
+    } else throw new Error(`Unknown option ${a}. Usage: node editors/vscode/package.mjs [--out path/to/cluub.vsix]`);
+  }
+  return out;
+}
+
 export function pack(out) {
   const pkg = JSON.parse(fs.readFileSync(path.join(HERE, 'package.json'), 'utf8'));
   out = path.resolve(out || path.join(HERE, `${pkg.name}-${pkg.version}.vsix`));
@@ -106,7 +122,7 @@ export function pack(out) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const i = process.argv.indexOf('--out');
-  const out = pack(i > 0 ? process.argv[i + 1] : undefined);
+  let out;
+  try { out = pack(outArg(process.argv.slice(2))); } catch (e) { console.error(e.message); process.exit(1); }
   console.log(`Wrote ${path.relative(process.cwd(), out) || out}`);
 }

@@ -192,6 +192,14 @@ export function startServer({ input = process.stdin, output = process.stdout, on
       published.set(uri, list.length);
       notify('textDocument/publishDiagnostics', { uri, diagnostics: list });
     }
+    // Files of this project that are gone (deleted or renamed on disk): clear what was shown for them.
+    const live = new Set([...byFile.keys()].map((f) => uriOf(proj, f)));
+    for (const [uri, n] of published) {
+      const f = toPath(uri);
+      if (!f || live.has(uri) || !f.startsWith(proj.root + path.sep) || findRoot(f) !== proj.root) continue;
+      published.delete(uri);
+      if (n) notify('textDocument/publishDiagnostics', { uri, diagnostics: [] });
+    }
   }
   function schedule(file, wait = 200) {
     const key = findRoot(file) || file;
@@ -349,7 +357,14 @@ export function startServer({ input = process.stdin, output = process.stdout, on
       docs.delete(f); generation++;
       if (!findRoot(f)) { published.delete(td.uri); notify('textDocument/publishDiagnostics', { uri: td.uri, diagnostics: [] }); } else schedule(f);
     },
-    'workspace/didChangeWatchedFiles'() { generation++; for (const [f] of docs) schedule(f); },
+    'workspace/didChangeWatchedFiles'({ changes = [] } = {}) {
+      generation++;
+      // Recheck the projects of the open files and of the files that changed (a deleted file's
+      // diagnostics are cleared, another file that used it shows the new errors).
+      const files = [...docs.keys(), ...changes.map((c) => toPath(c.uri || '')).filter((f) => f && f.endsWith('.clb') && findRoot(f))];
+      const done = new Set();
+      for (const f of files) { const key = findRoot(f) || f; if (!done.has(key)) { done.add(key); schedule(f); } }
+    },
     'textDocument/completion'(params) {
       const a = target(params); if (!a) return null;
       const lt = lineOf(a.text, params.position.line).slice(0, params.position.character);

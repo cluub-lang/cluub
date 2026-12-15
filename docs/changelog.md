@@ -4,6 +4,20 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `cluub dev`: a save with errors shows them in a panel at the bottom of open pages, which keep running the last build that compiled.
+- The VS Code extension restarts the language server when it crashes (5 times in 3 minutes at most, then it says so), restarts it when a `cluub.server` setting or the workspace folders change, and falls back to a global `cluub` before `npx --no-install cluub`. Its client code is now tested in `npm test` (`tests/vscode.js`, with a fake `vscode` module and a real `cluub lsp`). Extension version 0.1.1.
+
+### Fixed
+
+- `cluub dev`: fixing a save that had errors reloaded the page and lost its state; it is now a hot update (a `.env` or CSS change made while the project didn't compile is applied too).
+- `cluub dev`: a backend edit restarted the server with a new temporary session secret, signing everyone out; the secret now lasts as long as `cluub dev` runs.
+- `cluub dev`: a page loaded while a rebuild was running never caught up with that build; each page now tells the dev server which build it runs.
+- VS Code extension: documents were sent to the server before `initialize` returned (and opened twice); the server was not restarted after a crash; diagnostics from a stopped server could show after a restart; files created or deleted outside the editor were not reported to the server.
+- `cluub lsp`: the errors of a file deleted or renamed on disk stayed in the editor; a file changed on disk now rechecks its project even when none of its files is open.
+- `node editors/vscode/package.mjs --out=path` ignored the path, and unknown options were ignored; both now work as documented.
+
 ## [0.1.0-beta.6] - 2026-12-14
 
 Store permissions, a static type checker with inference, a language server and VS Code extension, hot updates that keep page state, workers with shared limits, background jobs, schedules and route caching, and test tooling (fuzzer, conformance suite, coverage, mutation testing).

@@ -256,6 +256,7 @@ export function loadServerProgram(dist, R) {
 
 // worker: this process is one of `cluub start --workers N` (see runServer): rate limits and live updates go
 // through the primary process. leader: this process runs the schedules and the upload clean-up (one per app).
+let devSecret = null, devSecretShown = false; // the temporary session secret of `cluub dev` (see below)
 export async function startServer({ root, dist, port, dev = false, quiet = false, buildId = String(Date.now()), worker = false, leader = true, reload = null }) {
   const env = loadEnv(root);
   const settings = {};
@@ -278,8 +279,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const usesAuth = privateFiles || usesOAuth || prog.apis.some((a) => a.guard || a.routes.some((r) => r.guard)) || /R\.(signIn|makeToken|checkToken)\b/.test(serverCode);
   if (usesAuth && !R.authSecret) {
     if (!dev) throw new Error('This app signs users in, so it needs a secret for sessions. Set CLUUB_SECRET (at least 32 random characters) in the environment or .env, for example with: node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"');
-    R.authSecret = crypto.randomUUID() + crypto.randomUUID();
-    if (!quiet) console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when the server restarts.${c('0')}`);
+    // One temporary secret per process: `cluub dev` restarts the server after a backend edit, and the
+    // visitors signed in at that moment stay signed in (a new secret would sign everyone out).
+    R.authSecret = devSecret ||= crypto.randomUUID() + crypto.randomUUID();
+    if (!quiet && !devSecretShown) { devSecretShown = true; console.log(`${c('33')}! No CLUUB_SECRET set: using a temporary one, so sign-ins end when you stop the dev server.${c('0')}`); }
   } else if (usesAuth && R.authSecret.length < 32) throw new Error('CLUUB_SECRET is too short. Use at least 32 random characters.');
   // With workers, the counters live in the primary process, so a visitor's limit holds whichever worker answers.
   const requestLimits = worker ? ipcLimiter() : createLimiter();
@@ -569,7 +572,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       // `cluub dev` passes its reload hub, which outlives server restarts: it tells a browser that
       // reconnects (Last-Event-ID: the build it runs) how to catch up, by a hot update or a reload.
-      if (reload) { reload.connect(res, req.headers['last-event-id'] || null); req.on('close', () => reload.disconnect(res)); return; }
+      // A page's first connection says its build with ?since= (EventSource sends Last-Event-ID only on reconnects).
+      if (reload) { reload.connect(res, req.headers['last-event-id'] || url.searchParams.get('since') || null); req.on('close', () => reload.disconnect(res)); return; }
       // Each build has an id; a browser that reconnects and sees a new id reloads.
       res.write(`data: ${buildId}\n\n`);
       reloadClients.add(res);

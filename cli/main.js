@@ -130,7 +130,7 @@ function compileProject(root, opts = {}) {
   return compile(sources, { enforceFolders: true });
 }
 
-function writeDist(root, result, { dev = false } = {}) {
+function writeDist(root, result, { dev = false, build = null } = {}) {
   const dist = path.join(root, 'dist');
   const pub = path.join(dist, 'public');
   fs.rmSync(dist, { recursive: true, force: true });
@@ -239,10 +239,23 @@ const live = (cb) => {
 const fe = bootClient(program, { root: document.getElementById('app'), request, live, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Hot updates: the dev server reports each new build. A build it can apply in place comes with the new
 // client program: it is swapped in and the open page keeps its state; anything else reloads the page.
-let build = null;
-new EventSource('/_cluub/reload').onmessage = async (e) => {
+// The page knows the build it was made from, so a page loaded during a rebuild still hears that it is behind.
+let build = ${JSON.stringify(String(build))};
+let overlay = null;
+const showErrors = (text) => {
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.setAttribute('role', 'alert');
+    overlay.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:50vh;overflow:auto;margin:0;padding:12px 16px;background:#1d1d1f;color:#fff;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;z-index:2147483647;box-shadow:0 -2px 12px rgba(0,0,0,.35)';
+    document.body.appendChild(overlay);
+  }
+  overlay.textContent = 'Cluub: the last save has errors; the page keeps running the build before it.\\n\\n' + text;
+};
+const hideErrors = () => { overlay?.remove(); overlay = null; };
+new EventSource('/_cluub/reload?since=' + encodeURIComponent(build)).onmessage = async (e) => {
   let m; try { m = JSON.parse(e.data); } catch { m = { build: e.data }; }
-  if (build === null || m.build === build) { build = m.build; return; }
+  if (m.error) showErrors(m.error); else hideErrors();
+  if (m.build === build) return;
   build = m.build;
   if (!m.module) { location.reload(); return; }
   try {
@@ -347,19 +360,27 @@ function reloadHub() {
   let current = null;
   const since = new Map(); // build id → 'client' | 'server' | 'reload': what changed since that build
   const rank = { client: 1, server: 2, reload: 3 };
+  let error = null; // the errors of the last save, while it doesn't compile
   const message = (from) => {
     const kind = from === current ? null : since.get(from);
     const m = { build: current };
     if (kind && kind !== 'reload') Object.assign(m, { kind, module: `/_cluub/app.client.js?v=${current}` });
+    if (error) m.error = error;
     return `retry: 300\nid: ${current}\ndata: ${JSON.stringify(m)}\n\n`;
   };
   return {
+    get current() { return current; },
     connect(res, from) { clients.add(res); res.write(message(from ?? current)); },
     disconnect(res) { clients.delete(res); },
+    // A save that doesn't compile: open pages show the errors (and keep running the last build).
+    error(text) { error = text; for (const res of clients) res.write(message(current)); },
     publish(build, kind) {
       const prev = current;
+      const hadError = error !== null;
+      error = null;
       current = build;
-      if (prev === null || kind === 'start') return;
+      // The first build, or a save that compiles to the same output: only clear the errors shown.
+      if (prev === null || kind === 'start' || kind === 'none') { if (hadError) for (const res of clients) res.write(message(current)); return; }
       for (const [id, k] of since) since.set(id, rank[k] >= rank[kind] ? k : kind);
       since.set(prev, kind);
       while (since.size > 100) since.delete(since.keys().next().value);
@@ -381,29 +402,37 @@ async function dev() {
   const compiler = createCompiler({ enforceFolders: true });
   const hub = reloadHub();
   let last = null; // the last build that compiled
-  let failed = false; // a build failed since then
-  const touched = new Set(); // changed files that aren't .clb (theme.css, .env)
+  const touched = new Set(); // changed files that aren't .clb (theme.css, .env) since the last build that compiled
+  let seq = 0;
   const rebuild = async (first) => {
     const started = performance.now();
     const fixed = flags.fix ? applyFixes(root, { selfWrites }) : [];
     const r = compiler.update(readSources(root));
-    const others = [...touched]; touched.clear();
     console.clear?.();
     for (const a of fixed) console.log(`${green('✓ fixed')} ${a.file}:${a.line} ${dim(a.code)} ${a.title}`);
     const ok = report(r);
-    if (!ok) { failed = true; console.log(dim('Waiting for you to fix the errors above…')); return; }
+    if (!ok) {
+      // Open pages keep running the last good build and show the errors. `touched` is kept, so a
+      // .env or theme.css change made meanwhile still counts once the project compiles again.
+      hub.error(formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources, false));
+      console.log(dim('Waiting for you to fix the errors above…'));
+      return;
+    }
+    const others = [...touched]; touched.clear();
     if (!port) port = process.env.PORT ? Number(process.env.PORT) : undefined; // undefined: the app's port, else 3000
-    // What changed decides how open browsers catch up: the server restarts only when its program (or .env)
+    // What changed since the last build that compiled (the one open pages run, also after a save with
+    // errors) decides how open browsers catch up: the server restarts only when its program (or .env)
     // changed; the browsers get the new client program and keep their page state.
-    const kind = !srv ? 'start' : failed ? 'reload' : devChange(last, r, others);
-    failed = false; last = r;
-    writeDist(root, r, { dev: true });
+    const kind = !srv ? 'start' : devChange(last, r, others);
+    last = r;
+    const build = kind === 'none' ? hub.current : `${Date.now()}-${++seq}`;
+    writeDist(root, r, { dev: true, build });
     if (kind !== 'client' && kind !== 'none') {
       if (srv) await srv.close();
       srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, reload: hub });
       port = srv.port;
     }
-    if (kind !== 'none') hub.publish(String(Date.now()), kind);
+    hub.publish(build, kind);
     const ms = Math.round(performance.now() - started);
     const how = { start: '', client: ' · hot update, page state kept', server: ' · server restarted, page state kept', reload: ' · browsers reload', none: ' · nothing to update' }[kind];
     console.log(`${green('✓')} ${first ? 'Started' : 'Rebuilt'} in ${ms}ms ${dim(`(compiled in ${r.ms}ms, parsed ${r.parsed.length} of ${Object.keys(r.sources).length} files${how})`)}\n  ${dim(summary(r))}\n  ${cyan(`http://localhost:${port}`)}  ${dim('· watching for changes · Ctrl+C to stop')}${debugNote ? `\n${debugNote}` : ''}`);

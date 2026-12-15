@@ -17,8 +17,8 @@ The extension is in [`editors/vscode/`](https://github.com/cluub-lang/cluub/tree
 
 ```bash
 git clone https://github.com/cluub-lang/cluub.git
-node cluub/editors/vscode/package.mjs          # writes cluub/editors/vscode/cluub-0.1.0.vsix
-code --install-extension cluub/editors/vscode/cluub-0.1.0.vsix
+node cluub/editors/vscode/package.mjs          # writes cluub/editors/vscode/cluub-0.1.1.vsix
+code --install-extension cluub/editors/vscode/cluub-0.1.1.vsix
 ```
 
 (Or in VS Code: **Extensions** → **…** → **Install from VSIX…**.) Open a Cluub project and edit a `.clb` file: the **Cluub** output panel shows the server starting.

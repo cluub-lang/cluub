@@ -193,6 +193,12 @@ console.log('\nClaude skills');
 console.log('\nRegressions');
 await runRegressions(ok, bad);
 
+console.log('\nVS Code extension (editors/vscode/extension.js with a fake vscode module and a real cluub lsp)');
+{
+  const { runVscodeTests } = await import('./vscode.js');
+  await runVscodeTests(ok, bad);
+}
+
 console.log('\nConformance suite (tests/conformance)');
 {
   const { runConformance } = await import('./conformance.js');

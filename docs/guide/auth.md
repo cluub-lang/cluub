@@ -62,7 +62,7 @@ Return only what pages need: here the email, never the stored hash.
 
 * After `sign in`, the response sets a `cluub_session` cookie: `HttpOnly` (scripts can't read it), `SameSite=Lax` (not sent on cross-site posts), `Secure` behind HTTPS, valid for 7 days. Pages need no code: the browser sends it with every api call.
 * The cookie holds the user's `id` and `role` and an HMAC-SHA256 signature made with **`CLUUB_SECRET`**. A changed cookie is rejected as not signed in.
-* Set `CLUUB_SECRET` to at least 32 random characters in `.env` or the environment. `cluub start` refuses to start an app that signs users in without it; `cluub dev` makes up a temporary one (sign-ins end on restart).
+* Set `CLUUB_SECRET` to at least 32 random characters in `.env` or the environment. `cluub start` refuses to start an app that signs users in without it; `cluub dev` makes up a temporary one, kept while `cluub dev` runs (also across the server restarts after a backend edit), so sign-ins end when you stop it.
 
 ```bash
 node -e "console.log(crypto.randomBytes(32).toString('hex'))"

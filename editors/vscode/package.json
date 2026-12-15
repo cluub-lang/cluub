@@ -2,7 +2,7 @@
   "name": "cluub",
   "displayName": "Cluub",
   "description": "Cluub language support: highlighting, inline errors, completion, hover docs, go to definition, rename, formatting, quick fixes and fix on save.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "cluub-lang",
   "license": "MIT",
   "homepage": "https://cluub-lang.github.io/guide/editors",

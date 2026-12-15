@@ -1825,6 +1825,29 @@ test "npm functions"
     Object.values(res).every(Boolean) && Object.keys(res).length === 6
       ? ok('oauth: Microsoft and Okta addresses, trusted emails only') : bad('oauth: Microsoft and Okta addresses, trusted emails only', JSON.stringify(res));
   }
+  // cluub dev without CLUUB_SECRET: a server restart (after a backend edit) used to sign everyone out,
+  // because each start made a new temporary secret.
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-devsecret-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': AUTH_APP }).server);
+    const got = [];
+    let srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+    try {
+      const at = () => `http://127.0.0.1:${srv.server.address().port}`;
+      const reg = await httpFetch(`${at()}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'dev@example.test', password: 'secret-123' }) });
+      const cookie = reg.headers.getSetCookie().map((x) => x.split(';')[0]).join('; ');
+      got.push(reg.status, (await httpFetch(`${at()}/api/auth/me`, { headers: { cookie } })).status);
+      await srv.close();
+      srv = await startServer({ root: dir, dist, port: 0, quiet: true, dev: true });
+      got.push((await httpFetch(`${at()}/api/auth/me`, { headers: { cookie } })).status);
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    JSON.stringify(got) === '[200,200,200]' ? ok('cluub dev: a server restart keeps visitors signed in (one temporary secret per process)') : bad('cluub dev: a server restart keeps visitors signed in (one temporary secret per process)', JSON.stringify(got));
+  }
   // OAuth over HTTP: 302 to the provider with a cookie; production needs CLUUB_URL.
   {
     const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path');
@@ -3956,6 +3979,63 @@ service SupportBot
       ? ok('cluub dev: page edit is a hot update; model edit restarts the server, then a hot update') : bad('cluub dev: page edit is a hot update; model edit restarts the server, then a hot update', `${JSON.stringify(res)}\n${out.slice(-600)}`);
   }
 
+  // ---------- cluub dev: a save with errors, then the fix, is a hot update (it used to reload the page) ----------
+  {
+    const fsm = await import('node:fs'), os = await import('node:os'), pathm = await import('node:path'), cp = await import('node:child_process'), http = await import('node:http'), net = await import('node:net');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-hot2-'));
+    const write = (f, t) => { fsm.mkdirSync(pathm.dirname(pathm.join(dir, f)), { recursive: true }); fsm.writeFileSync(pathm.join(dir, f), t); };
+    write('app.clb', 'app Demo\n');
+    write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "one {n}"\n');
+    const port = await new Promise((r) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
+    const child = cp.spawn(process.execPath, [new URL('../cli/cluub.js', import.meta.url).pathname, 'dev', '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+    let out = '';
+    child.stdout.on('data', (b) => { out += b; });
+    child.stderr.on('data', (b) => { out += b; });
+    const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) { const v = fn(); if (v) return v; } return null; };
+    const listen = (query = '') => {
+      const l = { messages: [], closed: false };
+      http.get({ port, path: `/_cluub/reload${query}` }, (res) => {
+        let buf = '';
+        res.on('data', (b) => { buf += b; let i; while ((i = buf.indexOf('\n\n')) >= 0) { const ev = buf.slice(0, i); buf = buf.slice(i + 2); const d = /^data: (.*)$/m.exec(ev); if (d) l.messages.push(JSON.parse(d[1])); } });
+        res.on('close', () => { l.closed = true; });
+      }).on('error', () => { l.closed = true; });
+      return l;
+    };
+    const res = {};
+    try {
+      await until(() => out.includes('Started'));
+      // The page knows its build: boot.js carries it and connects with ?since=.
+      const boot = await httpFetch(`http://localhost:${port}/_cluub/boot.js`).then((r) => r.text());
+      const pageBuild = /let build = "([^"]+)"/.exec(boot)?.[1];
+      res.bootKnowsBuild = !!pageBuild && boot.includes("'/_cluub/reload?since='");
+      const a = listen(`?since=${pageBuild}`);
+      const first = await until(() => a.messages[0]);
+      res.first = first && [first.build === pageBuild, !!first.module, first.error ?? null];
+      // A save with an error: open pages hear the errors; nothing is rebuilt.
+      write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "two {n}" + missing\n');
+      const err = await until(() => a.messages[1]);
+      res.error = err && [err.build === pageBuild, /missing/.test(err.error || ''), !!err.module];
+      // .env changes while the project doesn't compile; then the fix: the server restarts (for .env), and
+      // the page gets a hot update instead of a reload.
+      write('.env', 'GREETING=hi\n');
+      await new Promise((r) => setTimeout(r, 300));
+      write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "two {n}"\n');
+      res.closed = !!(await until(() => a.closed)); // the server restarted
+      const b = listen(`?since=${pageBuild}`);
+      const caught = await until(() => b.messages[0]);
+      res.fixed = caught && [caught.kind, !!caught.module, caught.error ?? null, out.includes('server restarted, page state kept')];
+      // A page loaded before a rebuild, connecting after it, hears that it is behind.
+      write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "three {n}"\n');
+      await until(() => out.split('hot update, page state kept').length > 1);
+      const c = listen(`?since=${caught?.build}`);
+      const late = await until(() => c.messages[0]);
+      res.late = late && [late.kind, !!late.module];
+    } catch (e) { res.error = e.message; }
+    finally { child.kill(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    JSON.stringify(res) === JSON.stringify({ bootKnowsBuild: true, first: [true, false, null], error: [true, true, false], closed: true, fixed: ['server', true, null, true], late: ['client', true] })
+      ? ok('cluub dev: errors reach the page; the fix is a hot update (with a pending .env restart); a page behind catches up') : bad('cluub dev: errors reach the page; the fix is a hot update (with a pending .env restart); a page behind catches up', `${JSON.stringify(res)}\n${out.slice(-600)}`);
+  }
+
   // ---------- incremental compiler ----------
   {
     const expect = (label, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(label) : bad(label, `got  ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`));
@@ -4269,6 +4349,16 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     const want = { names: ['[Content_Types].xml', 'extension.vsixmanifest', 'extension/LICENSE.txt', 'extension/README.md', 'extension/extension.js', 'extension/language-configuration.json', 'extension/package.json', 'extension/syntaxes/cluub.tmLanguage.json'],
       crcOk: true, grammar: true, grammarPath: './syntaxes/cluub.tmLanguage.json', manifest: true, contributes: [[{ language: 'cluub' }], 2, ['.clb'], []] };
+    // `--out=path` was ignored (the .vsix went to editors/vscode/ instead); a typo must not be ignored either.
+    {
+      const out = pathm.join(os.tmpdir(), `cluub-vsix-eq-${process.pid}`, 'x.vsix');
+      const r1 = cp.spawnSync(process.execPath, [pathm.join(root, 'editors/vscode/package.mjs'), `--out=${out}`], { encoding: 'utf8' });
+      const r2 = cp.spawnSync(process.execPath, [pathm.join(root, 'editors/vscode/package.mjs'), '--oot', out], { encoding: 'utf8' });
+      const r3 = cp.spawnSync(process.execPath, [pathm.join(root, 'editors/vscode/package.mjs'), '--out'], { encoding: 'utf8' });
+      const got = [r1.status, fsm.existsSync(out), r2.status, r2.stderr.includes('Unknown option --oot'), r3.status];
+      fsm.rmSync(pathm.dirname(out), { recursive: true, force: true });
+      JSON.stringify(got) === JSON.stringify([0, true, 1, true, 1]) ? ok('vscode: package.mjs takes --out=path and refuses unknown options') : bad('vscode: package.mjs takes --out=path and refuses unknown options', JSON.stringify(got));
+    }
     JSON.stringify(res) === JSON.stringify(want) ? ok('vscode: package.mjs builds a valid .vsix with the manifest and the grammar') : bad('vscode: package.mjs builds a valid .vsix with the manifest and the grammar', `got  ${JSON.stringify(res)}\nwant ${JSON.stringify(want)}`);
   }
 }
