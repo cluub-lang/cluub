@@ -524,9 +524,12 @@ class Gen {
     switch (n.kind) {
       case 'Slot': return n.name ? `(slots[${S(n.name)}] || [])` : 'slot';
       case 'VFor': {
-        // Loop positions become part of the place of any component inside, so each row keeps its own state.
-        const i = `__i${(cx.loops || []).length}`;
-        return `__list(${this.expr(n.iter, cx)}).map((${id(n.var)}, ${i}) => ${this.view(n.children, { ...cx, loops: [...(cx.loops || []), i] }, ind)})`;
+        // Each row becomes part of the place of any component (and kit element) inside, so each row keeps its
+        // own state: by the item's id when it has one (store items do), so the state stays with its item when
+        // the list changes, else by position.
+        const depth = (cx.loops || []).length, i = `__i${depth}`, k = `__k${depth}`, v = id(n.var);
+        const rowKey = `(${v} !== null && typeof ${v} === "object" && (typeof ${v}.id === "string" || typeof ${v}.id === "number") ? "#" + ${v}.id : ${i})`;
+        return `__list(${this.expr(n.iter, cx)}).map((${v}, ${i}) => ((${k}) => ${this.view(n.children, { ...cx, loops: [...(cx.loops || []), k] }, ind)})(${rowKey}))`;
       }
       case 'VIf': return `((${this.expr(n.cond, cx)}) ? ${this.view(n.then, cx, ind)} : ${n.else ? this.view(n.else, cx, ind) : '[]'})`;
       case 'Comp': {

@@ -4537,6 +4537,56 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     const want = { js: [200, 'no-cache', true], again: 304, page: [200, 'no-cache', true], changed: 200, missing: [404, 404, 404] };
     JSON.stringify(res) === JSON.stringify(want) ? ok('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404') : bad('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404', JSON.stringify(res));
   }
+  // Component and kit state was kept by list position: removing item A gave A's open panel to B. A row whose
+  // item has an id (store items always do) now keeps its state by that id; nested loops get their own keys.
+  {
+    const src = `component Panel
+  takes title: text, onRemove: action
+  state open = false
+  action toggle()
+    open = not open
+  view
+    card
+      button "Open {title}", on click toggle
+      if open
+        text "Details of {title}"
+      button "Remove {title}", on click onRemove(title)
+
+page Home at "/"
+  state items = [{id: "a", name: "A", parts: [{id: "p", name: "P"}]}, {id: "b", name: "B", parts: [{id: "p", name: "P"}]}, {id: "c", name: "C", parts: []}]
+  state names = ["X", "Y"]
+  action remove(n: text)
+    items = items.filter(x => x.name is not n)
+  action removeName(n: text)
+    names = names.filter(x => x is not n)
+  view
+    for item in items
+      Panel title: item.name, onRemove: remove
+      for item in item.parts
+        Panel title: "{item.name} inner", onRemove: remove
+    for n in names
+      Panel title: n, onRemove: removeName
+
+test "state stays with the item that has an id"
+  render Home
+  click "Open A"
+  expect screen has "Details of A"
+  click "Remove A"
+  expect screen.includes("Details of B") is false
+  click "Open C"
+  click "Remove B"
+  expect screen has "Details of C"
+
+test "rows of plain values keep their state by position"
+  render Home
+  click "Open X"
+  click "Remove X"
+  expect screen has "Details of Y"
+`;
+    const r = compile({ 'main.clb': src });
+    const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+    res && res.passed === 2 ? ok('component state follows the item id in a list, not its position') : bad('component state follows the item id in a list, not its position', r.ok ? res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') : formatAll(r.diagnostics, r.sources));
+  }
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------

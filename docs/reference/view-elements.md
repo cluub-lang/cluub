@@ -450,7 +450,7 @@ page Todos at "/todos"
 ```
 
 * `nothing` gives zero repetitions. A text value repeats once per character. Any other single value repeats once.
-* There is no index variable and no keyed diffing: the DOM is patched position by position.
+* There is no index variable and no keyed diffing: the DOM is patched position by position. The state of components and kit elements (tabs, menus, ...) inside a row stays with the row's item when it has an `id` (store items always do), else with its position. See [component state](/reference/component).
 
 ## `if` / `else` in views
 
