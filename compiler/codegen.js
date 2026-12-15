@@ -3,10 +3,10 @@
 //   client program: models, pages, components, layouts, api spec
 // Each program is a function body that receives the runtime object `R`,
 // so the same output runs in Node, in the browser and in the playground.
-import { routeParams, pathParams, cacheMs } from './checker.js';
+import { routeParams, pathParams, cacheMs, ASYNC_BUILTINS } from './checker.js';
 import { scopeCss } from './css.js';
 
-const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models').split(' '));
+const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models h k slots shared components layouts pages apiSpec stores clients services apis tests').split(' '));
 const id = (n) => (RESERVED.has(n) ? `${n}_` : n);
 const S = JSON.stringify;
 const METHOD_MAP = { add: 'push', contains: 'includes', where: 'filter', upper: 'toUpperCase', lower: 'toLowerCase', startsWith: 'startsWith', endsWith: 'endsWith' };
@@ -77,6 +77,14 @@ class Gen {
   // ---------- expressions ----------
   // The object of a `.member`: a number literal gets parentheses (`9.x` is not JavaScript, `(9).x` is).
   objExpr(o, cx) { const js = this.expr(o, cx); return o.kind === 'Num' ? `(${js})` : js; }
+
+  // The left of `=` (or a binding the page writes to): a plain member, so a model field named
+  // `count`, `first` or `last` is assigned rather than read through __count/__first/__last.
+  target(e, cx) {
+    cx = { ...cx, safe: false };
+    if (e.kind === 'Member' && !e.env && ['count', 'first', 'last'].includes(e.prop)) return `${this.objExpr(e.obj, cx)}.${e.prop}`;
+    return this.expr(e, cx);
+  }
 
   expr(e, cx) {
     switch (e.kind) {
@@ -201,7 +209,7 @@ class Gen {
     if (c.kind === 'Member' && c.prop === 'sortBy') return `__sortBy(${this.expr(c.obj, cx)}, ${args})`;
     if (c.kind === 'Member' && ['take', 'skip', 'reversed'].includes(c.prop) && !(c.obj.ref?.kind === 'dep')) return `__${c.prop}(${this.expr(c.obj, cx)}${args ? ', ' + args : ''})`;
     const callee = this.expr(c, cx);
-    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken', 'sampleFile'].includes(c.name)));
+    const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ASYNC_BUILTINS.includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
   }
 
@@ -262,7 +270,7 @@ class Gen {
       if (run.length < 2) { out += this.stmt(stmts[i], cx, ind); continue; }
       const pad = '  '.repeat(ind);
       const mark = run[0].file && run[0].line ? `/*@${String(run[0].file).replace(/\*\//g, '')}:${run[0].line}*/ ` : '';
-      out += `${pad}${mark}let [${run.map((s) => id(s.name)).join(', ')}] = await R.parallel([${run.map((s) => `() => ${this.expr(s.value, { ...cx, noAwait: true })}`).join(', ')}]);\n`;
+      out += `${pad}${mark}let [${run.map((s) => id(s.name)).join(', ')}] = await R.parallel([${run.map((s) => `async () => ${this.expr(s.value, { ...cx, noAwait: true })}`).join(', ')}]);\n`;
       i += run.length - 1;
     }
     return out;
@@ -283,7 +291,7 @@ class Gen {
     switch (s.kind) {
       case 'About': return '';
       case 'Let': return `${pad}let ${id(s.name)} = ${E(s.value)};\n`;
-      case 'Assign': return `${pad}${this.expr(s.target, { ...cx, safe: false })} = ${E(s.value)};\n`;
+      case 'Assign': return `${pad}${this.target(s.target, cx)} = ${E(s.value)};\n`;
       // Inside a transaction block, return hands the value out of the block's function.
       case 'Return': return cx.tx ? `${pad}return { r: ${s.value ? E(s.value) : 'undefined'} };\n` : `${pad}return${s.value ? ' ' + E(s.value) : ''};\n`;
       case 'UseTheme': return `${pad}$.useTheme(${E(s.theme)});\n`;
@@ -571,7 +579,7 @@ class Gen {
     let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
     const bound = root?.kind === 'Name' && root.ref?.kind === 'state';
     if (bound) {
-      opts.push(`set: (v) => { ${this.expr(n.arg, { ...cx, safe: false })} = v; $.touch(); }`);
+      opts.push(`set: (v) => { ${this.target(n.arg, cx)} = v; $.touch(); }`);
       opts.push(`name: ${S(n.arg.kind === 'Member' ? n.arg.prop : n.arg.name)}`);
     }
     const kids = n.children.filter((c) => c.kind !== 'On');
@@ -621,7 +629,7 @@ class Gen {
     if (tag === 'input' || tag === 'checkbox' || tag === 'select') {
       let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
       const bindable = root?.kind === 'Name' && (root.ref?.kind === 'state' || (root.ref?.kind === 'local' && cx.mode === 'page'));
-      const target = n.arg && bindable ? this.expr(n.arg, { ...cx, safe: false }) : null;
+      const target = n.arg && bindable ? this.target(n.arg, cx) : null;
       children = '[]';
       if (tag === 'checkbox') {
         P.type = '"checkbox"';
@@ -652,7 +660,7 @@ class Gen {
     } else if (tag === 'upload') {
       // The file goes to /_cluub/upload as soon as it is chosen; the state then holds the stored file.
       let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
-      const target = root?.kind === 'Name' && root.ref?.kind === 'state' ? this.expr(n.arg, { ...cx, safe: false }) : null;
+      const target = root?.kind === 'Name' && root.ref?.kind === 'state' ? this.target(n.arg, cx) : null;
       const accept = prop('accept');
       P.type = '"file"';
       if (accept) P.accept = this.expr(accept.value, cx);

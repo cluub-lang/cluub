@@ -73,6 +73,11 @@ function facts(e, positive) {
     case 'Binary': {
       const { op, left: l, right: r } = e;
       if (op === 'is') {
+        // `xs.count is 0` false (or `xs.count is 3` true): xs has a first and a last item.
+        if (l.kind === 'Member' && l.prop === 'count' && r.kind === 'Num' && (positive ? r.value >= 1 : r.value === 0)) {
+          const k = key(l.obj);
+          return k ? [k, `${k}.first`, `${k}.last`] : [];
+        }
         if (r.kind === 'Nothing' || l.kind === 'Nothing') return positive ? [] : [key(r.kind === 'Nothing' ? l : r)].filter(Boolean);
         if (!positive) return [];
         return [isLiteral(r) && key(l), isLiteral(l) && key(r)].filter(Boolean);
@@ -167,7 +172,7 @@ class Typer {
 
   missingReturn(end, cx, at) {
     if (end.term || !known(cx.ret) || cx.ret.opt) return;
-    this.err('E134', `${at.name} says it returns ${show(cx.ret)}, but it can reach its end without a \`return\`.`, 'Return a value on every path, or `fail` when there is nothing to return.', at, at.name.length);
+    this.err('E134', `${at.name} says it returns ${show(cx.ret)}, but it can reach its end without a \`return\`.`, 'Return a value on every path, or `fail` when there is nothing to return.', at.nameAt || at, at.name.length);
   }
 
   // ---- statements: return { term } (true when the block always returns or fails) ----
@@ -183,6 +188,32 @@ class Typer {
     const sub = { ...cx, facts: new Set(factsIn) };
     const r = this.block(stmts || [], sub);
     return { term: r.term, facts: sub.facts };
+  }
+
+  // What still holds at the start of every round of a loop: a check made before the loop is forgotten
+  // when the body assigns the value again (a later round sees that value). Works the body out quietly
+  // until nothing more is forgotten; only bodies that assign a checked value need this.
+  loopFacts(body, cx, start, run) {
+    const assigned = [];
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (n.kind === 'Assign') { const k = key(n.target); if (k) assigned.push(k); }
+      if (n.kind === 'Let') assigned.push(n.name);
+      for (const [k, v] of Object.entries(n)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v);
+    };
+    walk(body);
+    if (![...start].some((f) => assigned.some((k) => f === k || f.startsWith(k + '.')))) return start;
+    const rep = this.rep, n = cx.rets?.length;
+    this.rep = { error() {}, warn() {} };
+    try {
+      for (let i = 0; i < 4; i++) {
+        const next = intersect(start, run(start));
+        if (next.size === start.size) break;
+        start = next;
+      }
+    } finally { this.rep = rep; if (cx.rets) cx.rets.length = n; }
+    return start;
   }
 
   lookup(name, cx) { for (let i = cx.scopes.length - 1; i >= 0; i--) if (cx.scopes[i].has(name)) return cx.scopes[i].get(name); return null; }
@@ -217,8 +248,12 @@ class Typer {
       case 'Return': {
         const t = s.value ? E(s.value) : NOTHING;
         cx.rets?.push(t);
-        if (cx.ret && s.value && !fits(t, cx.ret))
-          this.err('E134', `This returns ${show(t)}, but ${cx.owner.kind === 'Api' ? 'the route' : 'the action'} says it returns ${show(cx.ret)}.`, 'Return a value of the declared type, or change the type after `->`.', s.value);
+        const who = cx.owner.kind === 'Api' ? 'the route' : 'the action';
+        if (cx.ret && s.value && t.k === 'nothing' && known(cx.ret) && !cx.ret.opt)
+          this.err('E134', `This returns nothing, but ${who} says it returns ${show(cx.ret)}.`, `Return a value, \`fail\` with a message, or make the type optional: \`-> ${show(cx.ret)}?\`.`, s.value);
+        else if (cx.ret && s.value && !fits(t, cx.ret))
+          this.err('E134', `This returns ${show(t)}, but ${who} says it returns ${show(cx.ret)}.`, 'Return a value of the declared type, or change the type after `->`.', s.value);
+        else if (cx.ret && s.value && known(cx.ret) && !cx.ret.opt) this.maybeNothing(t, s.value, cx, `${who} says it returns ${show(cx.ret)}`);
         else if (cx.ret && !s.value && known(cx.ret) && !cx.ret.opt)
           this.err('E134', `This \`return\` gives back nothing, but the ${cx.owner.kind === 'Api' ? 'route' : 'action'} says it returns ${show(cx.ret)}.`, 'Return a value, or `fail` with a message.', s);
         return true;
@@ -237,15 +272,19 @@ class Typer {
       }
       case 'For': {
         const it = E(s.iter);
-        const sub = { ...cx, facts: without(cx.facts, s.var), scopes: [...cx.scopes, new Map([[s.var, it.k === 'list' ? it.of : it.k === 'prim' && TEXTISH.has(it.name) ? TEXT : ANY]])] };
-        this.block(s.body, sub);
-        cx.facts = intersect(cx.facts, sub.facts);
+        const scopes = [...cx.scopes, new Map([[s.var, it.k === 'list' ? it.of : it.k === 'prim' && TEXTISH.has(it.name) ? TEXT : ANY]])];
+        const run = (start) => { const sub = { ...cx, facts: without(start, s.var), scopes }; this.block(s.body, sub); return sub.facts; };
+        const end = run(this.loopFacts(s.body, cx, cx.facts, run));
+        cx.facts = intersect(cx.facts, end);
         return false;
       }
       case 'While': {
         E(s.cond);
-        const r = this.branch(s.body, cx, [...cx.facts, ...facts(s.cond, true)]);
-        cx.facts = new Set([...intersect(cx.facts, r.facts), ...facts(s.cond, false)]); // after the loop its condition is false
+        const run = (start) => this.branch(s.body, cx, [...start, ...facts(s.cond, true)]).facts;
+        const start = this.loopFacts(s.body, cx, cx.facts, run);
+        if (start.size !== cx.facts.size) this.expr(s.cond, { ...cx, facts: start }); // later rounds check the condition again
+        const end = run(start);
+        cx.facts = new Set([...intersect(cx.facts, end), ...facts(s.cond, false)]); // after the loop its condition is false
         return false;
       }
       case 'Try': {
@@ -502,6 +541,8 @@ class Typer {
         const ft = this.type(f.type);
         // Models convert text to numbers, bools and dates themselves ("12" becomes 12), so text is fine there.
         if (types[i]?.k === 'prim' && types[i].name === 'text') return; // blank text even becomes an empty list
+        // ...and numbers to text for `text` and `id` fields (`Item(code: 123)` stores "123").
+        if (types[i]?.k === 'prim' && types[i].name === 'number' && ft.k === 'prim' && ['text', 'id'].includes(ft.name)) return;
         if (!fits(types[i], ft)) this.err('E135', `${ref.decl.name} field "${f.name}" is ${show(ft)}, but this is ${show(types[i])}.`, 'Pass a value of the field\'s type.', a.value);
       });
       return { k: 'model', decl: ref.decl };

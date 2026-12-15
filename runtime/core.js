@@ -456,7 +456,8 @@ function fitSample(f, s) {
   return s;
 }
 
-export function sampleValue(f, models = {}) {
+// opts.file(f): the sample for a `file` field (generated tests pass `sampleFile(...)`); without it, nothing.
+export function sampleValue(f, models = {}, opts = {}) {
   if (f.oneOf) return f.oneOf[0];
   const t = f.type;
   switch (t.name) {
@@ -466,9 +467,10 @@ export function sampleValue(f, models = {}) {
     case 'date': return '2026-01-31';
     case 'number': return f.min ?? (f.max != null ? Math.min(1, f.max) : 1);
     case 'bool': return true;
-    case 'list': return Array.from({ length: Math.max(f.min || 0, f.required ? 1 : 0) }, (_, i) => sampleValue({ name: `${f.name}${i + 1}`, type: t.of || { name: 'text' } }, models));
-    case 'any': return null;
-    default: return models[t.name] ? models[t.name].sample().toJSON() : null;
+    case 'list': return Array.from({ length: Math.max(f.min || 0, f.required ? 1 : 0) }, (_, i) => sampleValue({ name: `${f.name}${i + 1}`, type: t.of || { name: 'text' } }, models, opts));
+    case 'any': return `Sample ${f.name}`;
+    case 'file': return opts.file ? opts.file(f) : null;
+    default: return models[t.name] ? models[t.name].sample(opts).toJSON() : null;
   }
 }
 

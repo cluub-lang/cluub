@@ -40,7 +40,7 @@ error E105 ui/pages/shop.clb:14:12
 - `==`, `!=`, `&&`, `||`, `!` become `is`, `is not`, `and`, `or`, `not` (E006), and tabs used for indentation become 2 spaces (E001).
 - A misspelling with exactly one "Did you mean" suggestion is corrected (unknown names, types, dependencies, fields, actions, routes, store methods, parameters, view elements, chart types, design tokens, app settings).
 - A missing `uses X` line is added (E106) when the layer rules allow it.
-- A name that isn't PascalCase (E102) or camelCase (E103) is renamed everywhere in the project, unless the new name is already taken.
+- A name that isn't PascalCase (E102) or camelCase (E103) is renamed everywhere in the project, unless the new name is already taken. Field names written as text in `columns [...]` and `series [...]` lists are renamed too. Data already saved keeps the old field name: when you rename a field of a model in a `saved in` store, add an [`upgrade` step](/reference/store#upgrades) `rename old_name to newName` to the store.
 - A file that holds one declaration in the wrong folder moves to the right one (E301).
 
 After each fix the project is checked again; a fix is kept only when there are fewer errors than before. `cluub fix --dry-run` lists the fixes without making them. `cluub fmt` formats every `.clb` file in one style (spacing, blank lines, a final newline); it never changes text, comments or what the code means, and leaves a file with a syntax error alone. Run `cluub fmt --check` in CI.

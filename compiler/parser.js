@@ -282,6 +282,7 @@ class Parser {
 
   routeHead(t, method) {
     const r = this.node('Route', t, { method: method.toUpperCase(), params: [], returns: null });
+    r.nameAt = this.node('Name', this.peek(), {}); // diagnostics about the route underline its name
     r.name = this.name('a route name');
     this.word('at', `Routes look like \`${method} ${r.name} at "/path"\`.`);
     r.path = this.expr();
@@ -365,7 +366,7 @@ class Parser {
   }
 
   action(t) {
-    const a = this.node('Action', t, { name: this.name('the action name') });
+    const a = this.node('Action', t, { nameAt: this.node('Name', this.peek(), {}), name: this.name('the action name') });
     a.params = this.isOp('(') ? this.params() : [];
     a.returns = this.eat('->') ? this.type() : null;
     a.body = this.statements();
@@ -734,7 +735,13 @@ class Parser {
     }
     this.next();
     const el = this.node('El', t, { tag: t.value, arg: null, props: [], children: [] });
-    const propWordIsValue = this.is('name') && PROP_KEYS.includes(this.peek().value) && this.peek().value !== 'multiline' && (this.isOp(',', 1) || this.is('newline', 1) || this.is('eof', 1) || this.is('indent', 1));
+    // A word like `label` or `max` is a value (a state or local) when the line ends after it, a comma follows,
+    // or an operator does: `heading label + "!"`, `text max * 2`. `min -1` stays a property with a negative value.
+    const w = this.peek(), w1 = this.peek(1), w2 = this.peek(2);
+    const binaryMinus = w1.type === 'op' && w1.value === '-' && !(w1.col > w.col + w.value.length && w2.line === w1.line && w2.col === w1.col + 1);
+    const opNext = (w1.type === 'op' && ['+', '*', '/', '%', '<', '>', '<=', '>='].includes(w1.value)) || binaryMinus
+      || (w1.type === 'name' && ['is', 'and', 'or', 'has', 'plus', 'minus', 'times', 'equals'].includes(w1.value)) || (this.isName('divided', 1) && this.isName('by', 2));
+    const propWordIsValue = this.is('name') && PROP_KEYS.includes(w.value) && w.value !== 'multiline' && (this.isOp(',', 1) || this.is('newline', 1) || this.is('eof', 1) || this.is('indent', 1) || opNext);
     // UI kit containers take a value too: `modal editing`, `tab "Billing"`, `menu "Actions"`.
     if ((CONTENT_TAGS.includes(t.value) || ['modal', 'drawer', 'tab', 'menu'].includes(t.value)) && !this.is('newline') && !this.isOp(',') && (propWordIsValue || !(this.is('name') && PROP_KEYS.includes(this.peek().value) && !this.isOp('.', 1)))) {
       el.arg = this.expr();
