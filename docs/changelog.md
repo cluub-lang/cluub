@@ -6,6 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- E140: a `get` or `delete` api route that takes a list, a model or a `file` parameter is an error, because the query string holds only plain values (use `post`, `put` or `patch`).
 - Docs: a full-stack example, [Repair café](/guide/full-stack-example): one app end to end (models, stores with `unique on` and permissions, services with business rules and a typed AI call with a fallback, sign-in and role guards, pages, components, UI kit, live updates, tests, build and deploy). It also ships as a runnable project in `docs/examples/repair-cafe`, and `npm test` checks that the page and the project stay identical and that its tests pass.
 - `cluub dev`: a save with errors shows them in a panel at the bottom of open pages, which keep running the last build that compiled.
 - The VS Code extension restarts the language server when it crashes (5 times in 3 minutes at most, then it says so), restarts it when a `cluub.server` setting or the workspace folders change, and falls back to a global `cluub` before `npx --no-install cluub`. Its client code is now tested in `npm test` (`tests/vscode.js`, with a fake `vscode` module and a real `cluub lsp`). Extension version 0.1.1.
@@ -23,6 +24,18 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- A call that waits for an answer inside a quick `x => ...` function (an action of the same service, page or component, an `action` property, `ask ai`, `hashPassword`, `checkPassword`, `sleep`, `makeToken`, `checkToken`, and `screen`/`request` in tests) compiled clean but produced JavaScript that did not load; it is now E108 with a hint to use a `for` loop.
+- Consecutive `let x = ask ai ...` lines whose prompt called a store, a service or an async built-in broke the whole server program.
+- Assigning a model field named `count`, `first` or `last` (also through `input` and kit bindings) generated an invalid assignment.
+- A view loop variable named `h` crashed the page, and one named `k` in a component made separate instances share state.
+- Nothing-safety: a check made before a `for`/`while` loop is forgotten when the loop assigns the value again (W111); `return nothing` in a non-optional `-> T` is E134; returning a `T?` value from `-> T` is W111; `if xs.count is 0` followed by `return` now counts as a check of `xs.first`.
+- Generated tests no longer fail on valid code: "works with valid input" meets `is`, `is one of` and `is not empty` requires and is skipped when a require can't be met or checks loaded data; "responds" accepts any status below 500; required `file` and `any` fields get samples; "renders" joins spaces like `screen`; get routes never put lists, models or files in the address.
+- `cluub fix` renaming a field also renames it in `columns [...]` and `series [...]` lists.
+- A number passed to a `text` or `id` model field is no longer reported as E135 (the model converts it).
+- A state named like a property word (`label`, `max`, `type`) can start an expression in a view: `heading label + "!"`.
+- E131 is also reported for a disallowed `user` field inside a quick function in `allow ... when`.
+- E134, E115, E103 and W102 underline the action's or route's name instead of the `action` keyword.
+- Mutation testing still runs the "returns `nothing` instead" mutants of typed actions.
 - `list()` on a store with `allow read` checks the rule again on the items the database returns, so it can never return items the user may not read.
 - SQLite, PostgreSQL, MySQL and MongoDB stores give the same answers as JSON stores for `where`, `list` and `sortBy` on fields added after rows were saved: when a store opens, those rows get the field's default (or empty value) written in.
 - Automatic ids are never reused: SQLite, PostgreSQL, MySQL and MongoDB stores keep a per-store counter in `_cluub_counters` (started from the current highest id), so removing the newest item no longer frees its id for the next `add` (an old session cookie could otherwise reach the next account). `clear()` still starts again from 1.
