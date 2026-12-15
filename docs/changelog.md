@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-15
+
+A tested VS Code extension with the Cluub logo, more precise hot updates (errors shown in the page, state kept after a fix, sign-ins kept across restarts), a full-stack example in the docs, and fixes for 38 defects found in a review of the whole compiler, runtime and CLI, among them a permission bypass in `list()`, reused ids, `loginLimit` bypass through batching and `X-Forwarded-For` spoofing.
+
 ### Added
 
 - E140: a `get` or `delete` api route that takes a list, a model or a `file` parameter is an error, because the query string holds only plain values (use `post`, `put` or `patch`).

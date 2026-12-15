@@ -10,6 +10,6 @@
     "check": "cluub check"
   },
   "devDependencies": {
-    "@cluub-lang/cluub": "^0.1.0-beta.6"
+    "@cluub-lang/cluub": "^0.1.0-beta.7"
   }
 }
