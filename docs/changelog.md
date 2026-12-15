@@ -6,6 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- Docs: a full-stack example, [Repair café](/guide/full-stack-example): one app end to end (models, stores with `unique on` and permissions, services with business rules and a typed AI call with a fallback, sign-in and role guards, pages, components, UI kit, live updates, tests, build and deploy). It also ships as a runnable project in `docs/examples/repair-cafe`, and `npm test` checks that the page and the project stay identical and that its tests pass.
 - `cluub dev`: a save with errors shows them in a panel at the bottom of open pages, which keep running the last build that compiled.
 - The VS Code extension restarts the language server when it crashes (5 times in 3 minutes at most, then it says so), restarts it when a `cluub.server` setting or the workspace folders change, and falls back to a global `cluub` before `npx --no-install cluub`. Its client code is now tested in `npm test` (`tests/vscode.js`, with a fake `vscode` module and a real `cluub lsp`). Extension version 0.1.1.
 - The VS Code extension has the Cluub logo as its icon (Extensions view and Marketplace) and as the file icon of `.clb` files.
