@@ -4511,6 +4511,32 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     } finally { fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.values(res).every(Boolean) ? ok('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL') : bad('cluub build --docker: the app uses the compose db service, not the development DATABASE_URL', JSON.stringify(res));
   }
+  // After a redeploy, browsers kept the old index.html and client program for 5 minutes (max-age=300), and a
+  // missing page module (/_cluub/pages/X.js) answered with index.html (200, text/html) instead of a 404.
+  {
+    const { startServer } = await import('../runtime/node.js');
+    const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-static-'));
+    const dist = pathm.join(dir, 'dist');
+    fsm.mkdirSync(pathm.join(dist, 'public', '_cluub'), { recursive: true });
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<p>app</p>');
+    fsm.writeFileSync(pathm.join(dist, 'public', '_cluub', 'app.client.js'), 'export default 1;');
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': 'app S\n' }).server);
+    const srv = await startServer({ root: dir, dist, port: 0, quiet: true });
+    const res = {};
+    try {
+      const at = (p, h = {}) => httpFetch(`http://127.0.0.1:${srv.server.address().port}${p}`, { headers: h });
+      const js = await at('/_cluub/app.client.js');
+      res.js = [js.status, js.headers.get('cache-control'), !!js.headers.get('etag')];
+      res.again = (await at('/_cluub/app.client.js', { 'if-none-match': js.headers.get('etag') })).status;
+      const page = await at('/orders/42');
+      res.page = [page.status, page.headers.get('cache-control'), (await page.text()).includes('app')];
+      fsm.writeFileSync(pathm.join(dist, 'public', '_cluub', 'app.client.js'), 'export default 22;'); // a redeploy
+      res.changed = (await at('/_cluub/app.client.js', { 'if-none-match': js.headers.get('etag') })).status;
+      res.missing = [(await at('/_cluub/pages/Gone.js')).status, (await at('/logo.png')).status, (await at('/_cluub/x')).status];
+    } finally { await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
+    const want = { js: [200, 'no-cache', true], again: 304, page: [200, 'no-cache', true], changed: 200, missing: [404, 404, 404] };
+    JSON.stringify(res) === JSON.stringify(want) ? ok('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404') : bad('static files: no-cache with an ETag (304), missing /_cluub files and assets are 404', JSON.stringify(res));
+  }
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------

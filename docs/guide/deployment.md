@@ -192,7 +192,7 @@ Reference assets with absolute paths, for example `image "/assets/logo.png", alt
 
 The page's Content-Security-Policy only allows images from the app itself, `data:` URLs and `https:` URLs, and only styles and scripts from the app itself. Put fonts and stylesheets in `assets/` rather than loading them from a CDN.
 
-Static files are sent with `cache-control: public, max-age=300`, so browsers may keep an old `app.client.js` for up to five minutes after a deploy. The server doesn't compress responses: put gzip in the proxy (in our test, nginx shrank `core.js` from 15,028 to 5,621 bytes).
+Static files (`index.html`, the client program, the runtime, `assets/`) are sent with `cache-control: no-cache` and an `ETag`, so browsers check them on each use (a `304` while unchanged) and pick up a deploy at once. A missing file under `/_cluub/`, or a missing address that ends in a file extension such as `.js`, `.css` or `.png`, is a `404`; any other unknown address gets `index.html`, so the app's own pages can show it. The server doesn't compress responses: put gzip in the proxy (in our test, nginx shrank `core.js` from 15,028 to 5,621 bytes).
 
 ## Continuous integration
 

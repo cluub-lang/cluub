@@ -113,9 +113,9 @@ Could not reach Ollama at http://localhost:11434. Start it with `ollama serve`, 
 | A white page, and the browser console shows a module or 404 error | you opened `dist/public/index.html` from disk (`file://`), or the server isn't running | open the app through `cluub dev` or `cluub start`, at `http://localhost:3000` |
 | A white page with no console errors | the page's `view` is empty (warning **W106**), or every element sits in an `if` that is false | check `cluub check` for W106. Add something that always shows |
 | `Page not found. Nothing lives at /x.` | no page has that path | check the `at "/path"` on your pages |
-| `EventSource's response has a MIME type ("text/html")...` in the console | `dist/` was last written by `cluub dev`, and you're running `cluub start` | run `cluub build` before `cluub start` |
+| `GET /_cluub/reload 404` (or `EventSource's response has a MIME type`) in the console | `dist/` was last written by `cluub dev`, and you're running `cluub start` | run `cluub build` before `cluub start` |
 | `Refused to load ... because it violates the following Content Security Policy directive` | your `theme.css` or view loads a font, stylesheet or script from another site | copy the file into `assets/` and reference `/assets/...` |
-| An old version of the app | the browser cached the static files (`max-age=300`) | hard-reload, or wait five minutes after a deploy |
+| An old version of the app after a deploy | Cluub sends static files with `no-cache` and an `ETag`, so a proxy or CDN in front of the app is keeping them | make the proxy or CDN respect the app's `Cache-Control` header, or purge its cache after a deploy |
 
 ## "This page hit an error while drawing"
 

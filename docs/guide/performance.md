@@ -103,7 +103,7 @@ Knowing what happens on each request and each click explains these numbers.
 2. **Dispatch.** For each api request the dispatcher finds the matching route, validates every parameter against its declared type, gets the api's dependencies (created once and reused; file stores are loaded when the server starts), and calls the handler.
 3. **Stores hold everything in memory.** `Store.all()`, `find()`, `get()` and `where()` return **copies**: each record is rebuilt as a new model instance, which re-runs validation. That keeps callers from mutating stored data by accident, but it costs O(n) for `all()` and `where()`. `where()` copies every record, then filters.
 4. **File stores rewrite the whole file** on every `add`, `update`, `remove` and `clear`, with synchronous `writeFileSync` + `renameSync`.
-5. **Responses are `JSON.stringify`'d.** No compression. Only routes with `cache "..."` send an ETag (and answer 304). Static files are streamed from disk with `cache-control: public, max-age=300`.
+5. **Responses are `JSON.stringify`'d.** No compression. Only routes with `cache "..."` send an ETag (and answer 304). Static files are streamed from disk with `cache-control: no-cache` and an `ETag`: the browser asks again on each use and gets a short `304 Not Modified` while the file is unchanged.
 
 ### Frontend
 

@@ -582,9 +582,24 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     let file = path.normalize(path.join(publicDir, pathname));
     if (!file.startsWith(publicDir)) { res.writeHead(403); res.end(); return; }
-    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(publicDir, 'index.html');
-    const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : 'public, max-age=300' };
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      // A missing runtime or page module (/_cluub/...) or file (/logo.png) is a 404: answering with the app's
+      // index.html would give a stale page a MIME error instead. Any other address is a page of the app.
+      if (pathname.startsWith('/_cluub/') || MIME[path.extname(pathname).toLowerCase()]) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end('Not found');
+        return;
+      }
+      file = path.join(publicDir, 'index.html');
+    }
+    // Every static file is checked again on each use (no-cache) and answered with 304 while it is the same
+    // file (ETag): after a redeploy, browsers get the new index.html, client program and runtime at once.
+    const stat = fs.statSync(file);
+    const etag = `W/"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+    const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : 'no-cache' };
+    if (!dev) headers.etag = etag;
     if (file.endsWith('.html')) headers['content-security-policy'] = CSP;
+    if (!dev && String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim()).includes(etag)) { res.writeHead(304, headers); res.end(); return; }
     res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
   });
