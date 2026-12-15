@@ -4589,6 +4589,42 @@ test "rows of plain values keep their state by position"
       const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
       res && res.passed === 2 ? ok('component state follows the item id in a list, not its position') : bad('component state follows the item id in a list, not its position', r.ok ? res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') : formatAll(r.diagnostics, r.sources));
     }
+    // `field x, type "multiline", placeholder "..."` dropped the placeholder, and the inputs of `fields draft,
+    // type Model` had none, so `type ... into` could not reach them: it now also matches an input's label.
+    {
+      const src = `model Repair
+  item: text, required
+  count: number = 1
+  notes: text
+
+page Home at "/"
+  state draft = {}
+  state story = ""
+  state saved = ""
+  action save()
+    saved = "{draft.item}/{draft.notes}/{story}"
+  view
+    fields draft, type Repair
+    field story, type "multiline", placeholder "Tell the story", label "Story"
+    button "Save", on click save
+    text "Saved: {saved}"
+
+test "multiline placeholder and fields labels"
+  render Home
+  type "Lamp" into "item"
+  type "Flickers" into "Notes"
+  type "Once upon" into "Tell the story"
+  click "Save"
+  expect screen has "Saved: Lamp/Flickers/Once upon"
+`;
+      const r = compile({ 'main.clb': src });
+      const res = r.ok ? await runTests({ serverCode: r.server, clientCode: r.client }) : null;
+      const { uiKit, h } = await import('../runtime/client.js');
+      const kit = uiKit({ errors: {}, local: (k, f) => f() }, { headless: true, focus() {} });
+      const ta = kit.field('', { key: 'k', name: 'story', type: 'multiline', placeholder: 'Tell the story' })[0].children.find((c) => c.tag === 'textarea');
+      res && res.passed === 1 && ta?.props.placeholder === 'Tell the story' ? ok('multiline field keeps its placeholder; `type ... into` finds fields inputs by label')
+        : bad('multiline field keeps its placeholder; `type ... into` finds fields inputs by label', r.ok ? res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') + ` placeholder=${ta?.props.placeholder}` : formatAll(r.diagnostics, r.sources));
+    }
   }
   // (end of client and CLI fixes)
 

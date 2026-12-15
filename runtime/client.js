@@ -270,7 +270,7 @@ export function uiKit($, { headless, focus }) {
       const err = $.errors[o.name];
       const id = `cluub-f-${o.key.replace(/[^\w-]/g, '_')}`;
       const input = o.type === 'multiline'
-        ? h('textarea', { id, value: value ?? '', 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, oninput: (e) => { delete $.errors[o.name]; o.set?.(e.target.value); } }, [])
+        ? h('textarea', { id, value: value ?? '', placeholder: o.placeholder, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null, oninput: (e) => { delete $.errors[o.name]; o.set?.(e.target.value); } }, [])
         : h('input', { id, type: o.type || 'text', value: value ?? '', placeholder: o.placeholder, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? `${id}-err` : null,
           oninput: (e) => { delete $.errors[o.name]; o.set?.(o.type === 'number' ? toNumber(e.target.value) : e.target.value); } }, []);
       return [h('div', { class: cls('cluub-field', o) }, [

@@ -14,7 +14,7 @@ description: Write and maintain tests for Cluub apps (service rules, api contrac
 - **Api contracts**: status codes and messages.
   `let r = request post "/api/orders" with {total: 0}` then `expect r.status is 400`
 - **UI flows**: the main happy path per page.
-  `render Checkout` → `type "..." into "<placeholder>"` → `click "Pay"` → `expect screen has "Thank you"`
+  `render Checkout` → `type "..." into "<placeholder or label>"` → `click "Pay"` → `expect screen has "Thank you"`
 - **Regression**: when fixing a bug, first write a test that fails, then fix.
 
 ## Rules

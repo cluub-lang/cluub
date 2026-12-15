@@ -193,7 +193,7 @@ Generated tests are rebuilt from your code on every `cluub test`, so a failure m
 * **The rule exists, but something else fires first:** a `default` value or another rule that's checked earlier. Read the message to see which one.
 * **"works with valid input" fails with "Unexpected error":** the action crashed on sample input, for example by using a client result (`nothing` in tests) or the fake AI's reply as if it were real data. Handle `nothing`.
 * **"the X button works" fails with "The page crashed":** clicking with sample text in the inputs throws in the page. Run the same steps in the browser. (Buttons with a `disabled` rule get no generated test, and navigating away after the click is fine.)
-* **`There is no input with the placeholder ...`** in your own UI test: `type ... into` matches placeholders only, not labels.
+* **`There is no input with the placeholder or label ...`** in your own UI test: `type ... into` matches an input's placeholder, then its label (of `field` and `fields`), then its `aria-label`; check the text on screen.
 
 Don't edit files in `tests/generated/`: the next run overwrites them. Fix the code, or write your own test in `tests/`.
 
