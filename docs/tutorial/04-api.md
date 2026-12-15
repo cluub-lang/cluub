@@ -201,7 +201,7 @@ tests/generated/api.test.clb
   ✓ TicketApi.resolve: says when resolution is missing 0ms
 ```
 
-  For every route, Cluub sends a request with each required parameter left out and checks for a `400` whose message names that parameter. GET routes without parameters get a "responds with 200" test.
+  For every route, Cluub sends a request with each required parameter left out and checks for a `400` whose message names that parameter. GET routes without parameters get a "responds" test, which fails on a server error (a status of 500 or more).
 - The `curl` commands above give the responses shown.
 - `storage/tickets.json` contains your test ticket.
 

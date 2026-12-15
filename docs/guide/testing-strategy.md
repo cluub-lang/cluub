@@ -22,14 +22,14 @@ Most tests should sit at the service and api levels: that's where the business r
 
 | Generated test | It proves | It does **not** prove |
 |---|---|---|
-| `Todo: can be created with valid values` | a sample built from the rules is accepted | real-world values are accepted |
+| `Todo: can be created with valid values` | a sample built from the rules is accepted (a `file` field gets `sampleFile(...)`) | real-world values are accepted |
 | `Todo: title is required` / `must be at most 120 characters` / `must be one of...` / `must be a valid email` | each rule rejects a bad value **with the exact message** | rules on `date`, `url` or `bool` fields. `min` on text is only tested when `min` > 1 |
 | `TodoService.add: rejects title = 'xx'` | a `require` at the **top** of an action rejects a value that breaks it | a `require` after other statements, or one with a condition the generator can't invert (anything beyond `is not empty`, `is not nothing`, or `>`, `>=`, `<`, `<=` against a number or `.count`) |
-| `TodoService.add: works with valid input` | the action runs and returns something | that it returns the **right** thing. Actions that use `get`, `update`, `remove`, `fail` or a client get no such test, because they need data to exist |
+| `TodoService.add: works with valid input` | the action runs with sample values that meet its leading `require` lines (`>`, `>=`, `<`, `<=` against a number or `.count`, `is "value"`, `is one of [...]`, `is not empty`), and returns something | that it returns the **right** thing. Actions get no such test when they use `get`, `update`, `remove`, `fail`, a client, a leading `require` the samples can't meet, or a `require` after other statements (it checks loaded data), or call an action of a service that does; an action that reads a store and returns one model is only called, because the store starts empty |
 | `TodoApi.add: says when title is missing` | a missing required parameter gives 400 and names the field | the success path of POST/PUT/PATCH/DELETE |
 | `TodoApi.add: rejects text where ... should be a number` | number parameters reject text | other types |
-| `TodoApi.list: responds` | GET routes **without** parameters return 200 | GET routes with path or query parameters |
-| `Home page: renders` | the page draws without crashing and shows its first one or two literal headings or texts | pages with path parameters (skipped), content inside `if`, `for` or components |
+| `TodoApi.list: responds` | GET routes **without** parameters answer without a server error (any status below 500: an empty store can make a `require` answer 400) | GET routes with path or query parameters, and that the answer is 200 |
+| `Home page: renders` | the page draws without crashing and shows its first one or two literal headings or texts (spaces joined as `screen` reads them) | pages with path parameters (skipped), content inside `if`, `for` or components |
 | `Home page: the Summarize with AI button works` | typing "Sample text" into every text input and clicking the button doesn't crash the page (navigating to another page is fine) | that the click had the right effect: a server error toast doesn't fail this test. Buttons with a `disabled` rule get no generated test, because their enabled state depends on data |
 
 In short, generated tests are a **safety net for rules and crashes**. They catch a removed validation, a renamed field, a broken route or a page that throws. They don't check that your features do the right thing. That part is your job, and it's what the next sections cover.
@@ -190,7 +190,7 @@ Cluub makes one small change at a time to your service and api code, and runs th
 | Swap logic and arithmetic | `and` ↔ `or`, `+` ↔ `-`, `plus` ↔ `minus` |
 | Flip a constant | `true` ↔ `false`, `yes` ↔ `no` |
 | Drop a rule | remove a `require` line |
-| Lose a result | `return total` → `return nothing` |
+| Lose a result | `return total` → `return nothing` (run even though `-> T` makes it a type error, E134) |
 
 A change is **killed** when a test fails, and **survives** when every test still passes. Each survivor is listed with its file and line:
 
