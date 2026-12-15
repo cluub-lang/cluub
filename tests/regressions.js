@@ -2420,7 +2420,7 @@ service OrderService
     const w111 = (src) => compile({ 'main.clb': src }).diagnostics.filter((d) => d.code === 'W111').length;
     res.afterTry = w111(svc('    let o = Orders.find(id)\n    require o is not nothing, "no"\n    try\n      log "x"\n    catch p\n      log "y"\n    return o.title\n')) === 0;
     res.afterWhile = w111(svc('    let o = Orders.find(id)\n    while o is nothing\n      o = Orders.find(id)\n    return o.title\n')) === 0;
-    res.modelArgs = compile({ 'main.clb': 'model Order\n  title: text\n  total: number\n\nservice S\n  action a() -> Order\n    return Order(title: 1, total: [1])\n' }).diagnostics.filter((d) => d.code === 'E135').length === 2;
+    res.modelArgs = compile({ 'main.clb': 'model Order\n  title: text\n  total: number\n\nservice S\n  action a() -> Order\n    return Order(title: true, total: [1])\n' }).diagnostics.filter((d) => d.code === 'E135').length === 2;
     const { createFrontend, makeR, instantiate, h, findNode } = await import('../runtime/client.js');
     // The second version starts n as text, so its action sets text too (a number would be E135).
     const page = (init, text) => compile({ 'main.clb': `page P at "/"\n  state n = ${init}\n  action bump()\n    n = ${init === '0' ? '2' : '"two"'}\n  view\n    button "Bump", on click bump\n    text "N {n} ${text}"\n` }).client;
@@ -4369,5 +4369,286 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
   // (end of client and CLI fixes)
 
   // ---------- bug hunt 2026-12-15: compiler fixes (add cases above this line) ----------
+  // Shared by the compiler-fix cases below: run a program's own tests plus the generated ones, or expect a code.
+  {
+    const runProg = async (name, files) => {
+      if (typeof files === 'string') files = { 'main.clb': files };
+      let r = compile(files);
+      if (!r.ok) { bad(name, formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources)); return; }
+      r = compile({ ...files, ...generateTests(r.decls) });
+      if (!r.ok) { bad(name, formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources)); return; }
+      let res;
+      try { res = await runTests({ serverCode: r.server, clientCode: r.client }); } catch (e) { bad(name, `the program does not load: ${e.message}`); return; }
+      if (res.failed || !res.passed) bad(name, res.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.error.message}`).join('\n') || 'no tests ran');
+      else ok(`${name} (${res.passed} tests)`);
+    };
+    const codes = (src) => compile(typeof src === 'string' ? { 'main.clb': src } : src).diagnostics;
+    const expectCode = (name, code, src, where) => {
+      const ds = codes(src).filter((d) => d.code === code && (!where || where(d)));
+      ds.length ? ok(name) : bad(name, `expected ${code}, got: ${codes(src).map((d) => `${d.code} ${d.line}:${d.col} ${d.message}`).join(' | ') || 'nothing'}`);
+    };
+    const noCode = (name, code, src) => {
+      const ds = codes(src).filter((d) => d.code === code);
+      ds.length ? bad(name, ds.map((d) => `${d.code} ${d.line}:${d.col} ${d.message}`).join(' | ')) : ok(name);
+    };
+
+    // 1. A call the generated code awaits, inside a quick function, made `await` in a plain arrow: the
+    // program compiled clean but did not load. It is E108 now, like a call to a dependency.
+    {
+      const svc = (body, extra = '') => `${extra}service S\n  action double(n: number) -> number\n    return n * 2\n  action go(ns: list of text) -> list of any\n    return ${body}\n`;
+      const forms = {
+        'a same-service action': svc('ns.map(n => double(number(n)))'),
+        '`ask ai`': svc('ns.map(n => ask ai "Summarize {n}")'),
+        'hashPassword': svc('ns.map(n => hashPassword(n))'),
+        'checkPassword': svc('ns.where(n => checkPassword(n, "x"))'),
+        'sleep': svc('ns.map(n => sleep(1))'),
+        'makeToken': svc('ns.map(n => makeToken(n, "1 hour"))'),
+        'checkToken': svc('ns.map(n => checkToken(n))'),
+        'a page action': 'page P at "/"\n  state xs = [1]\n  action label(n: number) -> text\n    return "n{n}"\n  action go()\n    xs = xs.map(x => label(x))\n  view\n    button "Go", on click go\n',
+        'a component action property': 'component C\n  takes pick: action, items: list of text\n  view\n    button "Go", on click go\n  action go()\n    let xs = items.map(i => pick(i))\n',
+        '`screen` in a test': 'test "t"\n  let xs = [1].map(x => screen)\n',
+        '`request` in a test': 'test "t"\n  let xs = ["/a"].map(x => request get x)\n',
+      };
+      const missed = [];
+      for (const [what, src] of Object.entries(forms)) {
+        const r = compile({ 'main.clb': src });
+        if (r.ok || !r.diagnostics.some((d) => d.code === 'E108' && /quick/.test(d.message) && /for` loop/.test(d.hint))) missed.push(`${what}: ${r.diagnostics.map((d) => d.code).join(',') || 'clean'}`);
+      }
+      missed.length ? bad('E108: awaited calls inside a quick function (actions, ask ai, async built-ins, properties, screen, request)', missed.join('\n'))
+        : ok('E108: awaited calls inside a quick function (actions, ask ai, async built-ins, properties, screen, request)');
+      // Calls that are not awaited still work inside a quick function, and generated code always parses.
+      const r = compile({ 'main.clb': svc('ns.map(n => text(round(number(n))).upper())') });
+      let parses = r.ok;
+      try { new Function('R', r.server); } catch { parses = false; }
+      parses ? ok('quick functions with plain built-ins still compile to valid JavaScript') : bad('quick functions with plain built-ins still compile to valid JavaScript', formatAll(r.diagnostics, r.sources));
+    }
+
+    // 2. Consecutive `let x = ask ai` lines run in R.parallel; a prompt with an awaited call broke the program.
+    await runProg('consecutive ask ai lines whose prompt calls a store run together', `${MODEL}
+service Sum
+  uses Items
+  action go() -> text
+    let a = ask ai "count {Items.count()}"
+    let b = ask ai "other"
+    return a + b
+
+test "both answers"
+  expect Sum.go() is not nothing
+`);
+
+    // 3. A model field named count, first or last: `c.count = ...` generated `__count(c) = ...`.
+    await runProg('assigning a model field named count, first or last', `model Counter
+  name: text
+  count: number = 0
+  first: text
+  last: text
+
+service CounterService
+  action bump(c: Counter) -> Counter
+    c.count = c.count + 1
+    c.first = "a"
+    c.last = "z"
+    return c
+
+page P at "/"
+  state c = Counter(name: "x")
+  view
+    input c.first, placeholder "First"
+    text "First is {c.first}."
+
+test "bump"
+  let c = CounterService.bump(Counter(name: "a"))
+  expect c.count is 1
+  expect c.first is "a"
+  expect c.last is "z"
+
+test "an input bound to a field named first"
+  render P
+  type "Ada" into "First"
+  expect screen has "First is Ada."
+`);
+
+    // 4. View loop variables named like generated code (`h` the element helper, `k` a component's place key).
+    await runProg('a page loop variable named h', `page Home at "/"
+  state hours = [1, 2]
+  view
+    for h in hours
+      text "Hour {h}"
+
+test "hours"
+  render Home
+  expect screen has "Hour 1"
+  expect screen has "Hour 2"
+`);
+    await runProg('a component loop variable named k keeps each instance separate', `component Toggle
+  state on = false
+  action flip()
+    on = not on
+  view
+    if on
+      button "On", on click flip
+    else
+      button "Off", on click flip
+
+component Group
+  takes keys: list of text
+  view
+    for k in keys
+      Toggle
+      text "Key {k}"
+    for h in keys
+      text "Again {h}"
+
+page Home at "/"
+  view
+    Group keys: ["x"]
+    Group keys: ["y"]
+
+test "independent toggles"
+  render Home
+  click "Off"
+  expect screen has "On"
+  expect screen has "Off"
+  expect screen has "Key y"
+  expect screen has "Again x"
+`);
+
+    // 5. Nothing-safety: a loop that assigns a checked value again forgets the check; `return nothing` in
+    // `-> Order` is E134; returning an `Order?` from `-> Order` is W111; `if xs.count is 0` then return checks xs.
+    {
+      const T = 'model Order\n  total: number\n\nstore Orders holds Order\n\nservice S\n  uses Orders\n';
+      expectCode('W111: a loop that assigns a checked value again forgets the check', 'W111', `${T}  action sum(ids: list of text) -> number\n    let o = Orders.find("first")\n    require o is not nothing, "missing"\n    let sum = 0\n    for id in ids\n      sum = sum + o.total\n      o = Orders.find(id)\n    return sum\n`, (d) => d.line === 13);
+      expectCode('W111: a while loop that assigns a checked value again forgets the check', 'W111', `${T}  action sum(n: number) -> number\n    let o = Orders.find("first")\n    require o is not nothing, "missing"\n    let i = 0\n    while i < n\n      i = i + o.total\n      o = Orders.find("x")\n    return i\n`, (d) => d.line === 13);
+      noCode('types accept: a loop that assigns a present value, or another field', 'W111', `${T}  action sum(ids: list of text) -> number\n    let o = Orders.find("first")\n    require o is not nothing, "missing"\n    let sum = 0\n    for id in ids\n      sum = sum + o.total\n      o = Orders.get(id)\n      o.total = 1\n    while sum < 10\n      sum = sum + o.total\n    return sum\n`);
+      expectCode('E134: `return nothing` in a `-> Order` action', 'E134', `${T}  action pick(id: text) -> Order\n    return nothing\n`, (d) => /returns nothing/.test(d.message) && d.line === 9);
+      noCode('types accept: `return nothing` in a `-> Order?` action', 'E134', `${T}  action pick(id: text) -> Order?\n    return nothing\n`);
+      expectCode('W111: returning `Order?` from a `-> Order` action', 'W111', `${T}  action pick(id: text) -> Order\n    return Orders.find(id)\n`, (d) => /says it returns Order/.test(d.message));
+      noCode('types accept: returning a checked `Order?`, or after `if xs.count is 0` returns', 'W111', `${T}  action pick(id: text) -> Order\n    let o = Orders.find(id)\n    require o is not nothing, "missing"\n    return o\n  action latest() -> number\n    let os = Orders.all()\n    if os.count is 0\n      return 0\n    return os.first.total\n`);
+    }
+
+    // 6, 9, 10. Generated tests: "works with valid input" meets `is`, `is one of` and `is not empty` requires and is
+    // skipped when a later require checks loaded data; "responds" accepts any answer but a crash; "renders" joins
+    // spaces like `screen`; get routes never put a list, model or file in the address.
+    {
+      const app = `${MODEL}
+service RoleService
+  action setRole(role: text) -> text
+    require role is one of ["admin", "user"], "Bad role"
+    return role
+  action named(name: text, tags: list of text) -> text
+    require name is "admin" and tags is not empty, "Only admin"
+    return name
+
+service ItemService
+  uses Items
+  action latest() -> Item
+    let all = Items.all()
+    require all is not empty, "No items yet"
+    return all.last
+  action total() -> number
+    return Items.count()
+  action viaLatest() -> text
+    return latest().title
+
+api ItemApi at "/api/items"
+  uses ItemService
+  get latest at "/latest"
+    return ItemService.latest()
+
+page Home at "/"
+  view
+    heading "Hello   world  "
+    text " Spaced"
+`;
+      await runProg('generated tests: requires the samples meet, data-dependent requires, any non-crash answer, spaces', app);
+      const gen = generateTests(compile({ 'main.clb': app }).decls);
+      const all = Object.values(gen).join('\n');
+      const want = ['RoleService.setRole: works with valid input', 'RoleService.named: works with valid input', 'ItemService.total: works with valid input', 'expect screen has "Hello world"', 'expect screen has "Spaced"', 'expect response.status < 500'];
+      const not = ['ItemService.latest: works with valid input', 'ItemService.viaLatest: works with valid input'];
+      const miss = [...want.filter((w) => !all.includes(w)), ...not.filter((w) => all.includes(w)).map((w) => `unexpected: ${w}`)];
+      miss.length ? bad('generated tests: which tests are written', miss.join('\n')) : ok('generated tests: which tests are written');
+    }
+
+    // 7. A required `file` or `any` field had no sample, so every generated model test failed.
+    await runProg('generated tests: required file and any fields get samples', `model Doc
+  title: text, required
+  photo: file, required
+  meta: any, required
+  pages: list of file
+
+service DocService
+  action keep(d: Doc, f: file) -> text
+    return d.title + f.name
+`);
+
+    // 9. E140: a get/delete route can't take a list, model or file (the query string holds plain text).
+    {
+      const api = (m, ps) => `model Point\n  x: number\n\nservice S\n  action f() -> text\n    return "x"\n\napi A at "/api"\n  uses S\n  ${m} find at "/f" with ${ps}\n    return S.f()\n`;
+      expectCode('E140: a list on a get route', 'E140', api('get', 'q: text, tags: list of text'), (d) => d.line === 10 && d.col === 34);
+      expectCode('E140: a model on a delete route', 'E140', api('delete', 'at: Point'));
+      expectCode('E140: a file on a get route', 'E140', api('get', 'f: file'));
+      noCode('no E140 for lists and models on post routes or plain query values', 'E140', api('post', 'tags: list of text, at: Point, f: file') + '  get g at "/g" with q: text, n: number, on: bool, d: date\n    return S.f()\n');
+      await runProg('generated tests for get routes with plain values', api('get', 'q: text, n: number, on: bool, d: date, mail: email'));
+    }
+
+    // 8. `cluub fix` renaming a field also renames it in `columns [...]` and `series [...]` lists.
+    {
+      const { fix } = await import('../compiler/index.js');
+      const files = {
+        'models/person.clb': 'model Person\n  first_name: text\n  age: number\n',
+        'ui/pages/home.clb': 'page Home at "/"\n  about "People"\n  state people = []\n  view\n    table people, columns ["first_name", "age"]\n    chart people, type "line", series ["first_name"]\n    text "first_name stays"\n',
+      };
+      const out = fix(files).files;
+      const page = out['ui/pages/home.clb'] || '';
+      (page.includes('columns ["firstName", "age"]') && page.includes('series ["firstName"]') && page.includes('text "first_name stays"') && out['models/person.clb']?.includes('firstName: text'))
+        ? ok('cluub fix: a renamed field is renamed in columns and series lists too') : bad('cluub fix: a renamed field is renamed in columns and series lists too', JSON.stringify(out));
+    }
+
+    // 11. Models turn a number into text for `text` and `id` fields, so passing one is not E135.
+    await runProg('a number passed to a text or id model field', `model Item
+  code: text
+  ref: id
+
+test "numbers become text"
+  let i = Item(code: 123, ref: 7)
+  expect i.code is "123"
+  expect i.ref is "7"
+`);
+    expectCode('E135: a number passed to an email model field', 'E135', 'model Item\n  mail: email\n\nservice S\n  action a() -> Item\n    return Item(mail: 1)\n');
+
+    // 12. A state named like a property (`label`, `max`, `type`) followed by an operator is a value.
+    await runProg('a state named like a property word starts an expression', `page Home at "/"
+  state label = "Hi"
+  state max = 3
+  state type = "a"
+  view
+    heading label + "!"
+    text max * 2
+    text max is 3
+    subheading type
+    text "Plain", label "Note"
+    heading label
+
+test "values"
+  render Home
+  expect screen has "Hi!"
+  expect screen has "6"
+  expect screen has "true"
+`);
+
+    // 13. E131 inside a quick function of an `allow ... when` rule.
+    expectCode('E131: user.<field> inside a quick function in a permission', 'E131', 'model Order\n  members: list of text\n\nstore Orders holds Order\n  allow read when item.members.where(m => m is user.email).count > 0\n', (d) => /user\.email/.test(d.message));
+    noCode('no E131 for user.id inside a quick function in a permission', 'E131', 'model Order\n  members: list of text\n\nstore Orders holds Order\n  allow read when item.members.where(m => m is user.id).count > 0\n');
+
+    // 14. Diagnostics about an action or route underline its name, not the `action` keyword.
+    {
+      const at = (src, code) => codes(src).find((d) => d.code === code);
+      const e134 = at('service S\n  action total(x: number) -> number\n    if x > 1\n      return 1\n', 'E134');
+      const e115 = at('service S\n  action a()\n    log 1\n  action a()\n    log 2\n', 'E115');
+      const r115 = at('api A at "/a"\n  get one at "/x"\n    return 1\n  get one at "/y"\n    return 2\n', 'E115');
+      const got = [e134 && [e134.line, e134.col, e134.length], e115 && [e115.line, e115.col, e115.length], r115 && [r115.line, r115.col, r115.length]];
+      JSON.stringify(got) === '[[2,10,5],[4,10,1],[4,7,3]]' ? ok('E134 and E115 underline the action or route name') : bad('E134 and E115 underline the action or route name', JSON.stringify(got));
+    }
+  }
   // (end of compiler fixes)
 }
