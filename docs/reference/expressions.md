@@ -137,7 +137,7 @@ let add = (a, b) => a + b
 
 * One parameter: `x => ...`. Zero or several: `() => ...`, `(a, b) => ...`.
 * The body is one expression; no statements.
-* The body may not call services, stores, apis or clients (E108: `Calls to Orders can't go inside a quick x => ... function`). Use a `for` loop.
+* The body may not call anything that waits for an answer: services, stores, apis, clients, actions of the same service, page or component, `action` properties, `ask ai`, `hashPassword`, `checkPassword`, `sleep`, `makeToken`, `checkToken` (E108: `Calls to Orders can't go inside a quick x => ... function`). Use a `for` loop.
 * A lambda can read names from the surrounding code.
 
 ## Operators

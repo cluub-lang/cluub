@@ -38,7 +38,7 @@ page Search at "/search"
 
 Properties can come in any order. A property name may not repeat in a useful way: for `to`, `placeholder`, `type`, `alt`, `label`, `class`, `style`, `disabled` and `options`, the first occurrence wins.
 
-A property word written directly after the element and followed by a comma or the end of the line is the element's value, not a property. This lets you bind state named like a property: `select style, options ["dark", "light"]`.
+A property word written directly after the element and followed by a comma, the end of the line or an operator is the element's value, not a property. This lets you bind or show state named like a property: `select style, options ["dark", "light"]`, `heading label + "!"`, `text max * 2`. A minus sign right before a number (`min -1`) still starts a property's value.
 
 ### `to`
 

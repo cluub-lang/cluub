@@ -332,6 +332,8 @@ Jobs from `run ... later` wait until the test says `wait for jobs` (they run the
 * Logic: `and`, `or`, `not`. Math: `+ - * / %` or `plus minus times divided by`.
 * Lists/text: `.count`, `.first`, `.last`, `.where(x => ...)`, `.map(x => ...)`, `.sortBy(x => ...)`,
   `.contains(x)`, `.add(x)`, `.upper()`, `.lower()`, `.trim()`.
+  A quick function `x => ...` can't call anything that waits for an answer (stores, services, apis, actions,
+  `ask ai`, `hashPassword`, `checkPassword`, `sleep`, `makeToken`, `checkToken`): E108, use a `for` loop.
 * Built-ins: `now()`, `today()`, `round(x, digits)`, `text(x)`, `number(x)`, `uuid()`, `json(x)`, `random(a, b)`, `sleep(ms)`, `hasAiKey()` (UI: has the end user saved their own AI key), `env.NAME` (backend only). In tests: `screen`.
 
 ## 8. AI

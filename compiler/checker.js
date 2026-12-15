@@ -49,6 +49,8 @@ export const FOLDERS = {
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
 };
 const UI = ['Page', 'Component', 'Layout'];
+// Built-ins the generated code awaits (codegen.js uses the same list).
+export const ASYNC_BUILTINS = ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken', 'sampleFile'];
 const SECRET = /(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/;
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const CAMEL = /^[a-z][A-Za-z0-9]*$/;
@@ -224,12 +226,14 @@ class Checker {
         seen.add(op.name);
       }
       if (!rule.cond) continue;
-      const walk = (e) => {
+      // Inside a quick function (`item.members.where(x => x is user.email)`) too, unless its parameter
+      // takes the name `user` or `item`.
+      const walk = (e, shadow = new Set()) => {
         if (!e || typeof e !== 'object') return;
-        if (Array.isArray(e)) { e.forEach(walk); return; }
-        if (e.kind === 'Lambda') return;
-        if (e.kind === 'Member' && this.permissionMember(e, m)) return;
-        for (const [k, v] of Object.entries(e)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v);
+        if (Array.isArray(e)) { e.forEach((x) => walk(x, shadow)); return; }
+        if (e.kind === 'Lambda') { walk(e.body, new Set([...shadow, ...e.params])); return; }
+        if (e.kind === 'Member' && this.permissionMember(e, m, shadow)) return;
+        for (const [k, v] of Object.entries(e)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v, shadow);
       };
       walk(rule.cond);
       this.expr(rule.cond, this.ctx(d, 'Store'), [new Map([['item', { kind: 'local' }]])]);
@@ -237,11 +241,12 @@ class Checker {
   }
 
   // Checks `item.a.b` against the model and `user.x` against id / role. True when the chain was handled.
-  permissionMember(e, m) {
+  permissionMember(e, m, shadow = new Set()) {
     const chain = [];
     let x = e;
     while (x.kind === 'Member') { chain.unshift(x); x = x.obj; }
     if (x.kind !== 'Name') return false;
+    if (shadow.has(x.name)) return false;
     if (x.name === 'user') {
       const p = chain[0];
       if (!['id', 'role'].includes(p.prop)) this.err('E131', `A permission can use \`user.id\` and \`user.role\`, not \`user.${p.prop}\`.`, 'Store what you need on the item (like `ownerId`) and compare it with `user.id`.', p);
@@ -342,18 +347,23 @@ class Checker {
   routes(d, routes, base) {
     const names = new Set();
     for (const r of routes) {
-      this.camelName(r.name, 'route', r);
-      if (names.has(r.name)) this.err('E115', `Route "${r.name}" is defined twice in ${d.name}.`, 'Each route needs its own name.', r);
+      this.camelName(r.name, 'route', r.nameAt || r);
+      if (names.has(r.name)) this.err('E115', `Route "${r.name}" is defined twice in ${d.name}.`, 'Each route needs its own name.', r.nameAt || r, r.name.length);
       names.add(r.name);
       if (r.method === 'OAUTH') this.oauthRoute(d, r, base);
       const sig = `${r.method === 'OAUTH' ? 'GET' : r.method} ${(base + r.pathText).replace(/\{\w+\}/g, '{}').replace(/\/$/, '')}`;
       (this.sigs ||= new Map());
       if (d.kind !== 'Api') { /* client routes call other servers */ }
-      else if (this.sigs.has(sig)) this.err('E115', `${d.name}.${r.name} has the same method and path as ${this.sigs.get(sig)} (${sig}).`, 'Only one route can answer a request; change the path or the method.', r);
+      else if (this.sigs.has(sig)) this.err('E115', `${d.name}.${r.name} has the same method and path as ${this.sigs.get(sig)} (${sig}).`, 'Only one route can answer a request; change the path or the method.', r.nameAt || r, r.name.length);
       else this.sigs.set(sig, `${d.name}.${r.name}`);
       r.allParams = routeParams(r, base);
       if (r.guard) this.guardExpr(r.guard, d);
       for (const p of r.params) this.checkType(p.type);
+      // A get/delete route reads its values from the query string, which holds only plain text.
+      if (d.kind === 'Api') for (const p of r.allParams.filter((x) => x.from === 'query' && x.type)) {
+        const what = p.type.name === 'list' ? 'a list' : p.type.name === 'file' ? 'a file' : this.decls.get(p.type.name)?.kind === 'Model' ? `a ${p.type.name}` : null;
+        if (what) this.err('E140', `${d.name}.${r.name} is a \`${r.method.toLowerCase()}\` route, so "${p.name}" comes from the address, which can't hold ${what}.`, `Use \`post\` (or \`put\`/\`patch\`) to send ${what}, or take plain values such as text and numbers.`, p, p.name.length);
+      }
       if (r.cache) {
         if (d.kind !== 'Api' || r.method !== 'GET') this.err('E138', `\`cache\` keeps answers of api \`get\` routes; ${d.name}.${r.name} is ${d.kind === 'Api' ? `a ${r.method.toLowerCase()} route` : 'a call to another server'}.`, 'Only reading routes can be cached: move `cache` to a `get` route of an api, or remove it.', r.cacheAt, 5);
         else if (fixedText(r.cache) === null || cacheMs(fixedText(r.cache)) === null) this.warn('W112', `cache must look like "30 seconds"${fixedText(r.cache) !== null ? `, not "${fixedText(r.cache)}"` : ''}; the route will not be cached.`, 'Use a number followed by seconds, minutes or hours, like `cache "5 minutes"`.', r.cache);
@@ -376,7 +386,7 @@ class Checker {
     const taken = r.provider === 'saml' ? [`POST ${at}/callback`, `GET ${at}/metadata`] : [`GET ${at}/callback`];
     (this.sigs ||= new Map());
     for (const cb of taken) {
-      if (this.sigs.has(cb)) this.err('E115', `${d.name}.${r.name} needs ${cb.slice(cb.indexOf(' ') + 1)} for the provider, but ${this.sigs.get(cb)} already uses it.`, 'Change one of the paths.', r);
+      if (this.sigs.has(cb)) this.err('E115', `${d.name}.${r.name} needs ${cb.slice(cb.indexOf(' ') + 1)} for the provider, but ${this.sigs.get(cb)} already uses it.`, 'Change one of the paths.', r.nameAt || r, r.name.length);
       else this.sigs.set(cb, `${d.name}.${r.name}`);
     }
   }
@@ -403,8 +413,8 @@ class Checker {
   actions(d, actions, ctx) {
     const names = new Set();
     for (const a of actions) {
-      this.camelName(a.name, 'action', a);
-      if (names.has(a.name)) this.err('E115', `Action "${a.name}" is defined twice in ${d.name}.`, undefined, a);
+      this.camelName(a.name, 'action', a.nameAt || a);
+      if (names.has(a.name)) this.err('E115', `Action "${a.name}" is defined twice in ${d.name}.`, undefined, a.nameAt || a, a.name.length);
       names.add(a.name);
       for (const p of a.params) { this.camelName(p.name, 'parameter', p); this.checkType(p.type); }
       this.checkType(a.returns);
@@ -412,7 +422,7 @@ class Checker {
       this.block(a.body, ctx, scope);
       const size = countStatements(a.body);
       if (size > 25) this.warn('W102', `Action "${a.name}" has ${size} statements.`,
-        'Split it into smaller actions that each do one thing (Single Responsibility Principle).', a);
+        'Split it into smaller actions that each do one thing (Single Responsibility Principle).', a.nameAt || a, a.name.length);
     }
   }
 
@@ -734,6 +744,7 @@ class Checker {
         }
         return;
       case 'AskAi':
+        this.noAwaitInLambda(ctx, '`ask ai`', e);
         if (UI.includes(ctx.kind)) this.err('E204', 'AI can only be called from a service, not from the UI.',
           'Move this into a service action and call it through an api. This keeps your AI keys secret and your UI simple.', e);
         this.expr(e.prompt, ctx, scopes);
@@ -747,6 +758,7 @@ class Checker {
         return;
       case 'Request':
         if (ctx.kind !== 'Test') this.err('E120', '`request` can only be used inside a `test`.', 'Pages call apis by name, e.g. `TodoApi.list()`.', e);
+        this.noAwaitInLambda(ctx, '`request`', e);
         this.expr(e.path, ctx, scopes); if (e.body) this.expr(e.body, ctx, scopes); return;
       case 'Name': return this.name(e, ctx, scopes);
       case 'Member': {
@@ -794,6 +806,7 @@ class Checker {
       if (b.backend && UI.includes(ctx.kind)) this.err('E205', n === 'env' ? '`env` holds server secrets and cannot be read in the UI.' : `\`${n}\` only works on the server, not in the UI.`, 'Read it in a service and send only what the page needs through an api.', e);
       if (b.test && ctx.kind !== 'Test') this.err('E120', `\`${n}\` is only available in tests.`, undefined, e);
       if (b.page && ctx.kind !== 'Page') this.err('E201', `\`${n}\` is the address's query string, so it only works in a page.`, 'Pass the value to the component or api that needs it.', e);
+      if (n === 'screen') this.noAwaitInLambda(ctx, '`screen`', e, n.length);
       e.ref = { kind: 'builtin' };
       return;
     }
@@ -803,8 +816,20 @@ class Checker {
     e.ref = { kind: 'unknown' };
   }
 
+  // Calls the generated code awaits (actions, apis, stores, AI, async built-ins) can't run inside a
+  // quick `x => ...` function, which is a plain (not async) JavaScript function.
+  noAwaitInLambda(ctx, what, at, len) {
+    if (ctx.inLambda) this.err('E108', `${what} can't go inside a quick \`x => ...\` function.`, 'Use a `for` loop instead: it can wait for each call.', at, len);
+  }
+
   call(e, ctx, scopes) {
     this.callInner(e, ctx, scopes);
+    if (ctx.inLambda) {
+      const c = e.callee;
+      const dep = c.kind === 'Member' && c.obj.kind === 'Name' && c.obj.ref?.kind === 'dep'; // reported by name()
+      if (!dep && (e.resolved || (c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ASYNC_BUILTINS.includes(c.name))))))
+        this.noAwaitInLambda(ctx, `Calls to ${c.kind === 'Name' ? c.name : 'this'}`, e);
+    }
     const awaited = e.resolved || (e.callee.kind === 'Name' && (e.callee.ref?.kind === 'prop' || (e.callee.ref?.kind === 'builtin' && e.callee.name === 'sleep')));
     if (ctx.inView && awaited) this.err('E117', 'A view can\'t call an api or an action while it is being drawn.',
       'Load the data into `state` in `when loaded` or in an action, then show the state in the view.', e);

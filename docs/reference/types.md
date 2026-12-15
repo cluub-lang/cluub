@@ -115,17 +115,17 @@ Anything else, including `any`, objects (`{...}`), `json(...)` results and clien
 | Code | When |
 |---|---|
 | [E109](/reference/errors#e109) | a field the model doesn't have: `order.totl`, also inside `where`/`map` functions, loops and views |
-| [E134](/reference/errors#e134) | a `-> T` action or route returns another type, returns nothing, or can reach its end without `return` or `fail` |
+| [E134](/reference/errors#e134) | a `-> T` action or route returns another type, returns nothing (`return nothing` or a bare `return`; `-> T?` may), or can reach its end without `return` or `fail` |
 | [E135](/reference/errors#e135) | a state assigned (or typed state started with) another type, a component property or action argument of the wrong type, a model field assigned the wrong type |
 | [E136](/reference/errors#e136) | arithmetic on something that is not a number, `+` with a yes/no value, list or model, `has` on a number or yes/no value |
 | [W110](/reference/errors#w110) | `a is b` where `a` and `b` can never be equal (text and number, two different models) |
-| [W111](/reference/errors#w111) | a value that may be `nothing` used as if present |
+| [W111](/reference/errors#w111) | a value that may be `nothing` used as if present, or returned from a `-> T` action or route (`return Orders.find(id)` in `-> Order`) |
 
 `text`, `email`, `url`, `date` and `id` all count as text. An object literal fits any model. Model values crossing an api keep their fields, so a page gets the same checks on what an api returns.
 
 ### Nothing-safety and narrowing
 
-`T?` values, `Store.find(...)`, `.first`, `.last`, `checkToken(...)` and `user` may be `nothing`. Reading a field, calling a method, doing arithmetic with one, or passing it to an action parameter that is not optional is warning **W111** until the code has checked it:
+`T?` values, `Store.find(...)`, `.first`, `.last`, `checkToken(...)` and `user` may be `nothing`. Reading a field, calling a method, doing arithmetic with one, passing it to an action parameter that is not optional, or returning it from a `-> T` action or route that is not optional is warning **W111** until the code has checked it:
 
 ```cluub
 model Order
@@ -157,7 +157,7 @@ service OrderService
     return user.id
 ```
 
-The check can be `if x is not nothing` (inside the `if`), `if x is nothing` or `if not x` followed by `return` or `fail` (after the `if`), `else` branches, `require x is not nothing, "..."`, `x is not nothing and x.field`, and `x is not empty`. A list checked with `xs is not empty` (or `xs.count > 0`) has a present `xs.first` and `xs.last`. Assigning `x` again forgets the check. Fields work the same way: `if order.customer is not nothing` then `order.customer.name`.
+The check can be `if x is not nothing` (inside the `if`), `if x is nothing` or `if not x` followed by `return` or `fail` (after the `if`), `else` branches, `require x is not nothing, "..."`, `x is not nothing and x.field`, and `x is not empty`. A list checked with `xs is not empty` (or `xs.count > 0`, or `if xs.count is 0` followed by `return` or `fail`) has a present `xs.first` and `xs.last`. Assigning `x` again forgets the check, also before that line inside a `for` or `while` loop, because the next round sees the new value. Fields work the same way: `if order.customer is not nothing` then `order.customer.name`.
 
 Not reported: views (member access there is null-safe), tests (a failing read fails the test anyway), `.count`, `.first`, `.last`, `.sortBy`, `.take`, `.skip` and `.reversed()` (safe on `nothing`), text interpolation of the value itself, and `user` in api routes guarded with `for signed in` or `for role`.
 
