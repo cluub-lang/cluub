@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Docs: a built app [runs on Bun and Deno](/guide/deployment#what-cluub-build-produces), checked in CI.
+
 ## [0.1.0-beta.8] - 2026-12-27
 
 Faster apps without changes to your code: pages arrive as ready HTML with their data, pages with nothing to run send no JavaScript, repeated reads are answered from memory, and lists redraw only what changed.

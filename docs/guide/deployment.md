@@ -36,6 +36,15 @@ node dist/start.mjs
 
 `dist/start.mjs` treats the folder *above* `dist/` as the project root: `.env` and file stores (`storage/...`) are read from there. To ship only the build, copy `dist/` into an empty folder and run it from there. The [Docker example](#docker) does exactly this.
 
+**Bun and Deno** run a built app too:
+
+```bash
+bun dist/start.mjs
+deno run -A dist/start.mjs
+```
+
+On every push, CI starts a built app with a JSON-file store on both and checks pages, sign-in, saved data and live updates. The full test suite, the `cluub` command and the database stores are only tested on Node, so try those on your runtime first.
+
 `cluub dev` writes to the same `dist/` folder, adding hot updates. Run `cluub build` before deploying, so you don't ship a dev build.
 
 ## Starting the server
