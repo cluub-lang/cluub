@@ -8,19 +8,26 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 - [Automatic caching](/guide/performance#automatic-caching): the answers of service actions and `get` routes that only read stores (in memory, JSON files or SQLite) are kept until one of those stores changes. The compiler decides which ones are safe to keep; answers that depend on the user, permissions, `env`, time, random values, AI or clients are never kept. `autoCache "off"` turns it off.
 
-- [Server rendering and preloading](/guide/performance#server-rendering-and-preloading): a page arrives as ready HTML with its data, made for the visitor who asked, and the browser takes it over without asking again or redrawing. In our benchmark a page with 100 rows shows them after 113 ms instead of 486 ms. `serverRender "off"` turns it off.
+- [Server rendering and preloading](/guide/performance#server-rendering-and-preloading): a page arrives as ready HTML with its data, made for the visitor who asked, and the browser takes it over without asking again or redrawing. In our benchmark a page with 100 rows shows them after 124 ms instead of 486 ms. `serverRender "off"` turns it off.
 - [Pages without JavaScript](/guide/performance#pages-without-javascript): a page with no state, actions, loading, events or UI kit elements is sent as plain HTML and CSS. The compiler decides this per page.
 
 ### Changed
 
 - [Lists](/guide/performance#lists): a `for` list is drawn again only when a state it shows was set, and then only its changed rows; elements of items with an `id` move with their item. Removing one of 1,000 rows takes 1.0 ms instead of 6.5 ms, typing beside them 0.2 ms instead of 1.0 ms.
-- Browsers download half as much JavaScript (86 KB instead of 172 KB on our benchmark page): the server's part of the runtime is no longer sent, and all files are requested at once.
+- Browsers download 45% less JavaScript (94 KB instead of 172 KB on our benchmark page): the server's part of the runtime is no longer sent, and all files are requested at once.
 - `Store.list(skip:, take:)` without `where` or `sortBy` on a memory or JSON-file store copies only the items of the page.
 - A signed-out visitor to a page `for signed in else go to "..."` gets a redirect from the server.
-- The chosen theme is also kept in a `cluub_theme` cookie, so pages arrive in the right colours.
+- The chosen theme is also kept in a `cluub_theme` cookie, so pages arrive in the right colours. A theme chosen before this version is used again from the first page with scripts on. A remembered theme the app no longer has is ignored.
 - Links and images: `javascript:` addresses hidden with control characters or line breaks are replaced with `#` too.
 - [`benchmarks/run.mjs`](https://github.com/cluub-lang/cluub/tree/main/benchmarks) measures requests, first view and list operations; its numbers are attached to every GitHub release.
 - `npm test` runs its independent parts at the same time; `node tests/run.js <part>` runs one of them.
+
+### Fixed
+
+- Built-in functions in the defaults of parameters and `takes` (`d: date = now()`) compiled but failed when they ran.
+- A checkbox, input, select or upload bound to a loop variable named `e` (or `v`, `f` in some elements) changed nothing.
+- Pages with letters outside English in their path (`/café`) could not be opened from the address bar.
+- With `fields`, two boxes filled at the same moment kept only the last one.
 
 ## [0.1.0-beta.7] - 2026-12-15
 

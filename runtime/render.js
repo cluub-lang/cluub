@@ -10,7 +10,7 @@ export const scriptJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 
 // The drawn tree (vnodes of runtime/client.js) as HTML. Event handlers are left out: the browser adds them.
 export function toHtml(nodes, selected = null) {
-  let out = '';
+  let out = '', chosen = false; // of two options with the same value, the first is the chosen one
   for (const n of nodes) {
     if (n.text !== undefined) { out += escapeHtml(n.text); continue; }
     if (!NAME.test(n.tag)) continue;
@@ -21,7 +21,7 @@ export function toHtml(nodes, selected = null) {
       if (k === 'value' && (n.tag === 'select' || n.tag === 'textarea')) continue;
       out += ` ${k}="${escapeHtml(k === 'href' || k === 'src' ? safeUrl(v) : v)}"`;
     }
-    if (n.tag === 'option' && selected !== null && String(n.props.value) === selected) out += ' selected';
+    if (n.tag === 'option' && !chosen && selected !== null && String(n.props.value) === selected) { out += ' selected'; chosen = true; }
     out += '>';
     if (VOID.has(n.tag)) continue;
     // The HTML parser drops a newline right after <textarea>.
@@ -36,32 +36,45 @@ export function toHtml(nodes, selected = null) {
 // must not make it (a route that changes something, asks the AI, ...): the page is then drawn as it is while that
 // call is waiting, and the browser makes it. Gives { html, title, answers } or { redirect }. html is null when
 // the browser should draw the page itself (it failed here, went to another page, or took longer than `limit`).
-export async function renderPage(prog, { path, ask, theme = null, limit = 1000, tick = (f) => setTimeout(f, 0) }) {
-  const answers = [], never = new Promise(() => {});
-  let flying = 0, visits = 0, redirect = null, over = false, idle = () => {};
+// Page code can wait or loop for as long as it likes in a browser, but not here: a loop is stopped after `busyLimit`
+// ms without a pause, a page may make `maxCalls` calls, and nothing of it runs on once this function is done.
+export async function renderPage(prog, { path, ask, theme = null, limit = 1000, busyLimit = 100, maxCalls = 50, tick = (f) => setTimeout(f, 0) }) {
+  const answers = [], never = new Promise(() => {}), pause = () => new Promise((r) => tick(r));
+  let flying = 0, calls = 0, visits = 0, redirect = null, over = false, gaveUp = false, awake = Date.now(), wake = () => {};
+  const giveUp = () => { gaveUp = over = true; fe.stop(); wake(); };
   const request = (method, url) => {
     if (method !== 'GET' || over) return never;
+    if (++calls > maxCalls) { giveUp(); return never; }
     flying++;
-    return Promise.resolve().then(() => ask(url)).catch(() => null).then((a) => {
+    // The pause lets the server answer others (and the time limit work) between two calls of a page that loops.
+    return Promise.resolve().then(() => ask(url)).catch(() => null).then(async (a) => {
+      await pause();
+      awake = Date.now();
       flying--;
-      if (!flying) idle();
+      if (!flying) wake();
       if (over || !a) return never;
       answers.push([url, a.status, a.body]);
       return a;
     });
   };
-  const fe = createFrontend(prog, { request, headless: true, strict: true, quiet: true, theme, onNavigate: () => { visits++; }, onRedirect: (to) => { redirect = to; } });
-  fe.start(path);
+  const turn = () => { if (over || Date.now() - awake > busyLimit) throw new Error('This page takes too long to draw on the server.'); };
+  const fe = createFrontend(prog, { request, headless: true, strict: true, quiet: true, theme, turn,
+    onNavigate: () => { if (++visits > 1) giveUp(); }, onRedirect: (to) => { redirect = to; over = true; fe.stop(); wake(); } });
   let timer;
-  const late = new Promise((r) => { timer = setTimeout(() => r(true), limit); });
-  // Done when no answer is awaited and the page asked for nothing more after the last one.
-  const done = (async () => { do { if (flying) await new Promise((r) => { idle = r; }); await new Promise((r) => tick(r)); } while (flying && !over); return false; })();
-  const slow = await Promise.race([done, late]);
-  over = true; idle();
-  clearTimeout(timer);
-  if (redirect) return { redirect };
-  if (slow || fe.crash || visits > 1) return { html: null, title: null, answers };
-  fe.draw();
-  if (fe.crash) return { html: null, title: null, answers };
-  return { html: toHtml(fe.tree), title: fe.title, answers, still: fe.still, parts: fe.parts };
+  try {
+    fe.start(path);
+    const late = new Promise((r) => { timer = setTimeout(() => r(true), limit); });
+    // Done when no answer is awaited and the page asked for nothing more after the last one.
+    const done = (async () => { do { if (flying && !over) await new Promise((r) => { wake = r; }); await pause(); } while (flying && !over); return false; })();
+    const slow = await Promise.race([done, late]);
+    over = true;
+    if (redirect) return { redirect };
+    if (!slow && !gaveUp && !fe.crash) fe.draw();
+    if (slow || gaveUp || fe.crash) return { html: null, title: null, answers: gaveUp ? [] : answers };
+    return { html: toHtml(fe.tree), title: fe.title, answers, still: fe.still, parts: fe.parts };
+  } finally { over = true; clearTimeout(timer); fe.stop(); wake(); }
 }
+
+// The built-in functions page code gets on the server: `sleep` never ends (the page is drawn as it is then), and
+// `log` stays silent: it is for the visitor's own console, and may hold their data.
+export const serverSide = (B) => ({ B: { ...B, sleep: () => new Promise(() => {}) }, log: () => {} });

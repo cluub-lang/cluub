@@ -15,6 +15,7 @@ class Element {
   replaceChild(n, old) { this.insertBefore(n, old); this.removeChild(old); return old; }
   getAttribute(k) { return this.attrs[k] ?? null; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttributeNames() { return Object.keys(this.attrs); }
   removeAttribute(k) { delete this.attrs[k]; }
   get className() { return this.attrs.class ?? ''; } set className(v) { this.attrs.class = v; }
   get type() { return this.attrs.type ?? (this.tagName === 'INPUT' ? 'text' : ''); }
@@ -23,8 +24,8 @@ class Element {
   get checked() { return this.ownChecked ?? this.defaultChecked; } set checked(v) { this.ownChecked = v; }
   get defaultSelected() { return 'selected' in this.attrs; }
   get defaultValue() { return this.tagName === 'TEXTAREA' ? this.textContent : this.attrs.value ?? ''; }
-  get selectedIndex() { const l = this.options; if (this.own !== null) return l.findIndex((o) => o.value === this.own); return Math.max(0, l.findIndex((o) => o.defaultSelected)); }
-  get value() { if (this.tagName === 'SELECT') return this.options[this.selectedIndex]?.value ?? ''; return this.own ?? this.defaultValue; }
+  get selectedIndex() { const l = this.options; if (this.own !== null) return l.findIndex((o) => o.value === this.own); return Math.max(0, l.map((o) => o.defaultSelected).lastIndexOf(true)); }
+  get value() { if (this.tagName === 'SELECT') return this.options[this.selectedIndex]?.value ?? ''; const v = this.own ?? this.defaultValue; return this.tagName !== 'INPUT' ? v : this.type === 'date' && !/^\d{4}-\d\d-\d\d$/.test(v) ? '' : this.type === 'color' && !/^#[0-9a-f]{6}$/i.test(v) ? '#000000' : v.replace(/[\r\n]/g, ''); }
   set value(v) { this.own = String(v); }
   get textContent() { return this.childNodes.map((c) => c.nodeValue ?? c.textContent).join(''); }
   all(tag, out = []) { for (const c of this.childNodes) if (c.nodeType === 1) { if (tag === '*' || c.tagName === tag.toUpperCase()) out.push(c); c.all(tag, out); } return out; }

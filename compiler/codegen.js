@@ -328,7 +328,7 @@ class Gen {
         return out + '\n';
       }
       case 'For': return `${pad}for (const ${id(s.var)} of __list(${E(s.iter)})) {\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
-      case 'While': return `${pad}while (${E(s.cond)}) {\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
+      case 'While': return `${pad}while (${E(s.cond)}) {${['page', 'component'].includes(cx.mode) ? ' $.turn();' : ''}\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
       case 'Try': return `${pad}try {\n${this.block(s.body, cx, ind + 1)}${pad}} catch ($e) {\n${pad}  if ($e?.name === 'TestFailure') throw $e;\n${pad}  const ${id(s.errName)} = R.toError($e);\n${this.block(s.handler, cx, ind + 1)}${pad}}\n`;
       case 'Log': return `${pad}R.log(${E(s.value)});\n`;
       case 'ExprStmt': return `${pad}${E(s.expr)};\n`;
@@ -487,7 +487,7 @@ class Gen {
       if (d.kind === 'Layout') out += `layouts.${d.name} = (slot, $) => {\n  const C = $.C;\n  return ${this.view(d.view || [], { mode: 'layout', safe: true }, 2)};\n};\n`;
       if (d.kind === 'Page') out += this.page(d);
     }
-    out += `\nreturn { models, components, layouts, pages, apiSpec, app: ${this.app(app)} };\n`;
+    out += `\nreturn { models, components, layouts, pages, apiSpec, app: ${this.app(app)}, themes: ${S(decls.filter((x) => x.kind === 'Theme').map((x) => x.name))} };\n`;
     return out;
   }
 
@@ -500,7 +500,7 @@ class Gen {
     let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}, slots = {}) => {\n  const C = $.C; ${defaults}\n`;
     if (d.states.length || d.actions.length) {
       out += `  const s = $.local(k, () => ({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join(', ')}}));\n  const a = {};\n`;
-      for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing(ac.body, `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  }`)};\n`;
+      for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  }`)};\n`;
     }
     return `${out}  return ${this.view(d.view || [], cx, 2)};\n};\n`;
   }
@@ -515,7 +515,7 @@ class Gen {
     const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}${isStill(d, this.decls) ? ', still:true' : ''}`;
     let out = `pages.push({${meta},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C, __m = $.memo();\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
-    for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing(ac.body, `async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  }`)};\n`;
+    for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  }`)};\n`;
     const changed = (d.onChange || []).map((w) => `${S(w.channel)}: ${this.changing(w.body, `async () => {\n${this.block(w.body, cx, 4)}    }`)}`).join(', ');
     out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: ${this.changing(d.onLoad, `async () => {\n${this.block(d.onLoad || [], cx, 3)}    }`)},\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
     // Code splitting (cluub build): the page's code goes to its own file; the main bundle keeps only
@@ -599,7 +599,8 @@ class Gen {
     let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
     const bound = root?.kind === 'Name' && root.ref?.kind === 'state';
     if (bound) {
-      opts.push(`set: (v) => { ${this.target(n.arg, cx)} = v; $.touch(); }`);
+      opts.push(`set: ($v) => { ${this.target(n.arg, cx)} = $v; $.touch(); }`);
+      if (n.tag === 'fields') opts.push(`get: () => ${this.expr(n.arg, cx)}`);
       opts.push(`name: ${S(n.arg.kind === 'Member' ? n.arg.prop : n.arg.name)}`);
     }
     const kids = n.children.filter((c) => c.kind !== 'On');
@@ -657,19 +658,19 @@ class Gen {
         P.type = '"checkbox"';
         P.checked = `!!(${arg})`;
         const user = P.onchange;
-        P.onchange = target ? `$.on(async (e) => { ${target} = e.target.checked;${touch}${user ? ` await (${user})(e);` : ''} })` : user;
+        P.onchange = target ? `$.on(async ($e) => { ${target} = $e.target.checked;${touch}${user ? ` await (${user})($e);` : ''} })` : user;
         tag = 'input';
       } else if (tag === 'select') {
         const opts = prop('options');
         P.value = `__t(${arg})`;
         const user = P.onchange;
-        P.onchange = `$.on(async (e) => { ${target ? `${target} = e.target.value;${touch}` : ''}${user ? ` await (${user})(e);` : ''} })`;
+        P.onchange = `$.on(async ($e) => { ${target ? `${target} = $e.target.value;${touch}` : ''}${user ? ` await (${user})($e);` : ''} })`;
         children = `__list(${opts ? this.expr(opts.value, cx) : '[]'}).map((o) => h("option", {value: __t(o)}, [__t(o)]))`;
       } else {
         const isNum = P.type === '"number"';
         P.value = `__t(${arg})`;
         const user = P.oninput;
-        if (target) P.oninput = `(e) => { ${target} = ${isNum ? "(e.target.value === '' ? null : Number(e.target.value))" : 'e.target.value'};${touch}${user ? ` (${user})(e);` : ''} }`;
+        if (target) P.oninput = `($e) => { ${target} = ${isNum ? "($e.target.value === '' ? null : Number($e.target.value))" : '$e.target.value'};${touch}${user ? ` (${user})($e);` : ''} }`;
         if (prop('multiline')) tag = 'textarea';
       }
     } else if (tag === 'link') {
@@ -688,7 +689,7 @@ class Gen {
       if (accept) P.accept = this.expr(accept.value, cx);
       if (!P['"aria-label"']) P['"aria-label"'] = P.placeholder || '"Choose a file"';
       const user = P.onchange;
-      P.onchange = `$.on(async (e) => { const f = e.target.files?.[0]; if (!f) return; ${target ? `${target} = await $.upload(f); $.touch();` : 'await $.upload(f);'}${user ? ` await (${user})(e);` : ''} })`;
+      P.onchange = `$.on(async ($e) => { const $f = $e.target.files?.[0]; if (!$f) return; ${target ? `${target} = await $.upload($f); $.touch();` : 'await $.upload($f);'}${user ? ` await (${user})($e);` : ''} })`;
       children = '[]'; tag = 'input';
     } else if (tag === 'form') {
       if (!P.onsubmit) P.onsubmit = '$.submit(null)';
@@ -757,7 +758,7 @@ function isStill(page, decls) {
     if (!d) return false;
     if (seen.has(d)) return true;
     seen.add(d);
-    return !d.states?.length && !d.actions?.length && !d.onLoad?.length && !d.onChange?.length && !readsBrowser(d.title) && (d.view || []).every(node);
+    return !d.states?.length && !d.actions?.length && !d.onLoad?.length && !d.onChange?.length && !readsBrowser(d.title) && !readsBrowser((d.takes || []).map((t) => t.default)) && (d.view || []).every(node);
   };
   const node = (n) => {
     if (n.kind === 'On' || (n.kind === 'El' && (REDRAWN.has(n.tag) || n.props.some((p) => p.name === 'on')))) return false;

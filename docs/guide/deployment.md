@@ -26,7 +26,7 @@ dist/
         └── compiler/diagnostics.js
 ```
 
-The whole `dist/` folder is about 800 KB for the `showcase` template. An interactive page downloads about 86 KB of JavaScript (uncompressed, not minified or bundled); a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
+The whole `dist/` folder is about 800 KB for the `showcase` template. An interactive page downloads about 94 KB of JavaScript (uncompressed, not minified or bundled); a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
 
 **`dist/` is standalone.** It contains its own copy of the runtime, so a server only needs Node.js 18 or newer, not the Cluub toolchain:
 

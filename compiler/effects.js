@@ -27,13 +27,15 @@ export function createEffects(decls) {
   const done = new Map(), models = new Map();
   const NONE = { safe: false, pure: false, reads: new Set(), lists: false };
 
-  // Making a model runs the defaults of its fields (and of the models inside it).
+  // Making a model runs the defaults of its fields, and of every model that can be inside it.
   function model(name, out) {
     if (!models.has(name)) {
-      const own = { safe: true, pure: true, reads: new Set(), lists: false };
+      const own = { safe: true, pure: true, reads: new Set(), lists: false }, all = new Set();
+      const reach = (t) => { if (!t) return; if (byName('Model', t.name) && !all.has(t.name)) { all.add(t.name); for (const f of byName('Model', t.name).fields) reach(f.type); } reach(t.of); };
+      reach({ name });
+      models.set(name, NONE); // while its defaults are read: one that makes this model again is not worked out
+      for (const m of all) for (const f of byName('Model', m).fields) walk(f.default, own, null);
       models.set(name, own);
-      const types = (t) => { if (!t) return; if (byName('Model', t.name)) model(t.name, own); types(t.of); };
-      for (const f of byName('Model', name)?.fields || []) { walk(f.default, own, null); types(f.type); }
     }
     merge(out, models.get(name));
   }
@@ -99,14 +101,14 @@ export function createEffects(decls) {
   // Whether page or component code may change a list or an object in place (`rows.add(x)`, `todo.done = true`), or
   // calls something this file doesn't know. Setting a whole state (`rows = ...`) is not in place. Actions, callbacks
   // and api calls are left to themselves: an action is looked at where it is written, and an api gets copies.
-  function changesInPlace(n, own = new Set()) {
-    const inside = (x) => changesInPlace(x, own);
+  function changesInPlace(n, own = new Set(), names = declared(n)) {
     if (!n || typeof n !== 'object') return false;
     if (Array.isArray(n)) {
-      if (n.some((s) => s?.kind === 'Let')) own = new Set([...own, ...ownLists(n)]);
-      return n.some((x) => changesInPlace(x, own));
+      // A list the block makes itself counts as its own after its `let`, and only when nothing else in the code has that name.
+      const lists = n.some((s) => s?.kind === 'Let') ? ownLists(n).filter((l) => names.get(l.name) === 1) : [];
+      return n.some((x, i) => changesInPlace(x, lists.length ? new Set([...own, ...lists.filter((l) => l.at < i).map((l) => l.name)]) : own, names));
     }
-    const mine = (e) => e.kind === 'Name' && own.has(e.name);
+    const mine = (e) => e.kind === 'Name' && e.ref?.kind === 'local' && own.has(e.name);
     if (n.kind && !STATEMENTS.has(n.kind) && !EXPRESSIONS.has(n.kind) && !['GoTo', 'UseTheme', 'StreamInto'].includes(n.kind)) return true;
     if (n.kind === 'Assign' && n.target.kind !== 'Name' && !mine(n.target.obj)) return true;
     if (n.kind === 'Call') {
@@ -115,7 +117,15 @@ export function createEffects(decls) {
       if (c.kind === 'Member' && !(c.obj.kind === 'Name' && c.obj.ref?.kind === 'dep') && (!METHODS.has(c.prop) || (CHANGING.has(c.prop) && !mine(c.obj)))) return true;
       if (!['Name', 'Member'].includes(c.kind)) return true;
     }
-    return Object.entries(n).some(([k, v]) => !SKIP.has(k) && inside(v));
+    return Object.entries(n).some(([k, v]) => !SKIP.has(k) && changesInPlace(v, own, names));
+  }
+  // How often each name is declared (let, for, catch, x => ...) in a piece of code.
+  function declared(n, out = new Map()) {
+    if (!n || typeof n !== 'object') return out;
+    const add = (x) => out.set(x, (out.get(x) || 0) + 1);
+    if (n.kind === 'Let') add(n.name); else if (n.kind === 'For') add(n.var); else if (n.kind === 'Try') add(n.errName); else if (n.kind === 'Lambda') n.params.forEach(add);
+    for (const [k, v] of Object.entries(n)) if (!SKIP.has(k)) declared(v, out);
+    return out;
   }
   // The lists a block makes itself (`let out = []`, `let copy = rows.slice(0)`) and only fills before it uses them
   // for anything else: changing one of those changes nothing that is on the page.
@@ -145,7 +155,7 @@ export function createEffects(decls) {
         for (const [k, x] of Object.entries(n)) if (!SKIP.has(k)) look(x, i);
       };
       for (let i = at + 1; i < block.length; i++) look(block[i], i);
-      if (clear && firstUse > lastChange) out.push(s.name);
+      if (clear && firstUse > lastChange) out.push({ name: s.name, at });
     });
     return out;
   }
@@ -154,6 +164,7 @@ export function createEffects(decls) {
   // the time, the theme, what the visitor typed into an element): then it is drawn every time.
   function shows(nodes) {
     const states = new Set(), inside = new Set();
+    let depth = 0; // inside a component's own view, whose slot shows what the page gave it (looked at there)
     const value = (e) => {
       if (!e || typeof e !== 'object') return true;
       if (Array.isArray(e)) return e.every(value);
@@ -170,10 +181,12 @@ export function createEffects(decls) {
       if (!d) return false;
       if (inside.has(d)) return true;
       inside.add(d);
-      return !d.states?.length && !d.actions?.length && (d.takes || []).every((t) => value(t.default)) && (d.view || []).every(node);
+      return !d.states?.length && !d.actions?.length && (d.takes || []).every((t) => value(t.default)) && own(d);
     };
+    const own = (d) => { depth++; const ok = (d.view || []).every(node); depth--; return ok; };
     const node = (n) => {
-      if (n.kind === 'On' || n.kind === 'Slot') return n.kind === 'On' || (n.children || []).every(node);
+      if (n.kind === 'On') return true;
+      if (n.kind === 'Slot') return n.children ? n.children.every(node) : depth > 0; // a page's slot shows another page
       if (n.kind === 'El' && REDRAWN.has(n.tag)) return false;
       if (n.kind === 'Comp') {
         const isAction = (a) => n.decl?.takes?.find((t) => t.name === a.name)?.type?.name === 'action';
@@ -191,7 +204,7 @@ export function createEffects(decls) {
   const result = (o) => ({ safe: o.safe, lists: o.lists, reads: o.pure && o.safe && o.reads.size ? [...o.reads].sort() : null });
   return {
     changesInPlace, shows,
-    viewChanges: (d) => changesInPlace(drawn(d.view)),
+    viewChanges: (d) => changesInPlace([drawn(d.view), d.title, (d.takes || []).map((t) => t.default), d.kind === 'Component' ? d.states.map((x) => x.init) : null]),
     action: (service, name) => result(action(service, name)),
     route(r) {
       const out = { safe: true, pure: true, reads: new Set(), lists: false };

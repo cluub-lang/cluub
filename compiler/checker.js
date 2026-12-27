@@ -419,6 +419,7 @@ class Checker {
       for (const p of a.params) { this.camelName(p.name, 'parameter', p); this.checkType(p.type); }
       this.checkType(a.returns);
       const scope = new Map(a.params.map((p) => [p.name, { kind: 'local' }]));
+      for (const p of a.params) if (p.default) this.expr(p.default, ctx, [scope]);
       this.block(a.body, ctx, scope);
       const size = countStatements(a.body);
       if (size > 25) this.warn('W102', `Action "${a.name}" has ${size} statements.`,
@@ -433,6 +434,7 @@ class Checker {
     this.routes(d, d.routes, d.baseText);
     for (const r of d.routes) {
       const scope = new Map(r.allParams.map((p) => [p.name, { kind: 'local' }]));
+      for (const p of r.allParams) if (p.default) this.expr(p.default, ctx, []);
       if (r.method === 'OAUTH') scope.set('profile', { kind: 'local' });
       this.block(r.body, ctx, scope);
     }
@@ -485,6 +487,7 @@ class Checker {
     if (d.uses?.length) this.err('E203', 'Components cannot use dependencies.', 'Pass data in with `takes` (pages own data, components display it).', d);
     for (const p of d.takes) { this.camelName(p.name, 'property', p); this.checkType(p.type); }
     const ctx = this.ctx(d, 'Component');
+    for (const p of d.takes) if (p.default) this.expr(p.default, ctx, []);
     this.stateInits(d, ctx);
     this.actions(d, d.actions, ctx);
     if (d.view) this.view(d.view, ctx, new Map());

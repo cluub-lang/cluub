@@ -160,11 +160,21 @@ function selectValue(el, props) {
 
 // ---------- taking over a page the server drew ----------
 // Whether the visitor (or the browser, filling in a password) changed a control before the scripts ran.
-function touched(el) {
-  if (el.tagName === 'SELECT') { const l = [...el.options], d = l.findIndex((o) => o.defaultSelected); return l.length > 0 && el.selectedIndex !== Math.max(0, d); }
+function touched(doc, el) {
+  if (el.tagName === 'SELECT') {
+    // Untouched, a browser shows the last option marked as selected, else the first one that can be chosen.
+    const l = [...el.options], marked = l.map((o) => !!o.defaultSelected).lastIndexOf(true);
+    return l.length > 0 && el.selectedIndex !== (marked >= 0 ? marked : Math.max(0, l.findIndex((o) => !o.disabled)));
+  }
   if (el.type === 'file') return !!el.files?.length;
   if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
-  return (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.value !== el.defaultValue;
+  if ((el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') || el.value === el.defaultValue) return false;
+  if (el.tagName === 'TEXTAREA') return el.value !== el.defaultValue.replace(/\r\n?/g, '\n');
+  // Browsers show some values differently (a date box drops the time, a text box the line breaks): compare with
+  // what a new box with the same attributes shows.
+  const fresh = doc.createElement('input');
+  for (const k of el.getAttributeNames()) if (/^(type|min|max|step|multiple|value)$/.test(k)) fresh.setAttribute(k, el.getAttribute(k));
+  return el.value !== fresh.value;
 }
 // Goes through the elements the server sent next to the drawn tree: adds the event handlers, sets what differs,
 // and replaces only what doesn't match. Elements stay in place, so focus, scrolling and typed text do too.
@@ -188,7 +198,10 @@ function adoptChildren(doc, el, kids, typed) {
   while (dom) { const next = dom.nextSibling; el.removeChild(dom); dom = next; }
 }
 function adoptNode(doc, el, v, typed) {
-  const keep = touched(el);
+  const keep = touched(doc, el);
+  // An attribute only the server's drawing had (it drew the other branch of an `if`) goes. toHtml adds `selected`.
+  const has = new Set(Object.entries(v.props).filter(([, x]) => x !== null && x !== undefined).map(([k]) => k.toLowerCase()));
+  for (const k of el.getAttributeNames()) if (!has.has(k.toLowerCase()) && k !== 'selected' && !(keep && (k === 'value' || k === 'checked'))) el.removeAttribute(k);
   if (el.tagName !== 'TEXTAREA') adoptChildren(doc, el, v.children, typed);
   const same = {}, props = {};
   for (const [k, x] of Object.entries(v.props)) {
@@ -387,8 +400,10 @@ export function uiKit($, { headless, focus, nextId }) {
       const def = o.type?.def;
       if (!def) return [];
       const only = Array.isArray(o.columns) ? o.columns.map(String) : null;
-      const cur = value && typeof value === 'object' ? (value.toJSON ? value.toJSON() : value) : {};
-      const set = (name, v) => { delete $.errors[name]; o.set?.({ ...cur, [name]: v }); };
+      const plain = (x) => (x && typeof x === 'object' ? (x.toJSON ? x.toJSON() : x) : {});
+      const cur = plain(value);
+      // Two boxes can change before the next draw: each change is added to what the state holds by then.
+      const set = (name, v) => { delete $.errors[name]; o.set?.({ ...(o.get ? plain(o.get()) : cur), [name]: v }); };
       const out = [];
       for (const f of def.fields) {
         if (only && !only.includes(f.name)) continue;
@@ -458,7 +473,8 @@ export function uiKit($, { headless, focus, nextId }) {
 
 // ---------- the app ----------
 export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null,
-  theme: startTheme = null, quiet = false, onRedirect = null, preloaded = null } = {}) {
+  theme: startTheme = null, quiet = false, onRedirect = null, turn = null, preloaded = null,
+  leave = (to, replace) => { if (replace) location.replace(to); else location.assign(to); } } = {}) {
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
   // preloaded: what the server sent with the page: { html: it drew the first view, answers: [[url, status, body]],
@@ -473,16 +489,18 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   };
   // The page is open: its loads have started and used the sent answers before the next task runs.
   const release = () => { if (holding) setTimeout(() => { if (!holding) return; holding = false; answers = []; render(); }, 0); };
-  let ids = 0;
+  let ids = 0, stopped = false; // stopped: the server is done with this page
   // Lists that are kept between draws ($.memo): `epoch` grows with every change in place, which no state notices;
   // while code that makes such changes runs, nothing is kept.
   let epoch = 0, changing = 0;
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
   // The theme: the one this browser chose last, else the app's `theme` setting.
   let theme = startTheme;
-  try { if (!headless) theme = localStorage.getItem('cluub-theme'); if (theme) rememberTheme(theme); } catch { /* private mode */ }
+  // A name this app doesn't have (a removed theme, or another app on the same host) doesn't count.
+  const known = (name) => !!name && (!prog.themes || prog.themes.includes(name));
+  try { if (!headless) { const saved = localStorage.getItem('cluub-theme'); theme = known(saved) ? saved : null; } if (theme) rememberTheme(theme); } catch { /* private mode */ }
   theme ||= prog.app?.settings?.theme || null;
-  if (theme && !headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
+  if (!headless && doc?.documentElement?.dataset) { if (theme) doc.documentElement.dataset.theme = theme; else delete doc.documentElement.dataset.theme; }
 
   // The server reads the theme from a cookie, so the page arrives in the right colours.
   function rememberTheme(name) {
@@ -520,7 +538,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   // Path values arrive encoded in the address (/users/Ann%20Lee): pages get them decoded, as the server does.
   const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
   function match(to) {
-    const clean = to.split('?')[0].replace(/\/+$/, '') || '/';
+    // Letters outside English arrive encoded (/caf%C3%A9): compared as they are written in the page's path.
+    const clean = (to.split('?')[0].replace(/\/+$/, '') || '/').replace(/(?:%[89A-F][0-9A-F])+/gi, decode);
     // The query string (?page=2&q=tea) is readable in the page as `query`.
     const query = Object.fromEntries(new URLSearchParams(to.split('?')[1] || ''));
     for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decode(v)])), query }; }
@@ -528,7 +547,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function schedule() {
-    if (renderQueued) return;
+    if (renderQueued || stopped) return;
     renderQueued = true;
     queueMicrotask(() => { renderQueued = false; render(); });
   }
@@ -629,6 +648,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
           } }, ['Save key']),
         ])];
       },
+      // Every round of a `while` in page code passes here: the server stops one that keeps it busy.
+      turn() { turn?.(); },
       touch() { epoch++; schedule(); },
       // `use theme "Dark"`: switches the theme and remembers it in this browser.
       useTheme(name) {
@@ -674,11 +695,16 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   let visit = 0;
-  function go(to, replace = false) {
-    path = to;
+  function go(to, replace = false, stay = false) {
+    if (stopped) return;
     const m = match(to);
+    // The server sends a page without anything to run as plain HTML: visited as a page of its own. (Shown here
+    // instead, it would share this page's entry in the history, and after a reload Back could not leave it.)
+    if (preloaded && !dev && !stay && m?.p.still) { leave(to, replace); return; }
+    path = to;
     if (!headless && globalThis.history && !onNavigate) { if (replace) history.replaceState({}, '', to); else history.pushState({}, '', to); }
     onNavigate?.(to);
+    if (stopped) return;
     toast = null;
     const mine = ++visit;
     if (!m) { page = { notFound: true }; render(); release(); return; }
@@ -724,6 +750,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     return out;
   }
   function open(m, replace = true) {
+    if (stopped) return;
     const mine = visit;
     const chain = outerPages(m.p);
     // Pages built into their own files (cluub build) are loaded on the first visit.
@@ -782,7 +809,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function render() {
-    if (holding) return;
+    if (holding || stopped) return;
     const next = view(), typed = [];
     if (!headless && root) {
       if (adopting) { adopting = false; adoptChildren(doc, root, next, typed); }
@@ -805,6 +832,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     get parts() { return page?.def ? [...outerPages(page.def), page.def].map((d) => d.name) : []; },
     get title() { try { return page?.inst?.title?.() || null; } catch { return null; } },
     draw: render,
+    stop() { stopped = true; },
     async settle() {
       for (let i = 0; i < 500; i++) {
         await new Promise((r) => setTimeout(r, 0));
@@ -812,8 +840,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       }
     },
     start(initial) {
-      if (!headless && globalThis.addEventListener && !onNavigate) addEventListener('popstate', () => go(location.pathname + location.search, true));
-      go(initial ?? (globalThis.location ? location.pathname + location.search : '/'), true);
+      if (!headless && globalThis.addEventListener && !onNavigate) addEventListener('popstate', () => go(location.pathname + location.search, true, true));
+      go(initial ?? (globalThis.location ? location.pathname + location.search : '/'), true, true);
       return app;
     },
     // A hot update (`cluub dev`): swap in a new program and draw again, keeping the open page. Each open

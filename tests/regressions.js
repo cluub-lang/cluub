@@ -4151,12 +4151,24 @@ api PingApi at "/api/ping"
     return "pong"
   post send at "/"
     return Pings.ping()
+
+page Home at "/home"
+  uses PingApi
+  state p = ""
+  when loaded
+    p = PingApi.one()
+  when "pings" changes
+    p = PingApi.one()
+  view
+    text p
 `;
     const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-cluster-'));
     const dist = pathm.join(dir, 'dist');
     fsm.mkdirSync(pathm.join(dist, 'public'), { recursive: true });
-    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), 'x');
-    fsm.writeFileSync(pathm.join(dist, 'server.js'), compile({ 'main.clb': src }).server);
+    fsm.writeFileSync(pathm.join(dist, 'public', 'index.html'), '<div id="app"></div><script type="module" src="/_cluub/app.js"></script></body>');
+    const built = compile({ 'main.clb': src });
+    fsm.writeFileSync(pathm.join(dist, 'server.js'), built.server);
+    fsm.writeFileSync(pathm.join(dist, 'client.js'), built.client);
     fsm.writeFileSync(pathm.join(dir, '.env'), 'CLUUB_WORKER_HEADER=1\nCLUUB_TRUST_PROXY=1\n');
     const node = new URL('../runtime/node.js', import.meta.url).href;
     // A free port (port 0 means the app's default, 3000).
@@ -4177,7 +4189,7 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       // A new connection for each request, so the primary hands them to both workers in turn.
       // get('/path', ip), or get('POST', ip) for POST /api/ping.
       const get = (p, ip) => new Promise((resolve, reject) => {
-        const rq = http.request({ host: '127.0.0.1', port, path: p === 'POST' ? '/api/ping' : p, method: p === 'POST' ? 'POST' : 'GET', agent: false, headers: { 'x-forwarded-for': ip } }, (r) => { r.resume(); r.on('end', () => resolve({ status: r.statusCode, pid: r.headers['x-cluub-worker'] })); });
+        const rq = http.request({ host: '127.0.0.1', port, path: p === 'POST' ? '/api/ping' : p, method: p === 'POST' ? 'POST' : 'GET', agent: false, headers: { 'x-forwarded-for': ip } }, (r) => { let text = ''; r.on('data', (d) => { text += d; }); r.on('end', () => resolve({ status: r.statusCode, pid: r.headers['x-cluub-worker'], text })); });
         // A request the primary handed to a worker just as it was killed never gets an answer: give up on it.
         rq.setTimeout(2000, () => rq.destroy(new Error('no answer')));
         rq.on('error', reject); rq.end();
@@ -4186,17 +4198,25 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       for (let i = 0; i < 6; i++) limited.push(await get('/api/ping', '10.0.0.1'));
       res.rate = [limited.map((x) => x.status).join(','), new Set(limited.map((x) => x.pid)).size];
       // Live updates: four WebSockets spread over the workers all hear a notify made on one of them.
-      const sockets = await Promise.all([0, 1, 2, 3].map(() => new Promise((resolve, reject) => {
-        const rq = http.request({ host: '127.0.0.1', port, path: '/_cluub/live', agent: false, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', origin: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}` } });
+      const connect = (at) => new Promise((resolve, reject) => {
+        const rq = http.request({ host: '127.0.0.1', port, path: `/_cluub/live${at ? `?at=${at}` : ''}`, agent: false, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', origin: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}` } });
         rq.setTimeout(3000, () => rq.destroy(new Error('no upgrade')));
         rq.on('response', (r) => reject(new Error(`live update refused: ${r.statusCode}`)));
-        rq.on('upgrade', (r, socket) => { rq.setTimeout(0); const s = { pid: r.headers['x-cluub-worker'], text: '' }; socket.on('data', (d) => { s.text += d.toString('latin1'); }); s.socket = socket; resolve(s); });
+        rq.on('upgrade', (r, socket, head) => { rq.setTimeout(0); const s = { pid: r.headers['x-cluub-worker'], text: head.toString('latin1') }; socket.on('data', (d) => { s.text += d.toString('latin1'); }); s.socket = socket; resolve(s); });
         rq.on('error', reject); rq.end();
-      })));
+      });
+      const sockets = await Promise.all([0, 1, 2, 3].map(() => connect()));
+      // A page drawn by one worker may connect to the other: told to load again only when something changed.
+      const drawn = async () => /"at":"([^"]+)"/.exec((await get('/home', '10.0.0.5')).text)?.[1];
+      const again = async (ats) => { const all = await Promise.all(ats.map(connect)); await new Promise((r) => setTimeout(r, 200)); for (const s of all) s.socket.destroy(); return all.filter((s) => s.text.includes('"changed":"*"')).length; };
+      const ats = [await drawn(), await drawn(), await drawn(), await drawn()];
+      if (ats.some((x) => !x)) throw new Error('a drawn page does not say when it was drawn');
+      res.quiet = await again(ats);
       await get('POST', '10.0.0.3');
       await until(() => sockets.every((s) => s.text.includes('"changed":"pings"')), 3000);
       res.live = [new Set(sockets.map((s) => s.pid)).size, sockets.every((s) => s.text.includes('"changed":"pings"'))];
       for (const s of sockets) s.socket.destroy();
+      res.missed = [await again(ats), await again([await drawn(), await drawn(), await drawn()])];
       await until(() => (out.match(/tick/g) || []).length >= 2, 4000);
       res.ticks = [...new Set(out.match(/tick \d+/g) || [])];
       // A worker that dies is replaced.
@@ -4209,7 +4229,7 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       res.exit = await new Promise((r) => { const t = setTimeout(() => { child.kill('SIGKILL'); r('killed'); }, 8000); child.once('exit', (code) => { clearTimeout(t); r(code); }); });
       fsm.rmSync(dir, { recursive: true, force: true });
     }
-    const want = { rate: ['200,200,200,200,200,429', 2], live: [2, true], ticks: ['tick 1'], replaced: true, exit: 0 };
+    const want = { rate: ['200,200,200,200,200,429', 2], quiet: 0, live: [2, true], missed: [4, 0], ticks: ['tick 1'], replaced: true, exit: 0 };
     JSON.stringify(res) === JSON.stringify(want) ? ok('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced')
       : bad('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced', `${JSON.stringify(res)}\n${out.slice(-800)}`);
   }

@@ -8,7 +8,7 @@ import { compile, formatAll } from '../compiler/index.js';
 import { createBackendR, instantiate, createBackend, createKeeper } from '../runtime/core.js';
 import { startServer } from '../runtime/node.js';
 import { createFrontend, makeR, h } from '../runtime/client.js';
-import { renderPage, toHtml } from '../runtime/render.js';
+import { renderPage, serverSide, toHtml } from '../runtime/render.js';
 import { parseHtml, testDocument } from './dom.js';
 
 const CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
@@ -175,6 +175,31 @@ function cachingTests(test, same) {
     const want = [['b'], 403, 401, ['a'], ['b'], 1, 0];
     return same(got, [want, want, want]);
   });
+  test('caching: models that hold each other are followed all the way (one has `now()` as a default)', () => {
+    const { prog } = backendOf('model A\n  b: B?\n  at: date = now()\n\nmodel B\n  a: A\n\nmodel Note\n  t: text\n\nstore Notes holds Note\n\nservice S\n  uses Notes\n  action one() -> any\n    let n = Notes.all().count\n    return A(b: nothing)\n  action two() -> any\n    let n = Notes.all().count\n    return B(a: {})\n');
+    return same(prog.services.S.cached || null, null);
+  });
+  test('defaults of parameters and properties may use built-in functions', async () => {
+    const { backend } = backendOf('service S\n  action a(d: any = round(1.6)) -> any\n    return d\n\napi SApi at "/api/s"\n  uses S\n  get b at "/b" with d: any = round(2.6)\n    return d\n  get a at "/a"\n    return S.a()\n');
+    const r = [];
+    for (const u of ['/api/s/a', '/api/s/b']) r.push((await backend.dispatch('GET', u, null, {})).body);
+    const view = 'component C\n  takes x: number = round(3.4)\n  view\n    text "x{x}"\n\npage P at "/"\n  view\n    C\n';
+    const page = await renderPage(instantiate(build(view).client, makeR({ h })), { path: '/', ask: async () => null });
+    const still = (d) => /still:true/.test(build(view.replace('number = round(3.4)', d)).client);
+    return same([r, page.html.includes('x3'), still('number = round(3.4)'), still('bool = hasAiKey()')], [[2, 3], true, true, false]);
+  });
+  test('inputs in a loop work whatever the loop variable is called', async () => {
+    for (const v of ['e', 'v', 'f', 'o']) {
+      const src = `page P at "/"\n  state rows = [{on: false, t: "a", d: "x"}]\n  view\n    for ${v} in rows\n      checkbox ${v}.on\n      input ${v}.t\n      select ${v}.d, options ["x", "y"]\n      text "{${v}.on} {${v}.t} {${v}.d}"\n`;
+      const root = parseHtml(''), fe = createFrontend(instantiate(build(src).client, makeR({ h })), { root, doc: testDocument(), request: async () => ({ status: 200, body: null }), onNavigate: () => {} });
+      fe.start('/'); await fe.settle();
+      const box = root.all('input').find((i) => i.type === 'checkbox'); box.checked = true; box.onchange({ target: box }); await fe.settle();
+      root.all('select')[0].onchange({ target: { value: 'y' } }); await fe.settle();
+      root.all('input').filter((i) => i.type !== 'checkbox').pop().oninput({ target: { value: 'typed' } }); await fe.settle();
+      if (!root.textContent.includes('true typed y')) return `for ${v}: ${root.textContent}`;
+    }
+    return true;
+  });
   test('caching: `autoCache "off"` turns it off; arguments of different kinds are different questions', async () => {
     const off = backendOf(`app A\n  autoCache "off"\n\n${SHOP}`);
     const src = 'model T\n  a: text\n\nstore Ts holds T\n\nservice S\n  uses Ts\n  action kind(x: any) -> any\n    return [x, Ts.all().count]\n';
@@ -208,6 +233,8 @@ function cachingTests(test, same) {
 // ---------- preloading, server rendering and hydration ----------
 const NOTES = {
   'app.clb': 'app Notes\n  theme "Brand"\n',
+  'ui/themes/brand.clb': 'theme Brand\n  primary "#123456"\n',
+  'ui/themes/dark.clb': 'theme Dark\n  primary "#654321"\n',
   'models/m.clb': 'model Account\n  name: text\n  role: text = "user"\n\nmodel Note\n  ownerId: text\n  body: text\n',
   'data/d.clb': 'store Accounts holds Account\n\nstore Notes holds Note\n  allow read when item.ownerId is user.id or item.ownerId is "all"\n  allow add when user is not nothing\n',
   'services/s.clb': `service NoteService
@@ -348,11 +375,11 @@ function renderingTests(test, same) {
       got.title = /<title>(.*?)<\/title>/.exec(home.text)[1];
       got.headers = [home.headers.get('cache-control'), /unsafe-inline/.test(/script-src[^;]*/.exec(home.headers.get('content-security-policy'))?.[0] || '')];
       got.redirect = [gone.status, gone.headers.get('location'), gone.text];
-      got.theme = [/<html[^>]*data-theme="([^"]*)"/.exec(home.text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=Dark%20One' } })).text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=%22%3E%3Cscript%3E' } })).text)?.[1]];
+      got.theme = [/<html[^>]*data-theme="([^"]*)"/.exec(home.text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=Dark' } })).text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=%22%3E%3Cscript%3E' } })).text)?.[1]];
       got.staff = []; for (const v of [ann, out, boss]) got.staff.push((await v.page('/staff')).text.includes('the staff secret'));
       const batch = await out.post('/_cluub/batch', { requests: [{ url: '/api/notes' }, { url: '/api/notes/kept' }] });
       got.batch = who(batch.text);
-      return same(got, { '/': '10 01 00 10 01 00 10 01 00', '/kept': '10 01 00 10 01 00 10 01 00', '/mine': '10 01 00 10 01 00 10 01 00', shown: true, title: 'Notes: 1', headers: ['no-store', false], redirect: [302, '/login', ''], theme: ['Brand', 'Dark One', 'Brand'], staff: [false, false, true], batch: [false, false] });
+      return same(got, { '/': '10 01 00 10 01 00 10 01 00', '/kept': '10 01 00 10 01 00 10 01 00', '/mine': '10 01 00 10 01 00 10 01 00', shown: true, title: 'Notes: 1', headers: ['no-store', false], redirect: [302, '/login', ''], theme: ['Brand', 'Dark', 'Brand'], staff: [false, false, true], batch: [false, false] });
     } finally { await app.stop(); }
   });
   test('server rendering: a get route that changes something runs only in the browser; a page that goes elsewhere or breaks is left to the browser', async () => {
@@ -362,7 +389,7 @@ function renderingTests(test, same) {
       return same([visit.includes('Visits: 0'), dataOf(visit).answers, [away, broken].map((t) => [dataOf(t).html, t.includes('<div id="app"></div>')]), dataOf(none).html], [true, [], [[false, true], [false, true]], true]);
     } finally { await app.stop(); }
   });
-  test('server rendering: `serverRender "off"` and a build without the frontend program send the empty page', async () => {
+  test('server rendering: `serverRender "off"` sends the empty page', async () => {
     const off = await serve({ ...NOTES, 'app.clb': 'app Notes\n  serverRender "off"\n' });
     try { const t = (await visitor(off.base).page('/')).text; return same([t.includes('<div id="app"></div>'), dataOf(t)], [true, null]); } finally { await off.stop(); }
   });
@@ -372,6 +399,35 @@ function renderingTests(test, same) {
       const v = visitor(app.base), got = [];
       for (let i = 0; i < 5; i++) got.push(dataOf((await v.page('/')).text).answers.length);
       return same([got, (await v.get('/api/notes')).status], [[1, 1, 1, 0, 0], 429]);
+    } finally { await app.stop(); }
+  });
+  test('server rendering: page code that loops, sleeps or sends visitors around never holds up or outlives a page view', async () => {
+    const page = (name, load, extra = '') => `page ${name} at "/${name.toLowerCase()}"\n  uses JApi\n  state ok = false\n  state n = 0\n${extra}  when loaded\n${load}  view\n    text "waiting {ok} {n}"\n\n`;
+    const app = await serve({ 'app.clb': 'app A\n', 'models/j.clb': 'model J\n  a: text\n', 'data/j.clb': 'store Js holds J\n', 'services/s.clb': 'service S\n  uses Js\n  action any() -> bool\n    return Js.all().count > 0\n', 'api/j.clb': 'api JApi at "/api/j"\n  uses S\n  get ready at "/"\n    return S.any()\n',
+      'ui/pages/p.clb': page('Poll', '    while not ok\n      ok = JApi.ready()\n') + page('X', '    go to "/y"\n') + page('Y', '    go to "/x"\n') + page('X2', '    ok = JApi.ready()\n    go to "/y2"\n') + page('Y2', '    ok = JApi.ready()\n    go to "/x2"\n')
+        + page('Spin', '    while true\n      n = n + 1\n') + page('Spin2', '    while true\n      count()\n', '  action count()\n    n = n + 1\n') + page('Clock', '    while true\n      sleep(20)\n      n = n + 1\n') });
+    try {
+      const v = visitor(app.base), slow = [], html = {};
+      for (const p of ['/poll', '/x', '/x2', '/spin', '/spin2', '/clock', '/x', '/x', '/x2']) {
+        const t = performance.now(); const r = v.page(p); const health = await v.get('/health');
+        const page = await r; html[p] = dataOf(page.text)?.html;
+        if (health.status !== 200 || page.status !== 200 || performance.now() - t > 1800) slow.push([p, health.status, page.status, Math.round(performance.now() - t)]);
+      }
+      return same([slow, html], [[], { '/poll': false, '/x': false, '/x2': false, '/spin': false, '/spin2': false, '/clock': true }]);
+    } finally { await app.stop(); }
+  });
+  test('server rendering: nothing of a page runs on after its answer; its `log` is not written on the server', async () => {
+    const r = build('page P at "/"\n  state n = 0\n  when loaded\n    log "private {n}"\n    while true\n      sleep(1)\n      n = n + 1\n      log "again"\n  view\n    text "n{n}"\n');
+    const said = [], sleeps = [];
+    const R = makeR({ h, ...serverSide({ ...makeR().B, sleep: () => sleeps.push(1) }) }), log = console.log;
+    console.log = (...x) => (/private|again/.test(x.join(' ')) && !/✓|✗/.test(x[0]) ? said.push(x) : log(...x)); // other tests print meanwhile
+    try { const p = await renderPage(instantiate(r.client, R), { path: '/', ask: async () => null }); await new Promise((f) => setTimeout(f, 30)); return same([p.html.includes('n0'), said, sleeps], [true, [], []]); } finally { console.log = log; }
+  });
+  test('server rendering: addresses with letters outside English, and HEAD', async () => {
+    const app = await serve({ 'app.clb': 'app A\n', 'ui/pages/p.clb': 'page Priv at "/priv" for signed in else go to "/café"\n  view\n    text "private"\n\npage Cafe at "/café"\n  view\n    text "Bienvenue"\n\npage One at "/thé/{name}"\n  view\n    text "Le {name}"\n' });
+    try {
+      const v = visitor(app.base), go = await v.page('/priv'), head = await v.page('/priv', { method: 'HEAD' }), there = await v.page(go.headers.get('location'));
+      return same([go.status, go.headers.get('location'), there.text.includes('Bienvenue'), (await v.page('/th%C3%A9/no%C3%ABl%20x')).text.includes('Le noël x'), head.status, head.headers.get('location'), head.text], [302, '/caf%C3%A9', true, true, 302, '/caf%C3%A9', '']);
     } finally { await app.stop(); }
   });
   test('server rendering: text, attributes and the sent data are escaped', async () => {
@@ -412,6 +468,38 @@ function renderingTests(test, same) {
   test('hydration: a call the server left out is made by the browser', async () => {
     const t = await takeOver(LIST, { api: (u, m) => (m ? { status: 200, body: ['late'] } : null) });
     return same([t.asked, t.page.html.includes('Nothing yet'), t.root.textContent.includes('late')], [['GET /api/a'], true, true]);
+  });
+  test('hydration: values the browser shows in its own way do not count as typed; no handler runs', async () => {
+    const t = await takeOver('page P at "/"\n  state due = "2026-01-02T10:00:00.000Z"\n  state name = "two\\nlines"\n  state color = ""\n  state pick = "x"\n  state n = 0\n  action changed()\n    n = n + 1\n  view\n    input due, type "date", on input changed\n    input name, on input changed\n    input color, type "color", on input changed\n    select pick, options ["x", "y", "x"], on change changed\n    text "n{n} [{due}] [{name}] [{color}] [{pick}]"\n', { api });
+    return same(t.root.textContent.slice(-60), 'xyxn0 [2026-01-02T10:00:00.000Z] [two\nlines] [] [x]'.slice(-60));
+  });
+  test('hydration: every box of `fields` typed before the scripts ran is kept', async () => {
+    const t = await takeOver('model Signup\n  name: text\n  mail: text\n  ok: bool = no\n\npage P at "/"\n  state draft = {}\n  view\n    fields draft, type Signup\n    text "[{draft.name}] [{draft.mail}] [{draft.ok}]"\n', { api, change: (root) => { const i = root.all('input'); i[0].value = 'Ann'; i[1].value = 'a@b.c'; i[2].checked = true; } });
+    return same([/\[Ann\] \[a@b\.c\] \[true\]$/.test(t.root.textContent), t.root.all('input').slice(0, 2).map((i) => i.value)], [true, ['Ann', 'a@b.c']]);
+  });
+  test('hydration: attributes only the server drew are removed', async () => {
+    const t = await takeOver('page P at "/"\n  state n = 0\n  view\n    if n is 0\n      button "Ask"\n', { api, change: (root) => { const b = root.all('button')[0]; for (const k of ['disabled', 'aria-label', 'class']) b.setAttribute(k, 'x'); } });
+    return same(t.root.all('button')[0].attrs, { type: 'button' });
+  });
+  test('themes: a name this app does not have (a cookie of another app on the host) is not used', async () => {
+    const app = await serve({ 'app.clb': 'app A\n  theme "Brand"\n', 'ui/themes/b.clb': 'theme Brand\n  primary "#123456"\n', 'ui/themes/d.clb': 'theme Dark\n  primary "#654321"\n', 'ui/pages/p.clb': 'page P at "/"\n  view\n    text "{currentTheme}"\n' });
+    try {
+      const v = visitor(app.base), got = [];
+      for (const t of ['Night', 'Dark']) { const r = await v.page('/', { headers: { cookie: `cluub_theme=${t}` } }); got.push([/data-theme="(\w+)"/.exec(r.text)?.[1], r.text.includes(`<p>${t === 'Dark' ? 'Dark' : 'Brand'}</p>`), r.headers.get('cache-control')]); }
+      return same(got, [['Brand', true, 'no-store'], ['Dark', true, 'no-store']]);
+    } finally { await app.stop(); }
+  });
+  test('static pages: visited as pages of their own, so Back works after a reload; not when the browser draws everything', async () => {
+    const src = 'page Home at "/"\n  state n = 0\n  action off()\n    go to "/other"\n  view\n    text "{n}"\n    link "Other", to "/other"\n    link "Busy", to "/busy"\n    button "off", on click off\n\npage Other at "/other"\n  view\n    text "other"\n\npage Busy at "/busy"\n  state n = 0\n  view\n    text "busy{n}"\n';
+    const visit = async (preloaded) => {
+      const left = [], root = parseHtml('');
+      const fe = createFrontend(instantiate(build(src).client, makeR({ h })), { root, doc: testDocument(), request: async () => ({ status: 200, body: null }), onNavigate: () => {}, preloaded, leave: (to, replace) => left.push([to, replace]) });
+      fe.start('/'); await fe.settle();
+      root.all('a')[0].onclick({ preventDefault() {} }); await fe.settle();
+      if (left.length) { press(root, 'off'); await fe.settle(); root.all('a')[1].onclick({ preventDefault() {} }); await fe.settle(); }
+      return [left, root.textContent];
+    };
+    return same([await visit({ html: false, answers: [] }), await visit(null)], [[[['/other', false], ['/other', false]], 'busy0'], [[], 'other']]);
   });
   test('live updates: a change between drawing and connecting is not missed', async () => {
     const { connect } = await import('node:net');
@@ -546,9 +634,9 @@ const press = (root, label) => root.all('button').find((b) => b.textContent === 
 function listTests(test, same) {
   const shape = (n) => (n.nodeType === 3 ? n.nodeValue : [n.tagName, n.attrs, ...n.childNodes.map(shape)]);
   // One frontend as built, one that keeps nothing: both must show the same after every step.
-  const open = (code) => {
+  const open = (code, at = '/') => {
     const root = parseHtml(''), fe = createFrontend(instantiate(code, makeR({ h })), { root, doc: testDocument(), request: async () => ({ status: 200, body: null }), onNavigate: () => {} });
-    fe.start('/'); return { root, fe };
+    fe.start(at); return { root, fe };
   };
   const always = (code) => code.replace('__m = $.memo()', '__m = (site, names, rowNames, list, draw) => list().flatMap((v, i) => $.row($.rowId(v, i), draw(v, $.rowId(v, i))))');
   test('lists: after any order of changes the page is the same as when everything is drawn again', async () => {
@@ -578,6 +666,27 @@ function listTests(test, same) {
       }
       return true;
     } finally { console.error = quiet; }
+  });
+  // Pages from the review of 2026-12-27: each went stale (or broke) once.
+  const steps = async (src, at, presses) => {
+    const { root, fe } = open(build(src).client, at), out = [];
+    for (const p of [null, ...presses]) { if (p?.startsWith('/')) fe.go(p); else if (p) press(root, p); await fe.settle(); out.push(root.textContent.replace(/go$/, '')); }
+    return out;
+  };
+  test('lists: a list that holds the slot for inner pages is always drawn again', async () => same(
+    await steps('page Out at "/o"\n  state tabs = ["x"]\n  view\n    for t in tabs\n      box\n        slot\n\npage In at "/o/in" inside Out\n  state n = 0\n  action up()\n    n = n + 1\n  view\n    text "n{n}"\n    button "up", on click up\n\npage In2 at "/o/two" inside Out\n  view\n    text "two"\n', '/o/in', ['up', 'up', '/o/two']),
+    ['n0up', 'n1up', 'n2up', 'two']));
+  test('lists: a name used for two things in one action, and changes made while drawing, are noticed', async () => {
+    const P = (body, view = '', top = '', title = '') => `${top}page P at "/"\n${title}  state rows = [{n: 3}, {n: 1}, {n: 2}]\n  state z = 0\n  action act()\n    ${body.replace(/\n/g, '\n    ')}\n  view\n    for r in rows\n      text "{r.n}/"\n${view}    button "go", on click act\n`;
+    const last = async (src) => (await steps(src, '/', ['go'])).pop();
+    const got = [
+      await last(P('for t in rows\n  t.n = 9\nlet t = []\nt.add(1)')),
+      await last(P('if z is 0\n  let out = rows\n  out.add({n: 7})\nlet out = []\nout.add(1)')),
+      await last(P('rows.add({n: 7})\nlet rows = []\nrows.add(1)')),
+    ];
+    const low = 'component Low\n  takes items: list of any\n  state mine = items.sort((a, b) => a.n - b.n)\n  view\n    text "low {mine.first.n}"\n\n';
+    const kept = [P('z = 1', '    if z > 0\n      Low items: rows\n', low), P('z = 1', '', '', '  title "{rows.sort((a, b) => a.n - b.n).first.n}"\n')].map((s) => /__m\(\d/.test(build(s).client));
+    return same([got, kept], [['9/9/9/', '3/1/2/7/', '3/1/2/7/'], [false, false]]);
   });
   test('lists: only the rows that changed are drawn, and elements move with their item', async () => {
     const src = 'component Row\n  takes n: number\n  view\n    text "{n}"\n\npage P at "/"\n  state rows = [{id: 1, n: 1}, {id: 2, n: 2}, {id: 3, n: 3}]\n  state note = ""\n  action first()\n    rows = [{id: 9, n: 9}].concat(rows)\n  action turn()\n    let out = rows.slice(0)\n    out.reverse()\n    rows = out\n  action drop()\n    rows = rows.where(r => r.id is not 2)\n  view\n    input note\n    for r in rows\n      Row n: r.n\n    button "first", on click first\n    button "turn", on click turn\n    button "drop", on click drop\n';

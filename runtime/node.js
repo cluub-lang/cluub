@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -20,7 +20,7 @@ import { createObserver } from './observe.js';
 import nodeCrypto from 'node:crypto';
 import { createSaml } from './saml.js';
 import { h } from './client.js';
-import { renderPage, escapeHtml, scriptJson } from './render.js';
+import { renderPage, serverSide, escapeHtml, scriptJson } from './render.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -393,7 +393,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
 
   // Server rendering: dist/client.js holds the whole frontend program. `cluub dev` writes a new one on every save,
   // also when the server keeps running, so it is read again when the file changes.
-  const bootId = nodeCrypto.randomBytes(6).toString('base64url');
+  const bootId = (worker && process.env.CLUUB_BOOT_ID) || nodeCrypto.randomBytes(6).toString('base64url');
   const clientFile = path.join(dist, 'client.js');
   const serverRender = String(settings.serverRender || 'on').trim().toLowerCase() !== 'off';
   let frontend = null, frontendAt = null;
@@ -401,7 +401,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     let at = null;
     if (frontend && !dev) return frontend;
     try { at = fs.statSync(clientFile).mtimeMs; } catch { return frontend; } // none, or being written just now
-    if (at !== frontendAt) { frontend = instantiate(fs.readFileSync(clientFile, 'utf8'), makeR({ h }), { name: pathToFileURL(clientFile).href }); frontendAt = at; }
+    if (at !== frontendAt) { frontend = instantiate(fs.readFileSync(clientFile, 'utf8'), makeR({ h, ...serverSide(B) }), { name: pathToFileURL(clientFile).href }); frontendAt = at; }
     return frontend;
   };
   // The page as HTML with the data it loaded, or null to send the empty page (the browser then draws it).
@@ -422,9 +422,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     };
     let saved = null;
     try { saved = decodeURIComponent(/(?:^|;\s*)cluub_theme=([^;]+)/.exec(String(req.headers.cookie || ''))?.[1] || ''); } catch { /* not ours */ }
-    const theme = /^\w[\w -]{0,60}$/.test(saved || '') ? saved : settings.theme || null;
+    const theme = front.themes?.includes(saved) ? saved : settings.theme || null; // a cookie is shared by all apps on this host
     const page = await renderPage(front, { path: url.pathname + url.search, ask, theme, tick: setImmediate });
-    if (page.redirect && page.redirect.split('?')[0] !== url.pathname) { res.writeHead(302, { location: page.redirect, 'cache-control': 'no-store' }); res.end(); return true; }
+    const to = page.redirect && encodeURI(page.redirect).replace(/%25/g, '%'); // letters outside English, as in url.pathname
+    if (to && to.split('?')[0] !== url.pathname) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); return true; }
     let html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
     const put = (from, to) => { html = html.replace(from, () => to); };
     if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
@@ -433,7 +434,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     // A page without anything to run is only HTML: no scripts, no data. (`cluub dev` keeps them for hot updates.)
     if (page.still && !dev) {
       html = html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '').replace(/<script type="module"[^>]*><\/script>\n?/, '');
-      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'private, no-cache', 'content-security-policy': CSP });
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP }); // no-store: Back asks again, after a sign-out or with another theme
       res.end(html);
       return true;
     }
@@ -682,9 +683,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         return;
       }
       file = path.join(publicDir, 'index.html');
-      if (serverRender && req.method === 'GET') {
+      if (serverRender && (req.method === 'GET' || req.method === 'HEAD')) {
         try { if (await servePage(req, res, url, secure)) return; }
-        catch (e) { if (res.headersSent) { res.end(); return; } console.error(`${c('33')}! Drawing ${url.pathname} on the server failed, so the browser draws it: ${e.message}${c('0')}`); }
+        catch (e) { if (res.headersSent) { res.end(); return; } console.error(`${c('33')}! Drawing ${url.pathname} on the server failed, so the browser draws it: ${e?.message || e}${c('0')}`); }
       }
     }
     // Every static file is checked again on each use (no-cache) and answered with 304 while it is the same
@@ -706,10 +707,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const [url, query] = (req.url || '').split('?');
     if (url !== '/_cluub/live') { socket.destroy(); return; }
     if (!acceptLive(req, socket, live, workerHeader ? `x-cluub-worker: ${process.pid}\r\n` : '')) return;
-    // A page the server drew says when that was (?at=): if anything changed before it connected (or another
-    // worker drew it, which can't be compared), it is told to load its data again.
+    // A page the server drew says when that was (?at=): if anything changed before it connected (workers count
+    // the changes together, see shareLiveUpdates), it is told to load its data again.
     const at = new URLSearchParams(query || '').get('at');
-    if (at && at !== `${bootId}.${R.live.seq}`) socket.write(wsFrame(JSON.stringify({ changed: '*' })));
+    if (at && (at !== `${bootId}.${R.live.seq}` || R.live.pending)) socket.write(wsFrame(JSON.stringify({ changed: '*' })));
   });
   // Uploads that no saved item uses a day later are deleted: at start, then every 6 hours.
   const sweep = () => R.files.sweep?.(Date.now() - 864e5).then((n) => { if (n && pretty) console.log(`${c('2')}Deleted ${n} uploaded file${n === 1 ? '' : 's'} that nothing saved.${c('0')}`); }, (e) => console.error(`${c('31')}✗ cleaning up uploads: ${e.message}${c('0')}`));
@@ -792,8 +793,16 @@ function ipcLimiter() {
 // A store change or `notify` in one worker reaches the pages connected to every worker.
 function shareLiveUpdates(R) {
   const local = R.live.publish.bind(R.live);
-  R.live.publish = (name) => { local(name); process.send({ cluub: 'live', name }); };
-  process.on('message', (m) => { if (m?.cluub === 'live') local(m.name); });
+  // The primary counts the changes of all workers (R.live.seq); `pending`: own changes it hasn't counted yet.
+  let seq = Number(process.env.CLUUB_LIVE_SEQ) || 0;
+  const tell = (name) => { local(name); R.live.seq = seq; };
+  R.live.seq = seq; R.live.pending = 0;
+  R.live.publish = (name) => { tell(name); R.live.pending++; process.send({ cluub: 'live', name }); };
+  process.on('message', (m) => {
+    if (m?.cluub !== 'live') return;
+    seq = R.live.seq = m.seq;
+    if (m.own) R.live.pending--; else tell(m.name);
+  });
 }
 
 // Runs the app as one process, or, with workers > 1, as a primary and that many workers. In a worker
@@ -816,15 +825,16 @@ function startCluster({ n, quiet, log }) {
   const limits = createLimiter();
   const slots = new Array(n).fill(null); // slot -> worker; slot 0 is the leader
   const crashes = new Array(n).fill(0);
-  let stopping = false;
+  let stopping = false, liveSeq = 0;
+  const bootId = nodeCrypto.randomBytes(6).toString('base64url');
   const say = (m) => { if (!quiet) log(m); };
   const fork = (i) => {
-    const w = cluster.fork({ CLUUB_CLUSTER: '1', CLUUB_LEADER: i === 0 ? '1' : '0', CLUUB_WORKER_ID: String(i + 1) });
+    const w = cluster.fork({ CLUUB_CLUSTER: '1', CLUUB_LEADER: i === 0 ? '1' : '0', CLUUB_WORKER_ID: String(i + 1), CLUUB_BOOT_ID: bootId, CLUUB_LIVE_SEQ: String(liveSeq) });
     w.slot = i; w.started = Date.now();
     slots[i] = w;
     w.on('message', (m) => {
       if (m?.cluub === 'take') w.send({ cluub: 'took', id: m.id, wait: limits.take(String(m.key), m.limit) });
-      else if (m?.cluub === 'live') { for (const o of slots) if (o && o !== w && o.isConnected()) o.send({ cluub: 'live', name: m.name }); }
+      else if (m?.cluub === 'live') { liveSeq++; for (const o of slots) if (o && o.isConnected()) o.send({ cluub: 'live', name: m.name, seq: liveSeq, own: o === w }); }
       else if (m?.cluub === 'ready') w.emit('cluub-ready', m.port);
     });
     w.on('exit', (code, signal) => {

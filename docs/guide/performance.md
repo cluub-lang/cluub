@@ -133,7 +133,7 @@ A page arrives as ready HTML with its data in it. For each page address the serv
 * **Private data.** The calls run as the visitor who asked for the page, with the same guards, store permissions and `rateLimit` as a call from their browser. Pages are sent with `cache-control: no-store`.
 * **Guards.** A page `for signed in else go to "/login"` answers a signed-out visitor with a redirect.
 * **When the server can't draw a page** (its `when loaded` goes to another page, it fails, or it takes over a second), the browser draws it, as before.
-* **Page code also runs on the server.** A long loop in `when loaded` or the view keeps the server busy for that time.
+* **Page code also runs on the server**, but never for long. A page that makes more than 50 calls, stays in a `while` loop for 0.1 seconds without a pause or keeps going from page to page is left to the browser. `sleep` doesn't wait there: the page is sent as it looks at that moment. `log` in page code writes only to the visitor's console. A `for` over a very long list is not stopped, so don't let the address (`query`) decide how long a list gets.
 * **Dates and numbers** in the visitor's own time zone or language can differ from the server's; the browser corrects them when it takes over.
 
 `serverRender "off"` in the `app` block sends the empty page and lets the browser draw everything.
@@ -142,11 +142,11 @@ A page arrives as ready HTML with its data in it. For each page address the serv
 
 | | Before | After |
 |---|---|---|
-| Data page: rows on the screen | 486 ms | 113 ms |
+| Data page: rows on the screen | 486 ms | 124 ms |
 | Data page: usable | 486 ms | 384 ms |
-| Static page: content on the screen | 436 ms | 112 ms |
-| Server: data page | 23,079 req/s (empty page) | 5,658 req/s (drawn, with data) |
-| Server: static page | 24,178 req/s (empty page) | 18,338 req/s (drawn) |
+| Static page: content on the screen | 436 ms | 106 ms |
+| Server: data page | 23,079 req/s (empty page) | 5,457 req/s (drawn, with data) |
+| Server: static page | 24,178 req/s (empty page) | 17,687 req/s (drawn) |
 
 The server does more work per page view; in return the browser no longer asks for the data in a second request.
 
@@ -157,7 +157,7 @@ A page with nothing to run is sent as plain HTML and CSS: no scripts and no data
 * no `state`, action, `when loaded` or `when "..." changes`;
 * no event (`on click`), input, form or [UI kit](/reference/view-elements) element (`table`, `tabs`, `modal`, ...), and no `hasAiKey()`.
 
-`for`, `if`, links, images and components that only show things are fine. Links from such a page are normal page visits. Adding one button with an `on click` brings the scripts back for that page. `cluub dev` always sends them, for hot updates.
+`for`, `if`, links, images and components that only show things are fine. Links to and from such a page are normal page visits. Adding one button with an `on click` brings the scripts back for that page. `cluub dev` always sends them, for hot updates.
 
 Other pages download only the browser's part of the runtime, and the browser is told about all their files at once. **Measured** as above:
 
@@ -165,8 +165,8 @@ Other pages download only the browser's part of the runtime, and the browser is 
 |---|---|---|
 | Static page: JavaScript | 172 KB | 0 KB |
 | Static page: requests | 11 | 3 |
-| Data page: JavaScript | 172 KB | 86 KB |
-| Data page: usable | 384 ms | 177 ms |
+| Data page: JavaScript | 172 KB | 94 KB |
+| Data page: usable | 384 ms | 181 ms |
 
 ## Lists
 
