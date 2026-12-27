@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.9] - 2026-12-27
+
+Built apps run as real modules, and are checked on Bun and Deno.
+
 ### Added
 
 - Docs: a built app [runs on Bun and Deno](/guide/deployment#what-cluub-build-produces), checked in CI.
