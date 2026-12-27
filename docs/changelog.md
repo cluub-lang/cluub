@@ -4,6 +4,15 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- [Automatic caching](/guide/performance#automatic-caching): the answers of service actions and `get` routes that only read stores (in memory, JSON files or SQLite) are kept until one of those stores changes. The compiler decides which ones are safe to keep; answers that depend on the user, permissions, `env`, time, random values, AI or clients are never kept. `autoCache "off"` turns it off.
+
+### Changed
+
+- `Store.list(skip:, take:)` without `where` or `sortBy` on a memory or JSON-file store copies only the items of the page.
+- `npm test` runs its independent parts at the same time; `node tests/run.js <part>` runs one of them.
+
 ## [0.1.0-beta.7] - 2026-12-15
 
 A tested VS Code extension with the Cluub logo, more precise hot updates (errors shown in the page, state kept after a fix, sign-ins kept across restarts), a full-stack example in the docs, and fixes for 38 defects found in a review of the whole compiler, runtime and CLI, among them a permission bypass in `list()`, reused ids, `loginLimit` bypass through batching and `X-Forwarded-For` spoofing.

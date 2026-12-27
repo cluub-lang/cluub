@@ -23,7 +23,6 @@ Cluub's compiler sees the whole app (pages, apis, data and AI) at once, so it ca
 4. **Server rendering by default**: the first view arrives as ready HTML.
 5. **Compiled reactivity**: code that updates exactly the DOM nodes that depend on each piece of state, instead of the virtual DOM.
 6. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML.
-7. **Automatic caching**: read-only service actions are cached and cleared when the stores they read change.
 8. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later an optional native backend through WebAssembly.
 9. **Public benchmarks**: js-framework-benchmark, TechEmpower and a "same app" comparison with Next.js, NestJS + React and SvelteKit, run in CI on every release.
 

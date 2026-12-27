@@ -185,6 +185,8 @@ export class SqliteStore extends MemoryStore {
     try { return new this.M(JSON.parse(r.data)); }
     catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
   }
+  // Changes when another connection (another worker, or another program) commits to this database file.
+  stamp() { return (this.q.version ||= this.db.prepare('PRAGMA data_version')).get().data_version; }
   async all() { await this.enter(); return this.q.all.all().map((r) => this.row(r)); }
   async find(id) { await this.enter(); const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
   async get(id) { const x = await this.find(id); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return x; }
@@ -471,10 +473,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto });
         if (r.stream || r.redirect || r.session !== undefined || r.cookies?.length) return { again: true };
         if (pretty) console.log(`${color(r.status)}GET ${p} ${r.status}${c('0')} ${c('2')}(batch)${c('0')}`);
-        return { status: r.status, body: r.body };
+        return r.json !== undefined ? { status: r.status, json: r.json } : { status: r.status, body: r.body };
       }));
       res.setHeader('cache-control', 'no-store');
-      send(res, 200, { responses });
+      send(res, 200, null, `{"responses":[${responses.map((r) => (r.json !== undefined ? `{"status":${r.status},"body":${r.json}}` : JSON.stringify(r))).join(',')}]}`);
       return;
     }
     // Uploads: the raw file is the body; its name travels in x-file-name.
@@ -565,8 +567,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       } else if (r.etag) {
         res.setHeader('cache-control', 'private, max-age=0'); res.setHeader('etag', r.etag);
         if (String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim().replace(/^W\//, '')).includes(r.etag)) { res.writeHead(304); res.end(); }
-        else send(res, r.status, r.body);
+        else send(res, r.status, null, r.json);
       } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
+      else if (r.json !== undefined) send(res, r.status, null, r.json);
       else send(res, r.status, r.body);
       if (pretty) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
@@ -946,10 +949,11 @@ function tooLarge(req, res, message) {
   if (!req.complete) { const t = setTimeout(() => req.destroy(), 30000); t.unref(); req.on('end', () => clearTimeout(t)); }
 }
 
-function send(res, status, body) {
+// json: the body as JSON text already, when there is one.
+function send(res, status, body, json = JSON.stringify(body)) {
   if (status === 204) { res.writeHead(204); res.end(); return; }
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(body));
+  res.end(json);
 }
 // Terminal colours, off when NO_COLOR is set or output is not a terminal.
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;

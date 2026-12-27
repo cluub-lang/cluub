@@ -192,6 +192,8 @@ api ReportApi at "/api/reports"
     return ReportService.summary()
 ```
 
+Many routes need no `cache`: a `get` route that only reads stores, the same way for everyone, is [cached automatically](/guide/performance#automatic-caching) until one of those stores changes. Write `cache` for the others: routes that depend on the signed-in user, on store permissions, on the time, on a client or on a PostgreSQL, MySQL or MongoDB store.
+
 `cache "30 seconds"` (seconds, minutes or hours) on a `get` route keeps its JSON answer in the server's memory, separately for each address (path and query) and each signed-in user. Until the time runs out, the same request gets the kept answer without running the route body. **Any store change clears every cached answer** (and so does `notify`), also changes made by another worker with `--workers`, so an answer is never older than its data. Guards are still checked on every request. Only 200 answers are kept, at most 1,000 per server. The answer carries `Cache-Control: private, max-age=0` and an `ETag`; a browser that sends it back in `If-None-Match` gets `304 Not Modified` while the answer is unchanged. Caching a route that is not an api `get` is [E138](/reference/errors#e138); a time Cluub can't read is warning [W112](/reference/errors#w110) and the route is not cached. Cache routes whose answer is costly to work out and the same for many requests (a dashboard summary, a product list); don't cache routes that read the time or outside services, since only store changes clear the cache.
 
 ### Which requests reach the api

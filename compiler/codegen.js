@@ -5,6 +5,7 @@
 // so the same output runs in Node, in the browser and in the playground.
 import { routeParams, pathParams, cacheMs, ASYNC_BUILTINS } from './checker.js';
 import { scopeCss } from './css.js';
+import { createEffects, settingText } from './effects.js';
 
 const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models h k slots shared components layouts pages apiSpec stores clients services apis tests').split(' '));
 const id = (n) => (RESERVED.has(n) ? `${n}_` : n);
@@ -72,7 +73,11 @@ export function autoIndexes(decls) {
 }
 
 class Gen {
-  constructor(decls) { this.decls = decls; this.autoIdx = autoIndexes(decls); }
+  constructor(decls) {
+    this.decls = decls; this.autoIdx = autoIndexes(decls);
+    this.effects = createEffects(decls);
+    this.autoCache = settingText(decls, 'autoCache') !== 'off';
+  }
 
   // ---------- expressions ----------
   // The object of a `.member`: a number literal gets parentheses (`9.x` is not JavaScript, `(9).x` is).
@@ -409,6 +414,10 @@ class Gen {
     out += `};\nservices.${d.name}.uses = ${S(d.uses.map((u) => u.name))};`;
     if (d.schedules?.length) out += `\nservices.${d.name}.schedules = ${S(d.schedules.map((sc, i) => ({ every: sc.when.parts.map((p) => p.text ?? '').join(''), method: sc.action || `__every${i}` })))};`;
     out += `\nservices.${d.name}.actions = ${S(Object.fromEntries(d.actions.map((a) => [a.name, a.params.map((p) => p.name)])))};\n`;
+    // Actions whose answer the runtime keeps until a store they read changes (createBackend in runtime/core.js).
+    // Only those that go through a whole store: looking up one item is as quick as copying a kept one.
+    const kept = this.autoCache ? d.actions.map((a) => [a.name, this.effects.action(d.name, a.name)]).filter(([, e]) => e.reads && e.lists) : [];
+    if (kept.length) out += `services.${d.name}.cached = ${S(Object.fromEntries(kept.map(([n, e]) => [n, e.reads])))};\n`;
     return out;
   }
 
@@ -453,7 +462,8 @@ class Gen {
     const routes = d.routes.map((r) => {
       if (r.method === 'OAUTH') return `  {method:"OAUTH", name:${S(r.name)}, provider:${S(r.provider)}, path:${S(joinPath(d.baseText, r.pathText))}, params:[], guard:null, redirect:${r.redirect ? this.expr(r.redirect, cx) : '"/"'},\n   handler: async (d, {profile}) => {\n${this.block(r.body, cx, 3)}   }}`;
       const ps = r.allParams || routeParams(r, d.baseText);
-      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},${this.signsIn(r.body) ? ' login:true,' : ''}${r.cache && cacheMs(r.cache.parts?.map((p) => p.text ?? '').join('')) ? ` cache:${cacheMs(r.cache.parts.map((p) => p.text ?? '').join(''))},` : ''}\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
+      const login = this.signsIn(r.body), fx = r.method === 'GET' && !login ? this.effects.route(r) : null;
+      return `  {method:${S(r.method)}, name:${S(r.name)}, path:${S(joinPath(d.baseText, r.pathText))}, params:${this.params(ps, cx)}, guard:${this.guard(r.guard, cx)},${login ? ' login:true,' : ''}${fx?.safe ? ' safe:true,' : ''}${fx?.reads && this.autoCache ? ` reads:${S(fx.reads)},` : ''}${r.cache && cacheMs(r.cache.parts?.map((p) => p.text ?? '').join('')) ? ` cache:${cacheMs(r.cache.parts.map((p) => p.text ?? '').join(''))},` : ''}\n   handler: async (d, {${ps.map((p) => p.name === id(p.name) ? p.name : `${p.name}: ${id(p.name)}`).join(', ')}}) => {\n${this.block(r.body, cx, 3)}   }}`;
     });
     return `apis.push({name:${S(d.name)}, base:${S(d.baseText)}, guard:${this.guard(d.guard, cx)}, uses:${S(d.uses.map((u) => u.name))}, routes:[\n${routes.join(',\n')}\n]});\n`;
   }

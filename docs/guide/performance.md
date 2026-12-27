@@ -93,6 +93,38 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 * Writes stay fast up to a few thousand records even though each write rewrites the whole JSON file. The writes are synchronous, though, so a large file blocks every other request while it's written.
 * Reads scale with store size: returning 2,100 records is roughly 10× slower than returning 100, because of the copying described below.
 
+## Automatic caching
+
+The compiler works out, for every service action and every `get` route, what its answer depends on. When that is only the arguments and what some stores hold, the server keeps the answer and gives it again until one of those stores changes. There is nothing to write:
+
+```cluub
+service Shop
+  uses Orders
+  action best(count: number) -> list of Order
+    return Orders.list(sortBy: o => o.total, descending: true, take: count)
+```
+
+An answer is **not** kept when the action or route, or anything it calls,
+
+* changes a store, sends an email, uses `notify`, `run ... later` or `transaction`, signs someone in or out, or writes to the `log`;
+* asks the AI or calls a `client`;
+* reads `user`, `env`, `appUrl` or a store with `allow ... when` rules (the answer would differ per user);
+* uses `now()`, `today()`, `uuid()` or `random()`, also through a model's defaults;
+* reads a PostgreSQL, MySQL or MongoDB store, which other programs may change without this server hearing of it.
+
+Guards (`for signed in`, `for role`) are checked on every request, before a kept answer is given. Callers get their own copy, so changing a result never changes the kept one. Changes that another process makes to the same SQLite file (another worker, a script) are noticed too. Only plain arguments (texts, numbers, yes/no, nothing) make a kept answer; a call with a list or a model runs every time. Kept answers use about 40 MB at most, and the ones not asked for longest go first.
+
+`autoCache "off"` in the `app` block turns it off. For routes in the list above, `cache "30 seconds"` still [keeps answers per user](/reference/api#caching-answers-cache).
+
+**Measured** with `node benchmarks/run.mjs --only server` on the machine above (Node 24.21, 2026-12-27, 32 connections, load generator on the same machine), with 5,000 rows in memory and no changes during the run:
+
+| Request | Before | After |
+|---|---|---|
+| the best 20 rows of a group (`where`, `sortBy`, `take`) | 232 req/s | 46,199 req/s |
+| the first 100 rows | 247 req/s | 44,304 req/s |
+
+That is the best case. The first request after each change does the whole work, so an app that changes a store on every request gains nothing from this.
+
 ## The runtime model
 
 Knowing what happens on each request and each click explains these numbers.
@@ -139,7 +171,7 @@ Use `Todos.count()` rather than `Todos.all().count`: `count()` reads the store's
 
 **Keep the file store small, or move hot data to memory.** A store without `saved in` never touches the disk. For data that grows without limit (logs, chat history), clear or archive old records, or move the store to [SQLite, PostgreSQL, MySQL or MongoDB](/reference/store), where `where` and `list` (sorting and paging) run in the database and `index on` keeps them fast.
 
-**Cache costly reads.** `cache "1 minute"` on a `get` route keeps its answer per user until any store changes, so a dashboard that many people open runs its queries once:
+**Cache the reads that aren't cached for you.** `cache "1 minute"` on a `get` route keeps its answer per user until any store changes, so a dashboard that many people open runs its queries once:
 
 ```cluub
 api StatsApi at "/api/stats"

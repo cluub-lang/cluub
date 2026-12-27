@@ -150,7 +150,7 @@ api OrderApi at "/api/orders"
   uses OrderService
   get list at "/"
     return OrderService.all()
-  get one at "/{id}" cache "30 seconds"   # {id} becomes a text parameter; cache: answer kept per user until a store changes
+  get one at "/{id}" cache "30 seconds"   # {id} becomes a text parameter; cache: answer kept per user until a store changes (read-only answers are kept without it)
     return OrderService.get(id)
   post place at "/" with customerId: text, total: number
     return OrderService.place(customerId, total)

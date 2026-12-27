@@ -627,6 +627,52 @@ export function upgradeRows(rows, ups, from, M) {
   return out;
 }
 
+// ---------- automatic caching ----------
+// Answers kept by key, each with the stamp of the stores it was made from: a different stamp means one of them
+// changed since. The oldest go first once everything kept together weighs more than `max`.
+export function createKeeper(max) {
+  const kept = new Map();
+  let total = 0;
+  const drop = (key) => { const k = kept.get(key); if (k) { total -= k.weight; kept.delete(key); } };
+  return {
+    get(key, stamp) {
+      const k = kept.get(key);
+      if (!k) return null;
+      if (k.stamp !== stamp) { drop(key); return null; }
+      kept.delete(key); kept.set(key, k); // asked for last, dropped last
+      return k;
+    },
+    set(key, stamp, value, weight) {
+      drop(key);
+      weight += key.length + 100;
+      if (weight > max / 4) return;
+      kept.set(key, { stamp, value, weight });
+      total += weight;
+      while (total > max) drop(kept.keys().next().value);
+    },
+    clear() { kept.clear(); total = 0; },
+    get size() { return kept.size; },
+  };
+}
+// Arguments as a key, or null when one of them is not a plain value (then nothing is kept).
+function argsKey(args) {
+  let key = '';
+  for (const a of args) {
+    if (a === undefined) key += '|u';
+    else if (a === null || typeof a === 'boolean' || typeof a === 'string' || Number.isFinite(a)) key += `|${JSON.stringify(a)}`;
+    else return null;
+  }
+  return key.length > 2000 ? null : key;
+}
+// Roughly how many characters a value takes in memory.
+function weigh(v) {
+  if (typeof v === 'string') return v.length + 16;
+  if (v === null || typeof v !== 'object') return 8;
+  let n = 48;
+  for (const x of Array.isArray(v) ? v : Object.values(v)) n += weigh(x);
+  return n;
+}
+
 // ---------- live updates ----------
 // `seq` counts the changes, so a cached route answer (`cache "30 seconds"`) knows when it is out of date.
 export function createBus() {
@@ -778,7 +824,7 @@ class Gate {
 }
 export const localGate = new Gate();
 export class Transaction {
-  constructor() { this.parts = new Map(); this.after = new Set(); this.jobs = []; }
+  constructor() { this.parts = new Map(); this.after = new Set(); this.jobs = []; this.touched = new Set(); }
   // One part per resource (the local lock, a SQLite file, a PostgreSQL connection), begun on first use.
   async part(key, begin) {
     if (!this.parts.has(key)) this.parts.set(key, await begin());
@@ -895,6 +941,8 @@ export class MemoryStore {
   // list(where:, sortBy:, descending:, skip:, take:): all named and optional.
   async list(o = {}) {
     listCount(o.skip, 'skip'); listCount(o.take, 'take');
+    // Only paging: copy just the items of the page.
+    if (!o.where && !o.sortBy && this.items) { await this.enter(); return listInApp([...this.items.values()], o).map((x) => this.copy(x)); }
     return listInApp(o.where ? await this.where(o.where) : await this.all(), o);
   }
   // `unique on email`: a second item with the same (non-empty) value is refused.
@@ -1080,13 +1128,38 @@ export function clbLocation(e) {
 // `saml` (runtime/saml.js createSaml(), Node only) handles `oauth saml` routes.
 export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = true, onError, saml = null } = {}) {
   const deps = {};
+  // Automatic caching. A store's stamp changes with every change this process makes to it, and with changes other
+  // processes make to its file (SQLite's stamp()). In a transaction it changes again at the end, so an answer made
+  // around a change that was then undone is not kept.
+  const changes = new Map(), rawStores = new Map();
+  const bump = (name) => changes.set(name, (changes.get(name) || 0) + 1);
+  const stampOf = (reads) => { let out = ''; for (const n of reads) { get(n); out += `${changes.get(n) || 0}:${rawStores.get(n).stamp?.() ?? ''};`; } return out; };
+  const keptValues = createKeeper(20e6), keptTexts = createKeeper(20e6);
+  // Runs a pure action, or answers with a copy of what it returned last time. An answer is kept from the second
+  // time it is asked for between two changes, so work that is never repeated costs no copy.
+  const keepAnswers = (name, reads, run) => async (...args) => {
+    const key = requestContext()?.tx ? null : argsKey(args);
+    if (key === null) return run(...args);
+    const id = `${name}${key}`, stamp = stampOf(reads);
+    const hit = keptValues.get(id, stamp);
+    if (hit && hit.value !== keptValues) return snapshot(hit.value);
+    const result = await run(...args);
+    if (stampOf(reads) !== stamp) return result;
+    if (!hit) keptValues.set(id, stamp, keptValues, 0); // seen once
+    else { try { const copy = snapshot(result); keptValues.set(id, stamp, copy, weigh(copy)); } catch { /* a value that can't be copied is not kept */ } }
+    return result;
+  };
   const get = (name) => {
     if (deps[name]) return deps[name];
     if (prog.stores[name]) {
       const s = prog.stores[name];
       const store = storeFactory ? storeFactory(name, prog.models[s.model], s.file, s.engine, s.upgrades || [], s) : new MemoryStore(name, prog.models[s.model]);
       store.unique = s.unique || [];
-      store.changed = () => R.notify(name);
+      rawStores.set(name, store);
+      const again = () => bump(name);
+      store.changed = () => { again(); requestContext()?.tx?.touched.add(again); R.notify(name); };
+      // A change that failed half-way (the disk is full) may have reached the copy in memory.
+      for (const m of ['add', 'update', 'remove', 'clear']) { const f = store[m]; store[m] = async (...a) => { try { return await f.apply(store, a); } catch (e) { again(); throw e; } }; }
       if (prog.app?.files) for (const m of ['add', 'update']) {
         const f = store[m].bind(store);
         store[m] = async (...a) => { const out = await f(...a); await keepFiles(R, out); return out; };
@@ -1098,7 +1171,9 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       const S = prog.services[name];
       const d = {};
       for (const u of S.uses) d[u] = get(u);
-      return (deps[name] = new S(d));
+      const svc = new S(d);
+      for (const [a, reads] of Object.entries(S.cached || {})) svc[a] = keepAnswers(`${name}.${a}`, reads, S.prototype[a].bind(svc));
+      return (deps[name] = svc);
     }
     const api = prog.apis.find((a) => a.name === name);
     if (api) {
@@ -1184,7 +1259,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         checkGuard(r.guard, ctx?.user || null);
         const key = r.cache && method === 'GET' ? `${ctx?.user?.id ?? ''}\u0000${url.pathname}${url.search}` : null;
         const hit = key && cached(key);
-        if (hit) return { status: 200, body: JSON.parse(hit.text), etag: hit.etag, cached: true };
+        if (hit) return Object.assign(jsonAnswer(hit.text), { etag: hit.etag, cached: true });
         const seq = R.live.seq, bus = R.live;
         const args = {};
         for (const p of r.params) {
@@ -1195,17 +1270,24 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
           }
           args[p.name] = validateValue(p.name, { type: p.type }, raw, prog.models);
         }
+        // A route that only reads stores the same way for everyone (r.reads, from the compiler): its JSON is kept
+        // until one of them changes. The guards above ran first, whoever asks.
+        const keepKey = r.reads && !key && !privateFiles() && !ctx?.tx ? argsKey(r.params.map((p) => args[p.name])) : null;
+        const keepId = keepKey === null ? null : `${r.api.name}.${r.name}${keepKey}`, stamp = keepId === null ? null : stampOf(r.reads);
+        const keptText = keepId === null ? null : keptTexts.get(keepId, stamp);
+        if (keptText) return jsonAnswer(keptText.value);
         const d = {};
         for (const u of r.api.uses) d[u] = get(u);
         const result = await ctxProvider.run(ctx, () => r.handler(d, args));
-        const out = isStream(result) ? { status: 200, stream: result }
-          : { status: result === undefined ? 204 : 200, body: result === undefined ? null : JSON.parse(JSON.stringify(result ?? null)) };
-        if (out.body && privateFiles()) await signFiles(out.body, R.authSecret, ctx?.user?.id);
+        let out = isStream(result) ? { status: 200, stream: result }
+          : result === undefined ? { status: 204, body: null } : jsonAnswer(JSON.stringify(result ?? null) ?? 'null');
+        if (out.body && privateFiles()) { const body = out.body; await signFiles(body, R.authSecret, ctx?.user?.id); out = jsonAnswer(JSON.stringify(body)); }
+        if (keepId !== null && out.json !== undefined && !ctx?.sessionChanged && stampOf(r.reads) === stamp) keptTexts.set(keepId, stamp, out.json, out.json.length);
         // `sign in` / `sign out` ran: hand the new cookie value (or null to clear it) to the server.
         if (ctx?.sessionChanged) out.session = ctx.user ? await signSession(ctx.user, R.authSecret) : null;
         // Kept only when nothing changed while it was made, so an answer is never older than its store.
         else if (key && out.status === 200 && !out.stream) {
-          const text = JSON.stringify(out.body);
+          const text = out.json;
           out.etag = etagOf(text);
           if (bus === R.live && seq === R.live.seq) {
             if (cache.size >= 1000) cache.delete(cache.keys().next().value);
@@ -1285,7 +1367,13 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
     for (const sc of list) await ctxProvider.run({ user: null }, () => get(service)[sc.method]());
   }
 
-  return { get, dispatch, routes, runOAuth, seedStores, runSchedule, clearCache: () => cache.clear() };
+  return { get, dispatch, routes, runOAuth, seedStores, runSchedule, clearCache: () => { cache.clear(); keptValues.clear(); keptTexts.clear(); } };
+}
+
+// A 200 answer with its JSON text (`json`, sent as it is); `body` is the parsed value, made when it is read.
+function jsonAnswer(json) {
+  let body;
+  return Object.defineProperty({ status: 200, json }, 'body', { enumerable: true, configurable: true, get: () => (body === undefined ? (body = JSON.parse(json)) : body) });
 }
 
 export function errorResponse(e, where, dev, onError) {
@@ -1374,6 +1462,7 @@ export function createBackendR({ env = {}, settings = {}, fakeAI = false, fetchI
         throw e;
       } finally {
         ctx.tx = null;
+        for (const again of tx.touched) again();
         for (const p of tx.parts.values()) p.release?.();
       }
     };
