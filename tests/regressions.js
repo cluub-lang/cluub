@@ -4021,6 +4021,7 @@ service SupportBot
       await new Promise((r) => setTimeout(r, 300));
       write('ui/pages/home.clb', 'page Home at "/"\n  state n = 1\n  view\n    text "two {n}"\n');
       res.closed = !!(await until(() => a.closed)); // the server restarted
+      await until(() => out.includes('server restarted')); // between the two, nothing listens on the port
       const b = listen(`?since=${pageBuild}`);
       const caught = await until(() => b.messages[0]);
       res.fixed = caught && [caught.kind, !!caught.module, caught.error ?? null, out.includes('server restarted, page state kept')];

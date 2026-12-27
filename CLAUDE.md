@@ -4,7 +4,7 @@ Cluub is a zero-dependency language and framework (compiler + runtime + CLI) tha
 
 ## Layout
 - `compiler/` lexer → parser → checker → codegen, plus testgen and explain. Browser-safe.
-- `runtime/` core (models, stores, dispatcher), client (virtual DOM), node (HTTP server), ai (providers, bring your own key), testing.
+- `runtime/` base (shared with the browser: helpers, models), core (stores, dispatcher), render (server rendering), client (virtual DOM), node (HTTP server), ai (providers, bring your own key), testing.
 - `cli/` the `cluub` command (`cli/cluub.js` checks the Node version, `cli/main.js` does the work, `cli/new.js` creates projects).
 - `packages/create-cluub/` the `npm create cluub` package. `templates/` starter projects. `skills/` Claude skills copied into every new project.
 - `docs/` VitePress site, published to https://cluub-lang.github.io/. `tests/run.js` self-test, `tests/regressions.js` one case per fixed bug.

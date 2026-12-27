@@ -43,6 +43,7 @@ export async function runSpeed(ok, bad) {
 
   cachingTests(test, same);
   renderingTests(test, same);
+  stillTests(test, same);
 
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
 }
@@ -421,6 +422,27 @@ function renderingTests(test, same) {
       const at = dataOf((await v.page('/')).text).at, quiet = await hear(at);
       await v.post('/api/notes', { body: 'new' });
       return same([quiet, await hear(at), await hear('other-worker.0')], [[true, false], [true, true], [true, true]]);
+    } finally { await app.stop(); }
+  });
+}
+
+// ---------- pages without JavaScript ----------
+function stillTests(test, same) {
+  const KIT = 'layout Main\n  view\n    link "Home", to "/"\n    slot\n\nlayout Busy\n  view\n    Counter\n    slot\n\ncomponent Plain\n  takes name: text\n  view\n    text name\n\ncomponent Counter\n  state n = 0\n  view\n    text "{n}"\n\ncomponent Holder\n  view\n    Counter\n\ncomponent Row\n  takes pick: action\n  view\n    text "r"\n\n';
+  const still = (body, more = '') => /still:true/.test(build(`${KIT}page P at "/"\n${body}${more}`).client.split('name:"P"')[1].split('create($)')[0]);
+  test('static pages: a page counts as static only when nothing on it, around it or inside it needs a script', () => {
+    const view = (l) => `  view\n    ${l}\n`;
+    const yes = [view('text "a"'), `  layout Main\n${view('Plain name: "x"')}`, view('for i in [1, 2]\n      if i > 1\n        link "{i}", to "/{i}"'), view('image "/a.png", alt "a"')];
+    const no = [`  state n = 1\n${view('text "{n}"')}`, `  layout Busy\n${view('text "a"')}`, view('Holder'), view('Counter'), view('for i in [1, 2]\n      if i > 1\n        button "b"\n          on click\n            go to "/"'), view('if hasAiKey()\n      text "a"'), view('aikey'), view('tabs\n      tab "a"\n        text "b"'), `  when loaded\n    go to "/x"\n${view('text "a"')}`, view('box\n      text "a"\n      on click\n        go to "/"')];
+    return same([yes.map((x) => still(x)), no.map((x) => still(x))], [yes.map(() => true), no.map(() => false)]);
+  });
+  test('static pages: sent without scripts or data; other pages, also inside a busy outer page, keep theirs', async () => {
+    const app = await serve({ 'app.clb': 'app A\n', 'ui/pages/p.clb': 'page About at "/about"\n  title "About us"\n  view\n    heading "About"\n    link "Home", to "/"\n\npage Home at "/"\n  state n = 1\n  view\n    button "n {n}"\n      on click\n        n = n + 1\n    slot\n\npage Quiet at "/quiet" inside Home\n  view\n    text "inside"\n\npage Members at "/members" for signed in\n  view\n    text "for members only"\n' });
+    try {
+      const v = visitor(app.base), get = async (p) => (await v.page(p)).text, scripts = (t) => [/<script|modulepreload/.test(t), /cluub-data/.test(t)];
+      const about = await get('/about'), members = await get('/members');
+      const runtime = await Promise.all(['base.js', 'client.js', 'core.js', 'ai.js'].map(async (f) => (await v.get(`/_cluub/runtime/${f}`)).status === 200 && !(await v.get(`/_cluub/runtime/${f}`)).text.startsWith('<!doctype')));
+      return same([scripts(about), about.includes('<h1>About</h1>'), about.includes('<title>About us</title>'), scripts(await get('/')), scripts(await get('/quiet')), scripts(members), members.includes('for members only'), runtime], [[false, false], true, true, [true, true], [true, true], [true, true], false, [true, true, false, false]]);
     } finally { await app.stop(); }
   });
 }

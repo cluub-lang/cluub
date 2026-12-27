@@ -1,6 +1,6 @@
 // Cluub UI runtime: a ~250 line virtual DOM, router, typed api client and
 // global error handling. Runs in the browser, or headless for tests.
-import { makeR, instantiate, pathRegex, bySpecificity, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation, UPLOAD_PATH } from './core.js';
+import { makeR, instantiate, pathRegex, bySpecificity, ApiError, CluubRuntimeError, aiKeyStore, ME_PATH, pageAccess, sourceMapLocation, UPLOAD_PATH } from './base.js';
 
 // ---------- the end user's own AI key ----------
 // Kept only in this browser: sessionStorage by default (gone when the tab closes),
@@ -707,6 +707,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     get tree() { return tree; },
     get toast() { return toast; },
     get crash() { return crash; },
+    // The page needs no script: nothing on it changes or listens (the compiler marks it).
+    get still() { return !!page?.def?.still; },
+    // The files the browser loads for this page, outer pages first.
+    get parts() { return page?.def ? [...outerPages(page.def), page.def].map((d) => d.name) : []; },
     get title() { try { return page?.inst?.title?.() || null; } catch { return null; } },
     draw: render,
     async settle() {

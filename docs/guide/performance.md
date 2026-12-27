@@ -150,6 +150,24 @@ A page arrives as ready HTML with its data in it. For each page address the serv
 
 The server does more work per page view; in return the browser no longer asks for the data in a second request.
 
+## Pages without JavaScript
+
+A page with nothing to run is sent as plain HTML and CSS: no scripts and no data. The compiler decides this per page. It applies when the page, the pages it is `inside`, its layout and every component on it have
+
+* no `state`, action, `when loaded` or `when "..." changes`;
+* no event (`on click`), input, form or [UI kit](/reference/view-elements) element (`table`, `tabs`, `modal`, ...), and no `hasAiKey()`.
+
+`for`, `if`, links, images and components that only show things are fine. Links from such a page are normal page visits. Adding one button with an `on click` brings the scripts back for that page. `cluub dev` always sends them, for hot updates.
+
+Other pages download only the browser's part of the runtime, and the browser is told about all their files at once. **Measured** as above:
+
+| | Before | After |
+|---|---|---|
+| Static page: JavaScript | 172 KB | 0 KB |
+| Static page: requests | 11 | 3 |
+| Data page: JavaScript | 172 KB | 86 KB |
+| Data page: usable | 384 ms | 177 ms |
+
 ## The runtime model
 
 Knowing what happens on each request and each click explains these numbers.

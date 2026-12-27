@@ -14,7 +14,9 @@ Cluub is small on purpose. The compiler is about 3,100 lines and the runtime abo
 | `compiler/explain.js` | checked AST → Markdown for `cluub explain` |
 | `compiler/diagnostics.js` | `Reporter`, `CluubError`, "did you mean" suggestions, the code-frame formatter and the `CODES` catalogue |
 | `compiler/index.js` | public API: `compile(files, opts)`, `formatAll`, `generateTests`, `explain` |
-| `runtime/core.js` | browser-safe runtime: helpers, `Model`, `MemoryStore`, clients, the dependency container and the api dispatcher |
+| `runtime/base.js` | what the browser and the server share: helpers of the generated code, `B` (built-in functions), `Model`, `makeR` |
+| `runtime/core.js` | the server's part on top of `base.js`: `MemoryStore`, clients, jobs, the dependency container and the api dispatcher. Browser-safe, so the playground runs it, but built apps don't send it to browsers |
+| `runtime/render.js` | draws a page's first view as HTML on the server |
 | `runtime/client.js` | virtual DOM, router, api client and toasts |
 | `runtime/node.js` | Node HTTP server (security headers, JSON-only bodies), `FileStore`, `.env` loader. Copied into `dist/runtime/` so builds run with plain Node |
 | `runtime/ai.js` | the AI providers and the fake AI |
@@ -104,7 +106,7 @@ Say you want `slug(text)`.
 | Step | File | Change |
 |---|---|---|
 | 1 | `compiler/checker.js` | Add `slug: { fn: true }` to `BUILTINS`. Use `backend: true` for backend-only (like `env`) or `test: true` for tests only (like `screen`) |
-| 2 | `runtime/core.js` | Add `slug: (x) => …` to the `B` object. Generated code calls `B.slug(...)`. It must stay browser-safe: no Node imports |
+| 2 | `runtime/base.js` | Add `slug: (x) => …` to the `B` object. Generated code calls `B.slug(...)`. It must stay browser-safe: no Node imports |
 | 3 | `compiler/codegen.js` | Only if it's async: add it next to `sleep` in `call()` so the call is awaited |
 | 4 | `editors/cluub.tmLanguage.json` | Add it to the built-in function pattern |
 | 5 | `docs/reference/builtins.md` | Document it as `` `slug` `` (coverage self-test) |
@@ -134,7 +136,7 @@ Add a failing case to `tests/regressions.js` first: a small program with a `test
 ## Coding conventions
 
 * **Zero dependencies.** No npm packages in the compiler, the runtime, the CLI or the generated code. Only Node built-ins (`node:fs`, `node:path`, `node:http`, `node:url`, `node:net`, `node:tls`, `node:crypto`), and only in `cli/` and the Node-only runtime files (`runtime/node.js`, `saml.js`, `postgres.js`, `mysql.js`, `mongo.js`, `email.js`, `files.js`).
-* **Browser-safe core.** `compiler/*`, `runtime/core.js`, `client.js`, `ai.js`, `errors.js`, `messages.js` and `testing.js` are imported by the docs playground, so they must not import Node modules.
+* **Browser-safe core.** `compiler/*`, `runtime/base.js`, `core.js`, `client.js`, `render.js`, `ai.js`, `errors.js`, `messages.js` and `testing.js` are imported by the docs playground, so they must not import Node modules.
 * **ES modules**, two-space indentation, single quotes, semicolons, and compact functions in the style of the surrounding code.
 * **Precise errors over clever code.** Every user-facing failure gets a code or a plain-English runtime message that names the field, value or file.
 * **Keep `LANGUAGE.md` complete.** It's the spec and the AI's guide. A feature that isn't documented there doesn't exist for `cluub make`.

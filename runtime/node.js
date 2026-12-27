@@ -430,6 +430,16 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
     if (page.title) put(/<title>[^<]*<\/title>/, `<title>${escapeHtml(page.title)}</title>`);
     if (theme) put('<html ', `<html data-theme="${escapeHtml(theme)}" `);
+    // A page without anything to run is only HTML: no scripts, no data. (`cluub dev` keeps them for hot updates.)
+    if (page.still && !dev) {
+      html = html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '').replace(/<script type="module"[^>]*><\/script>\n?/, '');
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'private, no-cache', 'content-security-policy': CSP });
+      res.end(html);
+      return true;
+    }
+    // The page's own files, when the build put them apart: asked for at once, not after the scripts before them.
+    const own = (page.parts || []).filter((n) => fs.existsSync(path.join(publicDir, '_cluub', 'pages', `${n}.js`)));
+    if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="/_cluub/pages/${n}.js">\n`).join('')}</head>`);
     put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
     // Made for this visitor, now: never kept by the browser or a proxy.
     res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP });

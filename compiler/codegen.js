@@ -510,7 +510,7 @@ class Gen {
     const vcx = { mode: 'page', safe: true };
     const fixed = (e) => e.kind === 'List' ? e.items.map(fixed) : e.parts.map((p) => p.text).join('');
     const guard = d.guard ? S({ role: d.guard.role ? [fixed(d.guard.role)].flat() : null, redirect: d.guard.redirect ? fixed(d.guard.redirect) : null }) : 'null';
-    const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}`;
+    const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}${isStill(d, this.decls) ? ', still:true' : ''}`;
     let out = `pages.push({${meta},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C;\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
     for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  };\n`;
@@ -730,4 +730,36 @@ export function generate(decls, app) {
   out.clientShell = split.clientProgram(decls, app);
   out.pageModules = Object.fromEntries(Object.entries(split.pageModules).map(([n, code]) => [n, `${header()}const models = shared.models;\n${code}`]));
   return out;
+}
+
+// Whether a page needs no script in the browser: it, its outer pages, its layout and its components have no
+// state, actions or loading, and its view has no event, input or UI kit element. Such a page ships as plain HTML.
+const SCRIPTED = new Set(['input', 'checkbox', 'select', 'upload', 'form', 'aikey', 'table', 'chart', 'date', 'autocomplete', 'combobox', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu']);
+function isStill(page, decls) {
+  // `layout Main` and `inside Settings` only name their declaration; one that can't be found counts as busy.
+  const named = (kind, ref) => decls.find((d) => d.kind === kind && d.name === ref.name);
+  const seen = new Set();
+  const quiet = (d) => {
+    if (!d) return false;
+    if (seen.has(d)) return true;
+    seen.add(d);
+    return !d.states?.length && !d.actions?.length && !d.onLoad?.length && !d.onChange?.length && !readsBrowser(d.title) && (d.view || []).every(node);
+  };
+  const node = (n) => {
+    if (n.kind === 'On' || (n.kind === 'El' && (SCRIPTED.has(n.tag) || n.props.some((p) => p.name === 'on')))) return false;
+    if (n.kind === 'Comp' && (!quiet(n.decl) || n.args.some((a) => n.decl.takes.find((t) => t.name === a.name)?.type?.name === 'action'))) return false;
+    if ([n.arg, n.cond, n.iter, ...(n.props || []).map((p) => p.value), ...(n.args || []).map((a) => a.value)].some(readsBrowser)) return false;
+    return [...(n.children || []), ...(n.then || []), ...(n.else || [])].every(node);
+  };
+  for (let p = page; ; p = named('Page', p.parent)) {
+    if (!quiet(p) || (p.layout && !quiet(named('Layout', p.layout)))) return false;
+    if (!p.parent) return true;
+  }
+}
+// hasAiKey() looks at what this browser saved, so only the browser knows the answer.
+function readsBrowser(e) {
+  if (!e || typeof e !== 'object') return false;
+  if (Array.isArray(e)) return e.some(readsBrowser);
+  if (e.kind === 'Name' && e.name === 'hasAiKey') return true;
+  return Object.entries(e).some(([k, v]) => k !== 'ref' && k !== 'decl' && k !== 'resolved' && readsBrowser(v));
 }

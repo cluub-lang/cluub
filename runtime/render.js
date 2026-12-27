@@ -63,5 +63,5 @@ export async function renderPage(prog, { path, ask, theme = null, limit = 1000, 
   if (slow || fe.crash || visits > 1) return { html: null, title: null, answers };
   fe.draw();
   if (fe.crash) return { html: null, title: null, answers };
-  return { html: toHtml(fe.tree), title: fe.title, answers };
+  return { html: toHtml(fe.tree), title: fe.title, answers, still: fe.still, parts: fe.parts };
 }

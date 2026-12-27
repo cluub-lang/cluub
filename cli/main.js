@@ -195,12 +195,12 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
   // The whole frontend for the server, which draws each page's first view (runtime/render.js).
   fs.writeFileSync(path.join(dist, 'client.js'), result.client);
   // Browser runtime
-  for (const f of ['client.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
+  for (const f of ['client.js', 'base.js', 'errors.js', 'messages.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
   fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
-  for (const f of ['node.js', 'client.js', 'render.js', 'saml.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
+  for (const f of ['node.js', 'client.js', 'render.js', 'saml.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'base.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
@@ -317,6 +317,7 @@ new EventSource('/_cluub/reload?since=' + encodeURIComponent(build)).onmessage =
 <title>${esc(title)}</title>
 <link rel="stylesheet" href="/_cluub/theme.css">
 <link rel="stylesheet" href="/_cluub/themes.css">${fs.existsSync(userCss) ? '\n<link rel="stylesheet" href="/assets/theme.css">' : ''}
+${['runtime/client.js', 'app.client.js', 'runtime/base.js', 'runtime/errors.js', 'runtime/messages.js', 'compiler/diagnostics.js'].map((f) => `<link rel="modulepreload" href="/_cluub/${f}">`).join('\n')}
 </head>
 <body>
 <div id="app"></div>

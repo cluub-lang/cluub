@@ -20,7 +20,7 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 Cluub's compiler sees the whole app (pages, apis, data and AI) at once, so it can optimise across the frontend and the backend in ways separate frameworks can't.
 
 3. **Compiled reactivity**: code that updates exactly the DOM nodes that depend on each piece of state, instead of the virtual DOM.
-4. **Zero JavaScript for static content**: sections without state or actions ship as plain HTML.
+4. **Static sections of interactive pages**: ship them as HTML without their code (pages with nothing to run already ship without JavaScript).
 5. **More runtimes**: Bun, Deno and edge platforms such as Cloudflare Workers; later an optional native backend through WebAssembly.
 6. **Public benchmarks**: js-framework-benchmark, TechEmpower and a "same app" comparison with Next.js, NestJS + React and SvelteKit, run in CI on every release.
 

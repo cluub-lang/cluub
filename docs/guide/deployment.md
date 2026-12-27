@@ -11,7 +11,7 @@ dist/
 ├── start.mjs                      entry point: node dist/start.mjs
 ├── server.js                      your models, stores, services and apis
 ├── client.js                      your pages, for drawing the first view on the server
-├── runtime/                       node.js, client.js, render.js, core.js, ai.js, errors.js, messages.js, email.js,
+├── runtime/                       node.js, client.js, render.js, base.js, core.js, ai.js, errors.js, messages.js, email.js,
 │                                  files.js, saml.js, postgres.js, mysql.js, mongo.js
 ├── compiler/diagnostics.js        "did you mean" hints used by the runtime
 └── public/                        everything the browser can download
@@ -22,11 +22,11 @@ dist/
         ├── app.client.js          models, components, layouts, api client (+ .map)
         ├── pages/                 one file per page, loaded when it is opened (+ .map)
         ├── theme.css, themes.css  the built-in theme and your `theme` declarations
-        ├── runtime/               client.js, core.js, errors.js, messages.js, ai.js
+        ├── runtime/               client.js, base.js, errors.js, messages.js
         └── compiler/diagnostics.js
 ```
 
-The whole `dist/` folder is about 340 KB. To show the home page, the browser downloads 12 files, about 140 KB uncompressed, with no minification or bundling.
+The whole `dist/` folder is about 800 KB for the `showcase` template. An interactive page downloads about 86 KB of JavaScript (uncompressed, not minified or bundled); a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
 
 **`dist/` is standalone.** It contains its own copy of the runtime, so a server only needs Node.js 18 or newer, not the Cluub toolchain:
 
