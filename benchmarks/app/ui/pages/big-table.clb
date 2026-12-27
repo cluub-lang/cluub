@@ -1,0 +1,67 @@
+page BigTable at "/table"
+  about "The operations of js-framework-benchmark, on rows made in the browser"
+  title "Table"
+  layout Main
+  state rows = []
+  state selected = ""
+  state next = 1
+  state note = ""
+
+  action make(count: number) -> any
+    let out = []
+    let i = 0
+    while i < count
+      out.add({id: next + i, label: "Row {next + i}"})
+      i = i + 1
+    next = next + count
+    return out
+
+  action create()
+    rows = make(1000)
+
+  action append()
+    rows = rows.concat(make(1000))
+
+  action updateTenth()
+    let i = 0
+    let out = []
+    for r in rows
+      if i < 1
+        out.add({id: r.id, label: "{r.label} !"})
+        i = 10
+      else
+        out.add(r)
+      i = i - 1
+    rows = out
+
+  action choose(id: any)
+    selected = id
+
+  action swap()
+    let out = rows.slice(0)
+    let a = out[1]
+    out[1] = out[998]
+    out[998] = a
+    rows = out
+
+  action removeOne(id: any)
+    rows = rows.where(r => r.id is not id)
+
+  action clear()
+    rows = []
+
+  view
+    heading "Table"
+    row
+      button "Create", on click create
+      button "Append", on click append
+      button "Update", on click updateTenth
+      button "Swap", on click swap
+      button "Clear", on click clear
+    input note, placeholder "Note"
+    text "Note: {note}"
+    list
+      for r in rows
+        item "{r.id}", class "chosen-{r.id is selected}"
+          link r.label, to "#", on click choose(r.id)
+          button "x", on click removeOne(r.id)

@@ -1,0 +1,17 @@
+page Data at "/"
+  title "Data"
+  layout Main
+  uses RowApi
+  state rows = []
+  state best = []
+
+  when loaded
+    rows = RowApi.hundred()
+    best = RowApi.top("g3")
+
+  view
+    heading "Data"
+    text "{rows.count} rows, {best.count} best"
+    list
+      for r in rows
+        item "{r.label}: {r.score}"

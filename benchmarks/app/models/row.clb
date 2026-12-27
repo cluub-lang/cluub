@@ -1,0 +1,4 @@
+model Row
+  label: text, required
+  group: text = "a"
+  score: number = 0

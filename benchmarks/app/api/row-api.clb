@@ -1,0 +1,14 @@
+api RowApi at "/api/rows"
+  uses RowService
+
+  get top at "/top" with group: text
+    return RowService.top(group)
+
+  get hundred at "/hundred"
+    return RowService.hundred()
+
+  post fill at "/fill" with count: number
+    RowService.fill(count)
+
+  put rename at "/{id}" with label: text
+    return RowService.rename(id, label)

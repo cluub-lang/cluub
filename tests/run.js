@@ -10,6 +10,24 @@ import { runTests } from '../runtime/testing.js';
 import { runRegressions } from './regressions.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The parts don't depend on each other, so `npm test` runs them at the same time, each in its own process, and
+// prints them in order. `node tests/run.js regressions` runs one part here (with its output as it happens).
+const PARTS = ['samples', 'regressions', 'speed', 'editor', 'language'];
+const PART = process.argv[2];
+if (PART && !PARTS.includes(PART)) { console.error(`Unknown part "${PART}". Parts: ${PARTS.join(', ')}.`); process.exit(1); }
+if (!PART) {
+  const { spawn } = await import('node:child_process');
+  const runs = PARTS.map((p) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), p], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out += d; });
+    child.on('close', (code) => resolve({ p, code, out }));
+  }));
+  const failed = [];
+  for (const run of runs) { const r = await run; process.stdout.write(r.out); if (r.code !== 0) failed.push(r.p); }
+  console.log(failed.length ? `\n\x1b[31mFailed: ${failed.join(', ')}\x1b[0m` : '\n\x1b[32mAll good\x1b[0m');
+  process.exit(failed.length ? 1 : 0);
+}
 let failures = 0;
 const ok = (m) => console.log(`  \x1b[32m✓\x1b[0m ${m}`);
 const bad = (m, detail) => { failures++; console.log(`  \x1b[31m✗\x1b[0m ${m}${detail ? '\n' + detail.replace(/^/gm, '      ') : ''}`); };
@@ -23,6 +41,7 @@ function read(dir, base = dir, out = {}) {
   return out;
 }
 
+if (PART === 'samples') {
 console.log('\nTemplates');
 for (const t of fs.readdirSync(path.join(ROOT, 'templates'))) {
   const files = read(path.join(ROOT, 'templates', t));
@@ -237,15 +256,29 @@ console.log('\nClaude skills');
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+}
+
+if (PART === 'regressions') {
 console.log('\nRegressions');
 await runRegressions(ok, bad);
+}
 
+if (PART === 'speed') {
+console.log('\nSpeed (caching, preloading, server rendering, hydration)');
+const { runSpeed } = await import('./speed.js');
+await runSpeed(ok, bad);
+}
+
+if (PART === 'editor') {
 console.log('\nVS Code extension (editors/vscode/extension.js with a fake vscode module and a real cluub lsp)');
 {
   const { runVscodeTests } = await import('./vscode.js');
   await runVscodeTests(ok, bad);
 }
 
+}
+
+if (PART === 'language') {
 console.log('\nConformance suite (tests/conformance)');
 {
   const { runConformance } = await import('./conformance.js');
@@ -274,5 +307,7 @@ console.log('\nTheme');
   else ok(`theme defines all ${used.length} runtime classes (${used.join(', ')})`);
 }
 
-console.log(failures ? `\n\x1b[31m${failures} failure(s)\x1b[0m` : '\n\x1b[32mAll good\x1b[0m');
+}
+
+if (failures) console.log(`\n\x1b[31m${failures} failure(s) in ${PART}\x1b[0m`);
 process.exit(failures ? 1 : 0);

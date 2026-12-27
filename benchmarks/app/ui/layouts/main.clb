@@ -1,0 +1,7 @@
+layout Main
+  view
+    row
+      link "Data", to "/"
+      link "Table", to "/table"
+      link "About", to "/about"
+    slot

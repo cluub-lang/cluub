@@ -1,0 +1,22 @@
+service RowService
+  uses Rows
+
+  action fill(count: number)
+    about "Start again with this many rows"
+    Rows.clear()
+    let i = 0
+    while i < count
+      i = i + 1
+      Rows.add(Row(label: "Row {i}", group: "g{i * 7919 - round(i * 7919 / 10 - 0.5) * 10}", score: i * 7919 - round(i * 7919 / 1000 - 0.5) * 1000))
+
+  action top(group: text) -> list of Row
+    about "The twenty best rows of a group"
+    return Rows.list(where: r => r.group is group, sortBy: r => r.score, descending: true, take: 20)
+
+  action hundred() -> list of Row
+    about "The first hundred rows"
+    return Rows.list(take: 100)
+
+  action rename(id: text, label: text) -> Row
+    about "Rename a row"
+    return Rows.update(id, {label: label})

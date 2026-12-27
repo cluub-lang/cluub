@@ -1,0 +1,6 @@
+page About at "/about"
+  title "About"
+  layout Main
+  view
+    heading "About"
+    text "This page has no state and no actions."
