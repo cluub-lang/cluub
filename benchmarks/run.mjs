@@ -1,4 +1,4 @@
-// Benchmarks of this Cluub checkout: node benchmarks/run.mjs [--only server|browser] [--json file]
+// Benchmarks of this Cluub checkout: node benchmarks/run.mjs [--only server|browser] [--json file] [--markdown file]
 // No npm packages: the load comes from node:http, the browser is an installed Chrome driven over the
 // DevTools protocol (Node 22+, for its WebSocket). Not part of the published packages.
 import fs from 'node:fs';
@@ -128,4 +128,10 @@ if (results.firstView) console.table(results.firstView);
 if (results.table) console.table(Object.fromEntries(Object.entries(results.table).map(([k, v]) => [k, { ms: v }])));
 const file = opt('json');
 if (file) fs.writeFileSync(file, `${JSON.stringify(results, null, 2)}\n`);
+// Tables for a CI summary.
+const md = opt('markdown');
+if (md) {
+  const table = (title, rows) => { const cols = Object.keys(Object.values(rows)[0]); return `### ${title}\n\n| | ${cols.join(' | ')} |\n|---|${cols.map(() => '---|').join('')}\n${Object.entries(rows).map(([k, r]) => `| ${k} | ${cols.map((x) => r[x]).join(' | ')} |`).join('\n')}\n`; };
+  fs.appendFileSync(md, [`Node ${results.node}, ${results.cpu}, ${results.date}\n`, results.server && table('Requests', results.server), results.firstView && table('First view (40 ms latency, 10 Mbit/s)', results.firstView), results.table && table('1,000 rows', Object.fromEntries(Object.entries(results.table).map(([k, v]) => [k, { ms: v }])))].filter(Boolean).join('\n'));
+}
 process.exit(0);

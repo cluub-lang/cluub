@@ -19,6 +19,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - A signed-out visitor to a page `for signed in else go to "..."` gets a redirect from the server.
 - The chosen theme is also kept in a `cluub_theme` cookie, so pages arrive in the right colours.
 - Links and images: `javascript:` addresses hidden with control characters or line breaks are replaced with `#` too.
+- [`benchmarks/run.mjs`](https://github.com/cluub-lang/cluub/tree/main/benchmarks) measures requests, first view and list operations; its numbers are attached to every GitHub release.
 - `npm test` runs its independent parts at the same time; `node tests/run.js <part>` runs one of them.
 
 ## [0.1.0-beta.7] - 2026-12-15

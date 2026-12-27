@@ -1,0 +1,30 @@
+name: Benchmarks
+# Runs benchmarks/run.mjs for every GitHub release (and by hand), shows the numbers in the run's summary and
+# attaches them to the release. Shared CI machines are slower and noisier than the machine in the docs:
+# compare releases with each other here, not with docs/guide/performance.md.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attach the numbers to the GitHub release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node benchmarks/run.mjs --json benchmarks.json --markdown "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: benchmarks.json
+      - if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" benchmarks.json --clobber

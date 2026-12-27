@@ -54,6 +54,8 @@ Cluub is small on purpose. The compiler is about 3,100 lines and the runtime abo
 
 ```bash
 node tests/run.js        # or: npm test
+node tests/smoke.mjs     # a built app from outside; `node tests/smoke.mjs bun` runs it with Bun
+node benchmarks/run.mjs  # speed: requests, first view, lists (the browser part needs Chrome and Node 22+)
 ```
 
 It runs, in order:
