@@ -36,7 +36,7 @@ export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '-
 export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta', 'saml'];
 export const INDEXABLE = ['text', 'id', 'email', 'url', 'date', 'number', 'bool'];
-export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors', 'files', 'aiCache', 'aiFast', 'autoIndexes', 'autoCache'];
+export const APP_SETTINGS = ['about', 'port', 'ai', 'aiModel', 'aiKeys', 'lang', 'rateLimit', 'aiLimit', 'aiBudget', 'maxUpload', 'theme', 'loginLimit', 'timeout', 'cors', 'files', 'aiCache', 'aiFast', 'autoIndexes', 'autoCache', 'serverRender'];
 // `every "..."` schedules (UTC) and `cache "..."` times. The runtime reads the same forms (runtime/core.js parseSchedule).
 export const SCHEDULE_RE = /^\s*(?:(\d+)\s*(seconds?|minutes?|hours?|days?)|(?:an?|one)?\s*(second|minute|hour|day)|(day|sunday|monday|tuesday|wednesday|thursday|friday|saturday) at ([01]?\d|2[0-3]):([0-5]\d))\s*$/i;
 export function cacheMs(text) {
@@ -528,6 +528,8 @@ class Checker {
         this.warn('W108', 'aiCache must look like "1 hour"; it will be ignored.', 'Use a number followed by seconds, minutes, hours or days.', v.key || d);
       if (k === 'autoCache' && literal !== null && !['on', 'off'].includes(literal.trim().toLowerCase()))
         this.warn('W108', 'autoCache must be "on" or "off".', '"on" (the default) keeps the answers of read-only actions until a store they read changes.', v.key || d);
+      if (k === 'serverRender' && literal !== null && !['on', 'off'].includes(literal.trim().toLowerCase()))
+        this.warn('W108', 'serverRender must be "on" or "off".', '"on" (the default) sends each page with its first view drawn and its data loaded.', v.key || d);
       if (k === 'autoIndexes' && literal !== null && !['on', 'off'].includes(literal.trim().toLowerCase()))
         this.warn('W108', 'autoIndexes must be "on" or "off".', '"on" (the default) creates an index for each field the code looks rows up by or sorts by.', v.key || d);
       if (k === 'files' && literal !== null && !['private', 'public'].includes(literal.trim().toLowerCase()))

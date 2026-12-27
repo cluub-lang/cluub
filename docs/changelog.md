@@ -8,9 +8,14 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 - [Automatic caching](/guide/performance#automatic-caching): the answers of service actions and `get` routes that only read stores (in memory, JSON files or SQLite) are kept until one of those stores changes. The compiler decides which ones are safe to keep; answers that depend on the user, permissions, `env`, time, random values, AI or clients are never kept. `autoCache "off"` turns it off.
 
+- [Server rendering and preloading](/guide/performance#server-rendering-and-preloading): a page arrives as ready HTML with its data, made for the visitor who asked, and the browser takes it over without asking again or redrawing. In our benchmark a page with 100 rows shows them after 113 ms instead of 486 ms. `serverRender "off"` turns it off.
+
 ### Changed
 
 - `Store.list(skip:, take:)` without `where` or `sortBy` on a memory or JSON-file store copies only the items of the page.
+- A signed-out visitor to a page `for signed in else go to "..."` gets a redirect from the server.
+- The chosen theme is also kept in a `cluub_theme` cookie, so pages arrive in the right colours.
+- Links and images: `javascript:` addresses hidden with control characters or line breaks are replaced with `#` too.
 - `npm test` runs its independent parts at the same time; `node tests/run.js <part>` runs one of them.
 
 ## [0.1.0-beta.7] - 2026-12-15

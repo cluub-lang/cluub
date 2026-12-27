@@ -125,6 +125,31 @@ Guards (`for signed in`, `for role`) are checked on every request, before a kept
 
 That is the best case. The first request after each change does the whole work, so an app that changes a store on every request gains nothing from this.
 
+## Server rendering and preloading
+
+A page arrives as ready HTML with its data in it. For each page address the server runs the page's own code for that visitor (starting values, `when loaded`, the view), makes the `get` calls itself, and sends the finished HTML plus the answers it used. The browser then takes over the elements that are already there: it runs `when loaded` once with the sent answers, so no call is made twice, nothing flashes, and what the visitor already typed, the focus and the scroll position stay. There is nothing to write.
+
+* **Calls the server makes.** Only `get` routes that change nothing and call nothing outside the app (no store writes, AI, `client` calls, email, `notify`, sign-in). The browser makes the others, and the page arrives as it looks while it waits for them.
+* **Private data.** The calls run as the visitor who asked for the page, with the same guards, store permissions and `rateLimit` as a call from their browser. Pages are sent with `cache-control: no-store`.
+* **Guards.** A page `for signed in else go to "/login"` answers a signed-out visitor with a redirect.
+* **When the server can't draw a page** (its `when loaded` goes to another page, it fails, or it takes over a second), the browser draws it, as before.
+* **Page code also runs on the server.** A long loop in `when loaded` or the view keeps the server busy for that time.
+* **Dates and numbers** in the visitor's own time zone or language can differ from the server's; the browser corrects them when it takes over.
+
+`serverRender "off"` in the `app` block sends the empty page and lets the browser draw everything.
+
+**Measured** with `node benchmarks/run.mjs` (headless Chrome, 40 ms latency, 10 Mbit/s, median of 7; 100 rows on the data page):
+
+| | Before | After |
+|---|---|---|
+| Data page: rows on the screen | 486 ms | 113 ms |
+| Data page: usable | 486 ms | 384 ms |
+| Static page: content on the screen | 436 ms | 112 ms |
+| Server: data page | 23,079 req/s (empty page) | 5,658 req/s (drawn, with data) |
+| Server: static page | 24,178 req/s (empty page) | 18,338 req/s (drawn) |
+
+The server does more work per page view; in return the browser no longer asks for the data in a second request.
+
 ## The runtime model
 
 Knowing what happens on each request and each click explains these numbers.

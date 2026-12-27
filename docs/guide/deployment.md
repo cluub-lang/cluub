@@ -10,7 +10,8 @@ This page covers running a Cluub app outside your laptop: what `cluub build` pro
 dist/
 ├── start.mjs                      entry point: node dist/start.mjs
 ├── server.js                      your models, stores, services and apis
-├── runtime/                       node.js, core.js, ai.js, errors.js, messages.js, email.js,
+├── client.js                      your pages, for drawing the first view on the server
+├── runtime/                       node.js, client.js, render.js, core.js, ai.js, errors.js, messages.js, email.js,
 │                                  files.js, saml.js, postgres.js, mysql.js, mongo.js
 ├── compiler/diagnostics.js        "did you mean" hints used by the runtime
 └── public/                        everything the browser can download

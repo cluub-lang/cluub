@@ -192,13 +192,15 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
       fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.js.map`), JSON.stringify(sourceMap(code, { file: `${name}.js`, lineOffset: 1 })));
     }
   }
+  // The whole frontend for the server, which draws each page's first view (runtime/render.js).
+  fs.writeFileSync(path.join(dist, 'client.js'), result.client);
   // Browser runtime
   for (const f of ['client.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
   fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
   fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
-  for (const f of ['node.js', 'saml.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
+  for (const f of ['node.js', 'client.js', 'render.js', 'saml.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
@@ -257,17 +259,21 @@ const request = async (method, url, body, extra = {}, retry = true, batch = true
 };
 // Live updates (pages with \`when "x" changes\`): a WebSocket that reconnects, then asks the page to catch up.
 const live = (cb) => {
-  let ws, tries = 0, stopped = false;
+  let ws, tries = 0, stopped = false, at = preloaded ? '?at=' + encodeURIComponent(preloaded.at) : '';
   const open = () => {
-    ws = new WebSocket(\`\${location.protocol === 'https:' ? 'wss' : 'ws'}://\${location.host}/_cluub/live\`);
-    ws.onopen = () => { if (tries) cb('*'); tries = 0; };
+    ws = new WebSocket(\`\${location.protocol === 'https:' ? 'wss' : 'ws'}://\${location.host}/_cluub/live\${at}\`);
+    ws.onopen = () => { if (tries) cb('*'); tries = 0; at = ''; };
     ws.onmessage = (e) => { try { cb(JSON.parse(e.data).changed); } catch { /* not for us */ } };
     ws.onclose = () => { if (!stopped) setTimeout(open, Math.min(30000, 500 * 2 ** tries++)); };
   };
   open();
   return () => { stopped = true; ws.close(); };
 };
-const fe = bootClient(program, { root: document.getElementById('app'), request, live, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
+// What the server sent with the page: whether it drew the first view, and the answers it used for that.
+const sent = document.getElementById('cluub-data');
+const preloaded = sent ? JSON.parse(sent.textContent) : null;
+sent?.remove();
+const fe = bootClient(program, { root: document.getElementById('app'), request, live, preloaded, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Hot updates: the dev server reports each new build. A build it can apply in place comes with the new
 // client program: it is swapped in and the open page keeps its state; anything else reloads the page.
 // The page knows the build it was made from, so a page loaded during a rebuild still hears that it is behind.

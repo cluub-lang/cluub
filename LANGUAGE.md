@@ -28,6 +28,7 @@ component / layout: no dependencies (they receive data with `takes`)
 * `ask ai` and `env.X` are only allowed in services/apis/clients, never in the UI (E204, E205).
 * Services may not depend on each other in a circle (E202).
 * A view only shows data: calling an api or an action inside a view expression is E117. Load data into `state` in `when loaded` or an action.
+* The server draws each page's first view with the data its `get` calls return, then the browser takes over (`serverRender "off"` in `app` turns it off). Keep `when loaded` to loading data: it also runs on the server.
 
 ## 3. Naming (enforced)
 Declarations are `PascalCase` (E102). Fields, actions, state, params and values are `camelCase` (E103).

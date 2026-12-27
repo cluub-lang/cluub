@@ -7,7 +7,7 @@ description: Frontend standards for Cluub apps - pages, components, layouts, sta
 
 ## Pages (`ui/pages/`)
 - A page owns its state (`state ...`) and actions, and talks to the backend only through apis (`uses SomeApi`).
-- Load data in `when loaded`; never call an api inside a view expression (E117).
+- Load data in `when loaded`; never call an api inside a view expression (E117). The server runs it too, to send the page with its data already drawn, so load with `get` routes that change nothing.
 - Every page has `about` and a `title`, and uses the shared `layout`.
 - Pages for signed-in users get a guard after `at`: `for signed in else go to "/login"` or `for role "admin"`. It only hides the page; the api routes it calls need their own guards.
 

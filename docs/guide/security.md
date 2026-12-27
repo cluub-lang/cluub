@@ -12,7 +12,7 @@ Attributes such as `placeholder`, `alt`, `class` and `aria-label` are set with `
 
 ### `javascript:` URLs are neutralized
 
-For the `href` of `link ... to` and the `src` of `image`, the runtime replaces any value that starts with `javascript:` (ignoring case and leading spaces) with `#`. So `link "Website" to user.website` can't run script even when `website` came from a user. The page's Content-Security-Policy (below) blocks inline script as a second line of defense.
+For the `href` of `link ... to` and the `src` of `image`, the runtime replaces any value that starts with `javascript:` (ignoring case, spaces and control characters) with `#`. So `link "Website" to user.website` can't run script even when `website` came from a user. The page's Content-Security-Policy (below) blocks inline script as a second line of defense.
 
 ### Secrets stay on the server
 

@@ -177,6 +177,8 @@ page Kitchen at "/kitchen"
 3. The view is drawn once (inside the layout, if any) and the tab title is set.
 4. `when loaded` runs. Each api call in it is awaited; the view redraws when it finishes and after any state change.
 
+On the first load the server does these steps too and sends the finished HTML with the data, so the visitor sees the loaded page at once ([server rendering](/guide/performance#server-rendering-and-preloading)). In the browser `when loaded` then runs once, with the answers the server sent.
+
 State is not kept when you leave a page and come back.
 
 **State and redrawing.** Assigning a state (`orders = ...`) schedules a redraw. Redraws are batched, so several assignments in a row draw once. A redraw also happens after every action and event handler finishes. `input`, `checkbox` and `select` are two-way bound to the state they name: typing updates the state.

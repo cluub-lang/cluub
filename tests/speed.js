@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { compile, formatAll } from '../compiler/index.js';
 import { createBackendR, instantiate, createBackend, createKeeper } from '../runtime/core.js';
 import { startServer } from '../runtime/node.js';
+import { createFrontend, makeR, h } from '../runtime/client.js';
+import { renderPage, toHtml } from '../runtime/render.js';
+import { parseHtml, testDocument } from './dom.js';
 
 const CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
 
@@ -39,6 +42,7 @@ export async function runSpeed(ok, bad) {
   const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? true : `got ${JSON.stringify(got)}\nwant ${JSON.stringify(want)}`);
 
   cachingTests(test, same);
+  renderingTests(test, same);
 
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
 }
@@ -196,5 +200,227 @@ function cachingTests(test, same) {
     got.push(await all(), await all());
     db.close(); await app.stop();
     return same(got, [0, 0, 0, 1, 1]);
+  });
+}
+
+// ---------- preloading, server rendering and hydration ----------
+const NOTES = {
+  'app.clb': 'app Notes\n  theme "Brand"\n',
+  'models/m.clb': 'model Account\n  name: text\n  role: text = "user"\n\nmodel Note\n  ownerId: text\n  body: text\n',
+  'data/d.clb': 'store Accounts holds Account\n\nstore Notes holds Note\n  allow read when item.ownerId is user.id or item.ownerId is "all"\n  allow add when user is not nothing\n',
+  'services/s.clb': `service NoteService
+  uses Notes, Accounts
+  action login(name: text, role: text) -> text
+    let a = Accounts.add(Account(name: name, role: role))
+    sign in a
+    return a.id
+  action add(body: text) -> Note
+    return Notes.add(Note(ownerId: user.id, body: body))
+  action all() -> list of Note
+    return Notes.all()
+  action visits() -> number
+    return Accounts.add(Account(name: "visit")).name.count
+`,
+  'api/a.clb': `api NoteApi at "/api/notes"
+  uses NoteService
+  post login at "/login" with name: text, role: text
+    return NoteService.login(name, role)
+  post add at "/" with body: text
+    return NoteService.add(body)
+  get all at "/"
+    return NoteService.all()
+  get kept at "/kept" cache "1 hour"
+    return NoteService.all()
+  get mine at "/mine" for signed in
+    return NoteService.all()
+  get staff at "/staff" for role "admin"
+    return "the staff secret"
+  get visit at "/visit"
+    return NoteService.visits()
+`,
+  'ui/pages/p.clb': `page Home at "/"
+  uses NoteApi
+  title "Notes: {notes.count}"
+  state notes = []
+  when loaded
+    notes = NoteApi.all()
+  view
+    for n in notes
+      text n.body
+
+page Kept at "/kept"
+  uses NoteApi
+  state notes = []
+  when loaded
+    notes = NoteApi.kept()
+  view
+    for n in notes
+      text n.body
+
+page Mine at "/mine" for signed in else go to "/login"
+  uses NoteApi
+  state notes = []
+  when loaded
+    notes = NoteApi.mine()
+  view
+    for n in notes
+      text n.body
+
+page Staff at "/staff" for role "admin"
+  uses NoteApi
+  state s = ""
+  when loaded
+    s = NoteApi.staff()
+  view
+    text "Staff: {s}"
+
+page Login at "/login"
+  view
+    text "Sign in here"
+
+page Visit at "/visit"
+  uses NoteApi
+  state n = 0
+  when loaded
+    n = NoteApi.visit()
+  view
+    text "Visits: {n}"
+
+page Away at "/away"
+  uses NoteApi
+  when loaded
+    go to "/login"
+  view
+    text "Leaving"
+
+page Broken at "/broken"
+  uses NoteApi
+  state n = 5
+  view
+    text n.toUpperCase()
+`,
+};
+// A browser for one visitor: keeps cookies, sends the CSRF token.
+function visitor(base) {
+  const jar = {};
+  const call = async (p, { method = 'GET', body, headers = {} } = {}) => {
+    const r = await fetch(base + p, { method, redirect: 'manual', headers: { cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '), ...(body ? { 'content-type': 'application/json' } : {}), ...(jar.cluub_csrf ? { 'x-cluub-csrf': jar.cluub_csrf } : {}), ...headers }, body: body && JSON.stringify(body) });
+    for (const c of r.headers.getSetCookie()) { const [, k, v] = /^([^=]+)=([^;]*)/.exec(c); jar[k] = v; }
+    return { status: r.status, headers: r.headers, text: await r.text() };
+  };
+  return { jar, page: call, get: call, post: (p, body) => call(p, { method: 'POST', body }) };
+}
+const dataOf = (html) => JSON.parse(/<script type="application\/json" id="cluub-data">([^<]*)<\/script>/.exec(html)?.[1] || 'null');
+
+// Draws src's page on "the server", then lets the browser code take the page over in the test document.
+// change(root) plays the visitor before the scripts run. api(url) answers the calls of both sides.
+async function takeOver(src, { api = () => null, change = () => {}, path: at = '/' } = {}) {
+  const r = build(src), prog = () => instantiate(r.client, makeR({ h })), asked = [];
+  const page = await renderPage(prog(), { path: at, ask: async (u) => api(u) });
+  const root = parseHtml(page.html || ''), before = root.all('*'), doc = testDocument();
+  change(root);
+  const seen = [];
+  const fe = createFrontend(prog(), { root, doc, preloaded: { html: !!page.html, answers: page.answers }, onNavigate: () => {}, request: async (m, u) => { asked.push(`${m} ${u}`); return { status: 200, body: null, ...api(u, m) }; } });
+  fe.start(at);
+  seen.push(root.textContent);
+  await fe.settle();
+  return { page, root, before, after: root.all('*'), fe, asked, seen };
+}
+
+function renderingTests(test, same) {
+  test('server rendering: a page arrives with its data, title and theme, and nobody sees data of others', async () => {
+    const app = await serve(NOTES);
+    try {
+      const ann = visitor(app.base), bob = visitor(app.base), out = visitor(app.base), boss = visitor(app.base);
+      await ann.post('/api/notes/login', { name: 'ann', role: 'user' }); await bob.post('/api/notes/login', { name: 'bob', role: 'user' }); await boss.post('/api/notes/login', { name: 'boss', role: 'admin' });
+      await ann.post('/api/notes', { body: 'note of ann' }); await bob.post('/api/notes', { body: 'note of bob' });
+      const who = (t) => [t.includes('note of ann'), t.includes('note of bob')], got = {};
+      for (const p of ['/', '/kept', '/mine']) {
+        // Several rounds, so answers kept by one visitor's visit would show up in another's.
+        const rounds = [];
+        for (let i = 0; i < 3; i++) for (const v of [ann, bob, out]) rounds.push(who((await v.page(p)).text).map(Number).join(''));
+        got[p] = rounds.join(' ');
+      }
+      const home = await ann.page('/'), gone = await out.page('/mine');
+      got.shown = /<main[^>]*>.*note of ann.*<\/main>/s.test(home.text);
+      got.title = /<title>(.*?)<\/title>/.exec(home.text)[1];
+      got.headers = [home.headers.get('cache-control'), /unsafe-inline/.test(/script-src[^;]*/.exec(home.headers.get('content-security-policy'))?.[0] || '')];
+      got.redirect = [gone.status, gone.headers.get('location'), gone.text];
+      got.theme = [/<html[^>]*data-theme="([^"]*)"/.exec(home.text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=Dark%20One' } })).text)?.[1], /<html[^>]*data-theme="([^"]*)"/.exec((await out.page('/', { headers: { cookie: 'cluub_theme=%22%3E%3Cscript%3E' } })).text)?.[1]];
+      got.staff = []; for (const v of [ann, out, boss]) got.staff.push((await v.page('/staff')).text.includes('the staff secret'));
+      const batch = await out.post('/_cluub/batch', { requests: [{ url: '/api/notes' }, { url: '/api/notes/kept' }] });
+      got.batch = who(batch.text);
+      return same(got, { '/': '10 01 00 10 01 00 10 01 00', '/kept': '10 01 00 10 01 00 10 01 00', '/mine': '10 01 00 10 01 00 10 01 00', shown: true, title: 'Notes: 1', headers: ['no-store', false], redirect: [302, '/login', ''], theme: ['Brand', 'Dark One', 'Brand'], staff: [false, false, true], batch: [false, false] });
+    } finally { await app.stop(); }
+  });
+  test('server rendering: a get route that changes something runs only in the browser; a page that goes elsewhere or breaks is left to the browser', async () => {
+    const app = await serve(NOTES);
+    try {
+      const v = visitor(app.base), visit = (await v.page('/visit')).text, away = (await v.page('/away')).text, broken = (await v.page('/broken')).text, none = (await v.page('/no/such')).text;
+      return same([visit.includes('Visits: 0'), dataOf(visit).answers, [away, broken].map((t) => [dataOf(t).html, t.includes('<div id="app"></div>')]), dataOf(none).html], [true, [], [[false, true], [false, true]], true]);
+    } finally { await app.stop(); }
+  });
+  test('server rendering: `serverRender "off"` and a build without the frontend program send the empty page', async () => {
+    const off = await serve({ ...NOTES, 'app.clb': 'app Notes\n  serverRender "off"\n' });
+    try { const t = (await visitor(off.base).page('/')).text; return same([t.includes('<div id="app"></div>'), dataOf(t)], [true, null]); } finally { await off.stop(); }
+  });
+  test('server rendering: the calls a page makes count toward rateLimit', async () => {
+    const app = await serve({ ...NOTES, 'app.clb': 'app Notes\n  rateLimit "3 per minute"\n' });
+    try {
+      const v = visitor(app.base), got = [];
+      for (let i = 0; i < 5; i++) got.push(dataOf((await v.page('/')).text).answers.length);
+      return same([got, (await v.get('/api/notes')).status], [[1, 1, 1, 0, 0], 429]);
+    } finally { await app.stop(); }
+  });
+  test('server rendering: text, attributes and the sent data are escaped', async () => {
+    const evil = '</script><script>alert(1)</script>"\'<img src=x onerror=alert(1)>&amp;';
+    const app = await serve({ 'app.clb': 'app A\n', 'models/t.clb': 'model T\n  a: text\n', 'data/t.clb': 'store Ts holds T\n',
+      'services/s.clb': 'service S\n  uses Ts\n  action add(a: text) -> T\n    return Ts.add(T(a: a))\n  action all() -> list of T\n    return Ts.all()\n',
+      'api/a.clb': 'api TApi at "/api/t"\n  uses S\n  post add at "/" with a: text\n    return S.add(a)\n  get all at "/"\n    return S.all()\n',
+      'ui/pages/p.clb': 'page P at "/"\n  uses TApi\n  title "T {first}"\n  state ts = []\n  state first = ""\n  when loaded\n    ts = TApi.all()\n    first = ts.first.a\n  view\n    input first, placeholder "{first}"\n    input first, multiline\n    for t in ts\n      text t.a\n      link "x", to "{t.a}"\n' });
+    try {
+      const v = visitor(app.base); await v.post('/api/t', { a: evil });
+      const t = (await v.page('/')).text, root = parseHtml(/<div id="app">(.*)<\/div>\s*<script/s.exec(t)[1]);
+      return same([(t.match(/<script/g) || []).length, /<img/.test(t), dataOf(t).answers[0][2][0].a === evil, root.all('input')[0].value === evil, root.all('textarea')[0].value === evil, root.textContent.includes(evil)], [2, false, true, true, true, true]);
+    } finally { await app.stop(); }
+  });
+  test('server rendering: no javascript: address and no event attribute reaches the page', () => {
+    const urls = ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\nscript:alert(1)', '\u0001javascript:alert(1)', 'java\tscript\n:alert(1)'];
+    const html = toHtml([...urls.map((href) => h('a', { href, onclick: () => {} }, ['x'])), h('a', { href: '/fine?a=1&b=2' }, ['ok'])]);
+    return same(html, `${'<a href="#">x</a>'.repeat(5)}<a href="/fine?a=1&amp;b=2">ok</a>`);
+  });
+  const LIST = 'api A at "/api/a"\n  get all at "/"\n    return ["one", "two"]\n  post hit at "/hit"\n    return 1\n\npage P at "/"\n  uses A\n  state items = []\n  state loads = 0\n  state draft = ""\n  state ticked = false\n  state pick = "b"\n  state long = "a\\nb"\n  action more()\n    items = items.concat(["three"])\n  when loaded\n    loads = loads + 1\n    items = A.all()\n  view\n    text "Loads: {loads} draft: {draft} {ticked} {pick}"\n    input draft\n    checkbox ticked\n    select pick, options ["a", "b", "c"]\n    input long, multiline\n    if items.count is 0\n      text "Nothing yet"\n    for i in items\n      text i\n    button "More", on click more\n';
+  const api = (u) => (u === '/api/a' ? { status: 200, body: ['one', 'two'] } : { status: 200, body: 1 });
+  test('hydration: the browser keeps every element, loads once, asks for nothing twice and never shows the empty state', async () => {
+    const t = await takeOver(LIST, { api });
+    const kept = t.before.length > 8 && t.before.every((el, i) => el === t.after[i]) && t.before.length === t.after.length;
+    const first = [kept, t.asked, t.seen[0].includes('Nothing yet'), t.root.textContent.includes('Loads: 1'), t.root.all('select')[0].value, t.root.all('textarea')[0].value];
+    t.root.all('button').find((b) => b.textContent === 'More').onclick({ preventDefault() {} }); await t.fe.settle();
+    return same([...first, t.root.textContent.includes('three'), t.root.all('input')[0] === t.before.find((e) => e.tagName === 'INPUT')], [true, [], false, true, 'b', 'a\nb', true, true]);
+  });
+  test('hydration: what was typed, ticked or chosen before the scripts ran is kept and reaches the state', async () => {
+    const t = await takeOver(LIST, { api, change: (root) => { root.all('input')[0].value = 'typed early'; root.all('input').find((i) => i.type === 'checkbox').checked = true; root.all('select')[0].value = 'c'; } });
+    return same([/Loads: 1 draft: typed early true c/.test(t.root.textContent), t.root.all('input')[0].value, t.root.all('select')[0].value], [true, 'typed early', 'c']);
+  });
+  test('hydration: a page that draws differently in the browser is put right, not doubled', async () => {
+    let n = 0;
+    const t = await takeOver(LIST, { api, change: (root) => { const m = root.all('main')[0]; m.insertBefore(m.all('button')[0], m.firstChild); n = m.childNodes.length; } });
+    return same([t.root.textContent.match(/More/g).length, t.root.textContent.match(/one/g).length, t.root.all('main')[0].childNodes.length === n], [1, 1, true]);
+  });
+  test('hydration: a call the server left out is made by the browser', async () => {
+    const t = await takeOver(LIST, { api: (u, m) => (m ? { status: 200, body: ['late'] } : null) });
+    return same([t.asked, t.page.html.includes('Nothing yet'), t.root.textContent.includes('late')], [['GET /api/a'], true, true]);
+  });
+  test('live updates: a change between drawing and connecting is not missed', async () => {
+    const { connect } = await import('node:net');
+    const app = await serve(NOTES);
+    // Answers what the server sends in the first 300 ms after connecting with ?at=.
+    const hear = (at) => new Promise((resolve) => { const s = connect(app.srv.port, '127.0.0.1', () => s.write(`GET /_cluub/live?at=${encodeURIComponent(at)} HTTP/1.1\r\nHost: 127.0.0.1:${app.srv.port}\r\nOrigin: ${app.base}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`)); let t = ''; s.on('data', (d) => { t += d.toString('latin1'); }); setTimeout(() => { s.destroy(); resolve([t.includes('101'), t.includes('"changed":"*"')]); }, 300); });
+    try {
+      const v = visitor(app.base); await v.post('/api/notes/login', { name: 'a', role: 'user' });
+      const at = dataOf((await v.page('/')).text).at, quiet = await hear(at);
+      await v.post('/api/notes', { body: 'new' });
+      return same([quiet, await hear(at), await hear('other-worker.0')], [[true, false], [true, true], [true, true]]);
+    } finally { await app.stop(); }
   });
 }

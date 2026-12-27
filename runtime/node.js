@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey } from './core.js';
+import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -19,6 +19,8 @@ import { createFileStorage } from './files.js';
 import { createObserver } from './observe.js';
 import nodeCrypto from 'node:crypto';
 import { createSaml } from './saml.js';
+import { h } from './client.js';
+import { renderPage, escapeHtml, scriptJson } from './render.js';
 
 // Each request runs in its own context, so one user's AI key can never leak into another request.
 const requestStore = new AsyncLocalStorage();
@@ -389,6 +391,52 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const metricsToken = env.CLUUB_METRICS_TOKEN ? String(env.CLUUB_METRICS_TOKEN) : null;
   let inFlight = 0;
 
+  // Server rendering: dist/client.js holds the whole frontend program. `cluub dev` writes a new one on every save,
+  // also when the server keeps running, so it is read again when the file changes.
+  const bootId = nodeCrypto.randomBytes(6).toString('base64url');
+  const clientFile = path.join(dist, 'client.js');
+  const serverRender = String(settings.serverRender || 'on').trim().toLowerCase() !== 'off';
+  let frontend = null, frontendAt = null;
+  const frontendProgram = () => {
+    let at = null;
+    if (frontend && !dev) return frontend;
+    try { at = fs.statSync(clientFile).mtimeMs; } catch { return frontend; } // none, or being written just now
+    if (at !== frontendAt) { frontend = instantiate(fs.readFileSync(clientFile, 'utf8'), makeR({ h }), { name: pathToFileURL(clientFile).href }); frontendAt = at; }
+    return frontend;
+  };
+  // The page as HTML with the data it loaded, or null to send the empty page (the browser then draws it).
+  async function servePage(req, res, url, secure) {
+    const front = frontendProgram();
+    if (!front) return false;
+    const ip = clientIp(req, trustProxy), ctx0 = ctxFromHeaders(req.headers), at = `${bootId}.${R.live.seq}`;
+    // A get call of the page, made as this visitor. Only routes that change nothing and call nothing outside the
+    // app (r.safe, from the compiler); the browser makes the others. Each counts toward rateLimit.
+    const ask = async (u) => {
+      const p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/';
+      const route = backend.routes.find((r) => r.method === 'GET' && r.re.test(p));
+      if (p !== ME_PATH && (!route?.safe || route.login || route.oauth)) return null;
+      if (rateLimit && await requestLimits.take(ip, rateLimit)) return null;
+      const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto: secure ? 'https' : 'http' });
+      if (r.stream || r.redirect || r.session !== undefined || r.cookies?.length || r.status >= 500 || r.status === 429) return null;
+      return { status: r.status, body: r.body };
+    };
+    let saved = null;
+    try { saved = decodeURIComponent(/(?:^|;\s*)cluub_theme=([^;]+)/.exec(String(req.headers.cookie || ''))?.[1] || ''); } catch { /* not ours */ }
+    const theme = /^\w[\w -]{0,60}$/.test(saved || '') ? saved : settings.theme || null;
+    const page = await renderPage(front, { path: url.pathname + url.search, ask, theme, tick: setImmediate });
+    if (page.redirect && page.redirect.split('?')[0] !== url.pathname) { res.writeHead(302, { location: page.redirect, 'cache-control': 'no-store' }); res.end(); return true; }
+    let html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    const put = (from, to) => { html = html.replace(from, () => to); };
+    if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
+    if (page.title) put(/<title>[^<]*<\/title>/, `<title>${escapeHtml(page.title)}</title>`);
+    if (theme) put('<html ', `<html data-theme="${escapeHtml(theme)}" `);
+    put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
+    // Made for this visitor, now: never kept by the browser or a proxy.
+    res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP });
+    res.end(html);
+    return true;
+  }
+
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
     const trace = obs.start(req.headers);
@@ -624,6 +672,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         return;
       }
       file = path.join(publicDir, 'index.html');
+      if (serverRender && req.method === 'GET') {
+        try { if (await servePage(req, res, url, secure)) return; }
+        catch (e) { if (res.headersSent) { res.end(); return; } console.error(`${c('33')}! Drawing ${url.pathname} on the server failed, so the browser draws it: ${e.message}${c('0')}`); }
+      }
     }
     // Every static file is checked again on each use (no-cache) and answered with 304 while it is the same
     // file (ETag): after a redeploy, browsers get the new index.html, client program and runtime at once.
@@ -641,9 +693,13 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const live = new Set();
   const stopLive = R.live.subscribe((name) => { const f = wsFrame(JSON.stringify({ changed: name })); for (const s of live) s.write(f); });
   server.on('upgrade', (req, socket) => {
-    const url = (req.url || '').split('?')[0];
+    const [url, query] = (req.url || '').split('?');
     if (url !== '/_cluub/live') { socket.destroy(); return; }
-    acceptLive(req, socket, live, workerHeader ? `x-cluub-worker: ${process.pid}\r\n` : '');
+    if (!acceptLive(req, socket, live, workerHeader ? `x-cluub-worker: ${process.pid}\r\n` : '')) return;
+    // A page the server drew says when that was (?at=): if anything changed before it connected (or another
+    // worker drew it, which can't be compared), it is told to load its data again.
+    const at = new URLSearchParams(query || '').get('at');
+    if (at && at !== `${bootId}.${R.live.seq}`) socket.write(wsFrame(JSON.stringify({ changed: '*' })));
   });
   // Uploads that no saved item uses a day later are deleted: at start, then every 6 hours.
   const sweep = () => R.files.sweep?.(Date.now() - 864e5).then((n) => { if (n && pretty) console.log(`${c('2')}Deleted ${n} uploaded file${n === 1 ? '' : 's'} that nothing saved.${c('0')}`); }, (e) => console.error(`${c('31')}✗ cleaning up uploads: ${e.message}${c('0')}`));
@@ -809,11 +865,11 @@ export function wsFrame(text, opcode = 0x1) {
 }
 function acceptLive(req, socket, live, extra = '') {
   const key = req.headers['sec-websocket-key'];
-  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return false; }
   // Only pages of this site may listen (a browser always sends Origin with a WebSocket).
   let sameSite = false;
   try { sameSite = new URL(req.headers.origin).host === req.headers.host; } catch { /* no or bad Origin */ }
-  if (!sameSite) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+  if (!sameSite) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return false; }
   const accept = nodeCrypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${extra}\r\n`);
   socket.setNoDelay(true);
@@ -841,6 +897,7 @@ function acceptLive(req, socket, live, extra = '') {
   });
   const gone = () => live.delete(socket);
   socket.on('close', gone); socket.on('error', gone);
+  return true;
 }
 
 export function storeFactoryFor(root, sqlite) {

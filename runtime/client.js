@@ -40,7 +40,8 @@ function norm(children, out = []) {
 }
 export const h = (tag, props, children) => ({ tag, props: props || {}, children: norm(children) });
 
-const SAFE_URL = (v) => (/^\s*javascript:/i.test(String(v)) ? '#' : v);
+// Browsers skip spaces and control characters in front of and inside `javascript:`, so the test does too.
+export const safeUrl = (v) => (/^javascript:/i.test(String(v).replace(/[\u0000-\u0020\u007f-\u009f]+/g, '')) ? '#' : v);
 
 // A number box keeps what the user is typing ("2." or "-") while it means the same number as the state,
 // or while the browser can't read it yet.
@@ -60,7 +61,7 @@ function setProps(el, old, neu) {
     else if (k === 'value') { if (el.value !== v && !sameNumber(el, v)) el.value = v ?? ''; }
     else if (k === 'checked' || k === 'disabled') el[k] = !!v;
     else if (k === 'class') { if (el.namespaceURI === SVG_NS) el.setAttribute('class', v || ''); else if (el.className !== v) el.className = v || ''; }
-    else if (old[k] !== v) el.setAttribute(k, k === 'href' || k === 'src' ? SAFE_URL(v) : v);
+    else if (old[k] !== v) el.setAttribute(k, k === 'href' || k === 'src' ? safeUrl(v) : v);
   }
 }
 // Charts draw SVG, whose elements live in their own namespace.
@@ -96,6 +97,48 @@ function selectValue(el, props) {
   if (el.value !== String(props.value)) el.value = props.value;
 }
 
+// ---------- taking over a page the server drew ----------
+// Whether the visitor (or the browser, filling in a password) changed a control before the scripts ran.
+function touched(el) {
+  if (el.tagName === 'SELECT') { const l = [...el.options], d = l.findIndex((o) => o.defaultSelected); return l.length > 0 && el.selectedIndex !== Math.max(0, d); }
+  if (el.type === 'file') return !!el.files?.length;
+  if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+  return (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.value !== el.defaultValue;
+}
+// Goes through the elements the server sent next to the drawn tree: adds the event handlers, sets what differs,
+// and replaces only what doesn't match. Elements stay in place, so focus, scrolling and typed text do too.
+// `typed` collects the controls whose value the visitor changed: that value is kept, not overwritten.
+function adoptChildren(doc, el, kids, typed) {
+  const svg = el.namespaceURI === SVG_NS;
+  let dom = el.firstChild;
+  for (const v of kids) {
+    if (v.text !== undefined) {
+      // Neighbouring texts arrive as one text node, and an empty text as none.
+      if (dom?.nodeType !== 3 || v.text === '') { el.insertBefore(doc.createTextNode(v.text), dom); continue; }
+      if (dom.nodeValue !== v.text) { if (dom.nodeValue.startsWith(v.text)) dom.splitText(v.text.length); else dom.nodeValue = v.text; }
+    } else if (dom?.nodeType === 1 && dom.tagName.toLowerCase() === v.tag.toLowerCase()) adoptNode(doc, dom, v, typed);
+    else {
+      const made = create(doc, v, svg);
+      if (!dom) { el.appendChild(made); continue; }
+      el.replaceChild(made, dom); dom = made;
+    }
+    dom = dom.nextSibling;
+  }
+  while (dom) { const next = dom.nextSibling; el.removeChild(dom); dom = next; }
+}
+function adoptNode(doc, el, v, typed) {
+  const keep = touched(el);
+  if (el.tagName !== 'TEXTAREA') adoptChildren(doc, el, v.children, typed);
+  const same = {}, props = {};
+  for (const [k, x] of Object.entries(v.props)) {
+    if (keep && (k === 'value' || k === 'checked')) continue;
+    props[k] = x;
+    if (!k.startsWith('on') && x !== null && x !== undefined && el.getAttribute(k) === String(x)) same[k] = x;
+  }
+  setProps(el, same, props);
+  if (keep) typed.push(el); else selectValue(el, v.props);
+}
+
 export function textOf(nodes) {
   return norm([nodes]).map((n) => (n.text !== undefined ? n.text : [n.props.value, n.props.placeholder, textOf(n.children)].filter(Boolean).join(' '))).join(' ').replace(/\s+/g, ' ').trim();
 }
@@ -116,9 +159,8 @@ export function findNode(nodes, pred) {
 const toNumber = (s) => (s === '' ? null : Number(s)); // an emptied number box is `nothing`, not 0
 const humanize = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 const cellText = (v) => (v === null || v === undefined ? '' : typeof v === 'object' ? (v.name ?? v.title ?? JSON.stringify(v)) : String(v));
-let kitIds = 0;
 
-export function uiKit($, { headless, focus }) {
+export function uiKit($, { headless, focus, nextId }) {
   const cls = (base, o) => [base, o.class].filter(Boolean).join(' ');
   return {
     // table rows, columns ["item", "total"], pageSize 10, search
@@ -226,7 +268,7 @@ export function uiKit($, { headless, focus }) {
     // combobox city, options cities: pick one option from a list that filters as you type
     combobox(value, o) {
       const opts = Array.isArray(o.options) ? o.options : [];
-      const st = $.local(o.key, () => ({ id: `cluub-cb-${++kitIds}`, text: null, open: false, active: 0 }));
+      const st = $.local(o.key, () => ({ id: `cluub-cb-${nextId()}`, text: null, open: false, active: 0 }));
       const shown = st.text === null ? cellText(value) : st.text;
       const q = (st.text || '').toLowerCase();
       const list = st.text === null ? opts : opts.filter((x) => cellText(x).toLowerCase().includes(q));
@@ -260,7 +302,7 @@ export function uiKit($, { headless, focus }) {
 
     // autocomplete city, options cities: a text input that suggests from a list
     autocomplete(value, o) {
-      const st = $.local(o.key, () => ({ id: `cluub-ac-${++kitIds}` }));
+      const st = $.local(o.key, () => ({ id: `cluub-ac-${nextId()}` }));
       return [h('input', { type: 'text', class: o.class, value: value ?? '', list: st.id, placeholder: o.placeholder, 'aria-label': o.label || o.placeholder || 'Search', autocomplete: 'off', oninput: (e) => o.set?.(e.target.value) }, []),
         h('datalist', { id: st.id }, (Array.isArray(o.options) ? o.options : []).map((x) => h('option', { value: cellText(x) }, [])))];
     },
@@ -332,7 +374,7 @@ export function uiKit($, { headless, focus }) {
     tab(label, o, children) { return [{ tab: true, label: String(label), children }]; },
     tabs(_, o, children) {
       const tabs = children.flat(Infinity).filter((c) => c && c.tab);
-      const st = $.local(o.key, () => ({ active: 0, id: `cluub-tabs-${++kitIds}` }));
+      const st = $.local(o.key, () => ({ active: 0, id: `cluub-tabs-${nextId()}` }));
       const active = Math.min(st.active, Math.max(0, tabs.length - 1));
       const pick = (i) => { st.active = (i + tabs.length) % tabs.length; if (!headless) focus(`#${st.id}-t${st.active}`); };
       return [h('div', { class: cls('cluub-tabs', o) }, [
@@ -354,15 +396,34 @@ export function uiKit($, { headless, focus }) {
 }
 
 // ---------- the app ----------
-export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null } = {}) {
+export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null,
+  theme: startTheme = null, quiet = false, onRedirect = null, preloaded = null } = {}) {
   installKeyStore(headless);
   const keyForm = { provider: 'claude', key: '', remember: false };
+  // preloaded: what the server sent with the page: { html: it drew the first view, answers: [[url, status, body]],
+  // the answers of the get calls it made for that }. The page's own calls take those answers, and nothing is drawn
+  // until they did, so the visitor never sees the page go back to its empty state.
+  let answers = preloaded?.answers || [], adopting = !!preloaded?.html, holding = !!preloaded;
+  const ask = (method, url, ...more) => {
+    const i = method === 'GET' ? answers.findIndex((a) => a[0] === url) : -1;
+    if (i < 0) return request(method, url, ...more);
+    const [[, status, body]] = answers.splice(i, 1);
+    return Promise.resolve({ status, body });
+  };
+  // The page is open: its loads have started and used the sent answers before the next task runs.
+  const release = () => { if (holding) setTimeout(() => { if (!holding) return; holding = false; answers = []; render(); }, 0); };
+  let ids = 0;
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
   // The theme: the one this browser chose last, else the app's `theme` setting.
-  let theme = null;
-  try { if (!headless) theme = localStorage.getItem('cluub-theme'); } catch { /* private mode */ }
+  let theme = startTheme;
+  try { if (!headless) theme = localStorage.getItem('cluub-theme'); if (theme) rememberTheme(theme); } catch { /* private mode */ }
   theme ||= prog.app?.settings?.theme || null;
   if (theme && !headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
+
+  // The server reads the theme from a cookie, so the page arrives in the right colours.
+  function rememberTheme(name) {
+    if (typeof doc?.cookie === 'string') doc.cookie = `cluub_theme=${encodeURIComponent(name)}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  }
 
   // The api client, rebuilt in place when a hot update brings a new program (pages keep the same object).
   const api = {};
@@ -381,7 +442,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
           else (body ||= {})[p.name] = v;
         });
         if (q.toString()) url += `?${q}`;
-        const res = await request(r.method, url, body, aiKeyHeaders());
+        const res = await ask(r.method, url, body, aiKeyHeaders());
         if (res.status >= 400) throw new ApiError(res.body?.error?.message || `Request failed (${res.status})`, res.status, res.body);
         return res.stream || res.body; // a streamed reply (stream ai) is an async iterable of text pieces
       };
@@ -419,9 +480,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function showError(e) {
+    release();
     const known = e instanceof CluubRuntimeError;
     if (!known) {
-      console.error(e);
+      if (!quiet) console.error(e);
       if (strict) crash = crash || e;
     }
     // A validation error about one field also shows under that `field`.
@@ -480,7 +542,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       useTheme(name) {
         theme = String(name);
         if (!headless && doc?.documentElement) doc.documentElement.dataset.theme = theme;
-        try { if (!headless) localStorage.setItem('cluub-theme', theme); } catch { /* private mode */ }
+        try { if (!headless) { localStorage.setItem('cluub-theme', theme); rememberTheme(theme); } } catch { /* private mode */ }
         schedule();
       },
       theme: () => theme,
@@ -515,7 +577,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       link: (href) => (e) => { if (e.metaKey || e.ctrlKey || /^https?:/.test(href) || (!headless && !match(href))) return; e.preventDefault?.(); go(href); },
       go,
     };
-    $d.kit = uiKit($d, { headless, focus: (sel) => queueMicrotask(() => root?.querySelector(sel)?.focus?.()) });
+    $d.kit = uiKit($d, { headless, nextId: () => ++ids, focus: (sel) => queueMicrotask(() => root?.querySelector(sel)?.focus?.()) });
     return $d;
   }
 
@@ -527,7 +589,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     onNavigate?.(to);
     toast = null;
     const mine = ++visit;
-    if (!m) { page = { notFound: true }; render(); return; }
+    if (!m) { page = { notFound: true }; render(); release(); return; }
     // A guarded page asks the server who is signed in before it draws anything. This is for the
     // visitor's convenience; the api guards are what actually protect the data.
     // The nearest guard: the page's own, else the closest outer page's.
@@ -535,12 +597,12 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (guard) {
       page = { checking: true, parents: page?.parents }; render(); // keep the outer pages for open()
       run(async () => {
-        const res = await request('GET', ME_PATH, null, {});
+        const res = await ask('GET', ME_PATH, null, {});
         if (mine !== visit) return; // the visitor already went somewhere else
         const access = pageAccess(guard, res.status < 400 ? res.body?.user : null);
         if (access === 'ok') return open(m);
-        if (access === 'signin' && guard.redirect) return go(guard.redirect, true);
-        page = { blocked: access }; render();
+        if (access === 'signin' && guard.redirect) return onRedirect ? onRedirect(guard.redirect) : go(guard.redirect, true);
+        page = { blocked: access }; render(); release();
       });
       return;
     }
@@ -600,6 +662,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (!replace && !headless) queueMicrotask(() => { const main = root?.querySelector('main'); if (main) { main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: false }); } });
     for (const o of parents) if (o.fresh) run(() => o.inst.load());
     run(() => page.inst.load());
+    release();
   }
 
   function view() {
@@ -619,7 +682,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       out = L ? L([h('main', { class: 'cluub-page' }, [body])], page.$) : [h('main', { class: 'cluub-page' }, [body])];
     } catch (e) {
       if (strict) crash = crash || e;
-      if (page.drawError !== e.message) { page.drawError = e.message; console.error(e); clbAt(e).then((at) => { if (at && page?.drawError === e.message) { page.drawAt = at; console.error(`Cluub: the error above happened at ${at}`); schedule(); } }); }
+      if (page.drawError !== e.message) { page.drawError = e.message; if (!quiet) console.error(e); clbAt(e).then((at) => { if (at && page?.drawError === e.message) { page.drawAt = at; console.error(`Cluub: the error above happened at ${at}`); schedule(); } }); }
       out = [h('main', { class: 'cluub-page' }, [h('div', { class: 'cluub-crash', role: 'alert' }, [`This page hit an error while drawing: ${e.message}${page.drawAt ? ` (at ${page.drawAt})` : ''}`])])];
     }
     if (toast) out = [...norm([out]), h('div', { class: 'cluub-toast', role: 'alert', onclick: () => { toast = null; schedule(); } }, [toast.message])];
@@ -627,12 +690,16 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function render() {
-    const next = view();
+    if (holding) return;
+    const next = view(), typed = [];
     if (!headless && root) {
-      patchChildren(doc, root, tree, next);
+      if (adopting) { adopting = false; adoptChildren(doc, root, next, typed); }
+      else patchChildren(doc, root, tree, next);
       try { const t = page?.inst?.title?.(); if (t) doc.title = `${t}`; } catch { /* title errors are non-fatal */ }
     }
     tree = next;
+    // What was typed before the scripts ran reaches the page's state now, as if typed just now.
+    for (const el of typed) { const e = { target: el, preventDefault() {} }; el.oninput?.(e); el.onchange?.(e); }
   }
 
   const app = {
@@ -640,6 +707,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     get tree() { return tree; },
     get toast() { return toast; },
     get crash() { return crash; },
+    get title() { try { return page?.inst?.title?.() || null; } catch { return null; } },
+    draw: render,
     async settle() {
       for (let i = 0; i < 500; i++) {
         await new Promise((r) => setTimeout(r, 0));
