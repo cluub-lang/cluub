@@ -75,18 +75,79 @@ function create(doc, v, svg = false) {
   selectValue(el, v.props);
   return el;
 }
+// Rows of a list carry a key (the id of their item): their elements move with the item, so adding, removing or
+// sorting touches only the rows it concerns, and typed text, focus and scroll stay with theirs.
+const hasKey = (n) => n.key !== undefined;
+function patchKeyed(doc, el, oldK, newK) {
+  const at = new Map(), svg = el.namespaceURI === SVG_NS;
+  for (let i = 0; i < oldK.length; i++) if (hasKey(oldK[i])) { if (at.has(oldK[i].key)) return false; at.set(oldK[i].key, i); }
+  const seen = new Set();
+  for (const v of newK) if (hasKey(v)) { if (seen.has(v.key)) return false; seen.add(v.key); } // two items with one id: by position
+  let from = 0, oldEnd = oldK.length, newEnd = newK.length;
+  while (from < oldEnd && from < newEnd && oldK[from].key === newK[from].key) { if (oldK[from] !== newK[from]) patchNode(doc, el, el.childNodes[from], oldK[from], newK[from]); from++; }
+  while (oldEnd > from && newEnd > from && oldK[oldEnd - 1].key === newK[newEnd - 1].key) { oldEnd--; newEnd--; if (oldK[oldEnd] !== newK[newEnd]) patchNode(doc, el, el.childNodes[oldEnd], oldK[oldEnd], newK[newEnd]); }
+  if (from === oldEnd && from === newEnd) return true;
+  const nodes = Array.prototype.slice.call(el.childNodes, from, oldEnd), after = el.childNodes[oldEnd] || null;
+  // Which old node each new one continues: the one with its key, else (no key) the next old one without a key.
+  const plain = []; for (let i = from; i < oldEnd; i++) if (!hasKey(oldK[i])) plain.push(i);
+  const source = [], used = new Set();
+  for (let i = from; i < newEnd; i++) {
+    let o = hasKey(newK[i]) ? at.get(newK[i].key) : plain.shift();
+    if (o === undefined || o < from || o >= oldEnd) o = -1; else used.add(o);
+    source.push(o);
+  }
+  // Another list altogether: its rows take over the elements that are there, which is quicker than new ones.
+  if (!used.size) { patchPlaces(doc, el, oldK, newK, from, oldEnd, newEnd, nodes, after); return true; }
+  const focused = doc.activeElement;
+  for (let i = from; i < oldEnd; i++) if (!used.has(i)) el.removeChild(nodes[i - from]);
+  const stay = longestRun(source);
+  let next = after;
+  for (let i = source.length - 1; i >= 0; i--) {
+    const v = newK[from + i], o = source[i];
+    if (o < 0) { next = el.insertBefore(create(doc, v, svg), next); continue; }
+    let dom = nodes[o - from];
+    if (!stay.has(i)) el.insertBefore(dom, next);
+    if (oldK[o] !== v) dom = patchNode(doc, el, dom, oldK[o], v) || dom;
+    next = dom;
+  }
+  if (focused && doc.activeElement !== focused && focused.isConnected) focused.focus?.({ preventScroll: true }); // a moved element loses it
+  return true;
+}
+function patchPlaces(doc, el, oldK, newK, from, oldEnd, newEnd, nodes, after) {
+  const svg = el.namespaceURI === SVG_NS;
+  for (let i = from; i < Math.max(oldEnd, newEnd); i++) {
+    if (i >= newEnd) el.removeChild(nodes[i - from]);
+    else if (i >= oldEnd) el.insertBefore(create(doc, newK[i], svg), after);
+    else patchNode(doc, el, nodes[i - from], oldK[i], newK[i]);
+  }
+}
+// The places (in `list`) of the longest run of growing numbers, leaving out -1: the nodes that can stay put.
+function longestRun(list) {
+  const ends = [], before = [];
+  list.forEach((x, i) => {
+    if (x < 0) return;
+    let lo = 0, hi = ends.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[ends[mid]] < x) lo = mid + 1; else hi = mid; }
+    before[i] = lo ? ends[lo - 1] : -1;
+    ends[lo] = i;
+  });
+  const run = new Set();
+  for (let i = ends.length ? ends[ends.length - 1] : -1; i >= 0; i = before[i]) run.add(i);
+  return run;
+}
 function patchChildren(doc, el, oldK, newK) {
+  if (oldK.some(hasKey) && newK.some(hasKey) && patchKeyed(doc, el, oldK, newK)) return;
   const n = Math.max(oldK.length, newK.length);
   for (let i = 0; i < n; i++) {
     const o = oldK[i], v = newK[i];
     if (!o) el.appendChild(create(doc, v, el.namespaceURI === SVG_NS));
-    else if (v) patchNode(doc, el, el.childNodes[i], o, v);
+    else if (v && o !== v) patchNode(doc, el, el.childNodes[i], o, v);
   }
   for (let i = oldK.length - 1; i >= newK.length; i--) el.removeChild(el.childNodes[i]);
 }
 function patchNode(doc, parent, dom, o, v) {
   if (o.text !== undefined && v.text !== undefined) { if (o.text !== v.text) dom.nodeValue = v.text; return; }
-  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { parent.replaceChild(create(doc, v, parent.namespaceURI === SVG_NS), dom); return; }
+  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { const made = create(doc, v, parent.namespaceURI === SVG_NS); parent.replaceChild(made, dom); return made; }
   setProps(dom, o.props, v.props);
   patchChildren(doc, dom, o.children, v.children);
   selectValue(dom, v.props);
@@ -413,6 +474,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   // The page is open: its loads have started and used the sent answers before the next task runs.
   const release = () => { if (holding) setTimeout(() => { if (!holding) return; holding = false; answers = []; render(); }, 0); };
   let ids = 0;
+  // Lists that are kept between draws ($.memo): `epoch` grows with every change in place, which no state notices;
+  // while code that makes such changes runs, nothing is kept.
+  let epoch = 0, changing = 0;
   let page = null, tree = [], path = '/', renderQueued = false, toast = null, pending = 0, crash = null;
   // The theme: the one this browser chose last, else the app's `theme` setting.
   let theme = startTheme;
@@ -502,6 +566,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   function makeDollar(params, query = {}) {
+    const versions = {}; // state name → how often it was set
     const localStates = new Map(); // key → { state, names }
     // After a hot update: the component states to compare with the new program's (kept when a component
     // at the same place still has the same state names, else started again).
@@ -511,7 +576,34 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       errors: {}, // field errors from the last failed api call, shown by `field` and `fields`
       models: prog.models,
       state(init) {
-        return new Proxy(init, { set(t, k, v) { t[k] = v; schedule(); return true; } });
+        return new Proxy(init, { set(t, k, v) { t[k] = v; versions[k] = (versions[k] || 0) + 1; schedule(); return true; } });
+      },
+      // A list of the view: drawn again only when a state it shows (`names`) was set or something may have changed
+      // in place, and then only the rows with another item, unless a state the rows show (`rowNames`) was set.
+      memo() {
+        const kept = new Map(), stamp = (names) => names.map((n) => versions[n] || 0).join();
+        return (site, names, rowNames, list, draw) => {
+          const old = changing ? null : kept.get(site), at = `${epoch}|${stamp(names)}`, rowsAt = `${epoch}|${stamp(rowNames)}`;
+          if (old?.at === at) return old.nodes;
+          const rows = new Map(), nodes = [], reuse = old?.rowsAt === rowsAt ? old.rows : null;
+          list().forEach((item, i) => {
+            const id = $d.rowId(item, i), was = reuse?.get(id);
+            const row = was && was.item === item ? was : { item, nodes: $d.row(id, draw(item, id)) };
+            rows.set(id, row);
+            for (const n of row.nodes) nodes.push(n);
+          });
+          if (!changing) kept.set(site, { at, rowsAt, rows, nodes });
+          return nodes;
+        };
+      },
+      changing: (fn) => async (...x) => { changing++; try { return await fn(...x); } finally { changing--; epoch++; } },
+      // One row of a list: by the item's id when it has one (store items do), so its elements and the state of the
+      // components inside stay with the item when the list changes, else by position.
+      rowId: (x, i) => (x !== null && typeof x === 'object' && (typeof x.id === 'string' || typeof x.id === 'number') ? `#${x.id}` : i),
+      row(id, nodes, shared = false) {
+        const out = norm(nodes);
+        if (typeof id === 'string') out.forEach((n, i) => { const key = `${id}/${n.key ?? i}`; if (shared) out[i] = { ...n, key }; else n.key = key; });
+        return out;
       },
       on: (fn) => (e) => run(fn, e),
       // The built-in `aikey` element: lets the end user add or forget their own AI key.
@@ -537,7 +629,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
           } }, ['Save key']),
         ])];
       },
-      touch: schedule,
+      touch() { epoch++; schedule(); },
       // `use theme "Dark"`: switches the theme and remembers it in this browser.
       useTheme(name) {
         theme = String(name);

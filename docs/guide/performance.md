@@ -168,6 +168,44 @@ Other pages download only the browser's part of the runtime, and the browser is 
 | Data page: JavaScript | 172 KB | 86 KB |
 | Data page: usable | 384 ms | 177 ms |
 
+## Lists
+
+The compiler works out which page states each `for` list shows. While none of them is set, the list is not drawn again: typing in a box beside 1,000 rows costs nothing for the rows. When one is set, only the rows with another item are drawn (items fetched again from an api count as other items), unless the rows themselves show the state that changed.
+
+Rows whose items have an `id` (store items do) keep their elements: when items are added, removed or sorted, the elements move with them, with their focus and scroll position.
+
+To get this, set a new list instead of changing the one on the page:
+
+```cluub
+page Basket at "/basket"
+  state lines = [{id: 1, name: "Tea", count: 1}, {id: 2, name: "Milk", count: 2}]
+  action remove(id: number)
+    # a new list: only the row that went is touched
+    lines = lines.where(l => l.id is not id)
+  action more(line: any)
+    # a change in place: works too, but every list is drawn again
+    line.count = line.count + 1
+  view
+    for l in lines
+      row
+        text "{l.count} × {l.name}"
+        button "More", on click more(l)
+        button "Remove", on click remove(l.id)
+```
+
+Changing items in place always works; the compiler sees it and draws every list again. A list is also drawn each time when it is inside another `for`, holds an input, a UI kit element or a component with its own state, or shows `now()`, `query` or the theme.
+
+**Measured** with `node benchmarks/run.mjs --only browser` (1,000 rows, script, style and layout, median of 7):
+
+| Operation | Before | After |
+|---|---|---|
+| Type in a box beside the rows | 1.0 ms | 0.2 ms |
+| Update every 10th row | 2.5 ms | 1.3 ms |
+| Swap two rows | 2.3 ms | 1.1 ms |
+| Remove a row | 6.5 ms | 1.0 ms |
+| Append 1,000 rows | 14.0 ms | 11.6 ms |
+| Select a row, replace all, create 1,000, clear | 1.8, 7.2, 11.5, 1.5 ms | 1.7, 6.6, 11.1, 1.4 ms (no real change) |
+
 ## The runtime model
 
 Knowing what happens on each request and each click explains these numbers.
@@ -184,7 +222,7 @@ Knowing what happens on each request and each click explains these numbers.
 
 1. **Page state is a proxy.** Assigning `todos = TodoApi.list()` schedules a re-render on the next microtask. Several assignments in one action produce one render.
 2. **After every action**, the runtime renders again, whether the action succeeded or failed (a failure shows a toast).
-3. **Rendering rebuilds the page's whole virtual tree** by calling `view()`, then patches the real DOM **by position**: same tag, same position means the element is reused and only changed attributes and text are updated. There are no keys, so inserting an item at the top of a 500-item list updates all 500 rows instead of inserting one.
+3. **Rendering rebuilds the page's virtual tree** by calling `view()`, then patches the real DOM: same tag, same place means the element is reused and only changed attributes and text are updated. [Lists are kept](#lists) and only their changed rows are drawn.
 4. **Api calls are HTTP requests**, awaited automatically. GET calls started at the same moment (a page whose `when loaded` loads three lists) travel together as one `POST /_cluub/batch` (up to 20 per batch), so they cost one round trip; each still counts toward `rateLimit` and gets the app's `timeout`. A route that streams, redirects or signs someone in is fetched on its own instead (a streaming GET route then runs twice, so prefer `post` for `stream ai` routes). Changes (`post`, `put`, `patch`, `delete`) are never batched, so the common pattern of "change, then reload the list" costs two round trips per click.
 
 ## Tips

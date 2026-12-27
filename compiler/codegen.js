@@ -5,7 +5,7 @@
 // so the same output runs in Node, in the browser and in the playground.
 import { routeParams, pathParams, cacheMs, ASYNC_BUILTINS } from './checker.js';
 import { scopeCss } from './css.js';
-import { createEffects, settingText } from './effects.js';
+import { createEffects, settingText, REDRAWN } from './effects.js';
 
 const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models h k slots shared components layouts pages apiSpec stores clients services apis tests').split(' '));
 const id = (n) => (RESERVED.has(n) ? `${n}_` : n);
@@ -317,7 +317,7 @@ class Gen {
         return `${pad}const ${n} = await R.transaction(async () => {\n${this.block(s.body, inner, ind + 1)}${pad}});\n${pad}if (${n}) return ${cx.tx ? n : `${n}.r`};\n`;
       }
       case 'Require': return `${pad}if (!(${E(s.cond)})) throw new R.ValidationError(${E(s.message)});\n`;
-      case 'StreamInto': return `${pad}s.${s.target} = ''; $.touch();\n${pad}for await (const __piece of R.pieces(${E(s.call)})) { s.${s.target} += __piece; $.touch(); }\n`;
+      case 'StreamInto': return `${pad}s.${s.target} = '';\n${pad}for await (const __piece of R.pieces(${E(s.call)})) { s.${s.target} += __piece; }\n`;
       case 'SignIn': return `${pad}R.signIn(${E(s.value)});\n`;
       case 'SignInWith': return `${pad}await T.oauth(${S(s.provider)}, ${E(s.profile)});\n`;
       case 'SignOut': return `${pad}R.signOut();\n`;
@@ -500,7 +500,7 @@ class Gen {
     let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}, slots = {}) => {\n  const C = $.C; ${defaults}\n`;
     if (d.states.length || d.actions.length) {
       out += `  const s = $.local(k, () => ({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join(', ')}}));\n  const a = {};\n`;
-      for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  };\n`;
+      for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing(ac.body, `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  }`)};\n`;
     }
     return `${out}  return ${this.view(d.view || [], cx, 2)};\n};\n`;
   }
@@ -508,14 +508,16 @@ class Gen {
   page(d) {
     const cx = { mode: 'page' };
     const vcx = { mode: 'page', safe: true };
+    // A view that changes a list while it draws (`rows.sort()`) makes any other part of it look different.
+    vcx.memo = !this.effects.viewChanges(d) && !this.decls.some((c) => c.kind === 'Component' && this.effects.viewChanges(c));
     const fixed = (e) => e.kind === 'List' ? e.items.map(fixed) : e.parts.map((p) => p.text).join('');
     const guard = d.guard ? S({ role: d.guard.role ? [fixed(d.guard.role)].flat() : null, redirect: d.guard.redirect ? fixed(d.guard.redirect) : null }) : 'null';
     const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}${isStill(d, this.decls) ? ', still:true' : ''}`;
     let out = `pages.push({${meta},\n create($) {\n`;
-    out += `  const api = $.api, params = $.params, C = $.C;\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
-    for (const ac of d.actions) out += `  a.${ac.name} = async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  };\n`;
-    const changed = (d.onChange || []).map((w) => `${S(w.channel)}: async () => {\n${this.block(w.body, cx, 4)}    }`).join(', ');
-    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: async () => {\n${this.block(d.onLoad || [], cx, 3)}    },\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
+    out += `  const api = $.api, params = $.params, C = $.C, __m = $.memo();\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
+    for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing(ac.body, `async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  }`)};\n`;
+    const changed = (d.onChange || []).map((w) => `${S(w.channel)}: ${this.changing(w.body, `async () => {\n${this.block(w.body, cx, 4)}    }`)}`).join(', ');
+    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: ${this.changing(d.onLoad, `async () => {\n${this.block(d.onLoad || [], cx, 3)}    }`)},\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
     // Code splitting (cluub build): the page's code goes to its own file; the main bundle keeps only
     // what the router needs and loads the rest on the first visit.
     if (this.split) {
@@ -524,6 +526,9 @@ class Gen {
     }
     return out;
   }
+
+  // Code that may change a list or an object in place. Lists drawn before are drawn again while it runs and after.
+  changing(body, code) { return this.effects.changesInPlace(body) ? `$.changing(${code})` : code; }
 
   // ---------- views ----------
   view(nodes, cx, ind) {
@@ -534,6 +539,7 @@ class Gen {
   }
 
   handler(h, cx) {
+    if (h.kind !== 'Name' && this.effects.changesInPlace(h)) return `$.on($.changing(async () => { ${this.expr(h, { ...cx, safe: false })}; }))`;
     if (h.kind === 'Name') return `$.on(async () => { await ${this.name(h, cx)}(); })`;
     return `$.on(async () => { ${this.expr(h, { ...cx, safe: false })}; })`;
   }
@@ -546,8 +552,12 @@ class Gen {
         // own state: by the item's id when it has one (store items do), so the state stays with its item when
         // the list changes, else by position.
         const depth = (cx.loops || []).length, i = `__i${depth}`, k = `__k${depth}`, v = id(n.var);
-        const rowKey = `(${v} !== null && typeof ${v} === "object" && (typeof ${v}.id === "string" || typeof ${v}.id === "number") ? "#" + ${v}.id : ${i})`;
-        return `__list(${this.expr(n.iter, cx)}).map((${v}, ${i}) => ((${k}) => ${this.view(n.children, { ...cx, loops: [...(cx.loops || []), k] }, ind)})(${rowKey}))`;
+        const list = `__list(${this.expr(n.iter, cx)})`, row = this.view(n.children, { ...cx, loops: [...(cx.loops || []), k] }, ind);
+        // A list that shows only page state is kept: it is drawn again when one of those states is set, and then
+        // only the rows whose item changed (or all, when a state the rows themselves show was set).
+        const states = cx.memo && !depth ? this.effects.shows([n]) : null;
+        if (states) return `__m(${this.siteN = (this.siteN || 0) + 1}, ${S(states)}, ${S(this.effects.shows(n.children))}, () => ${list}, (${v}, ${k}) => ${row})`;
+        return `${list}.map((${v}, ${i}) => ((${k}) => $.row(${k}, ${row}${hasSlot(n.children) ? ', true' : ''}))($.rowId(${v}, ${i})))`;
       }
       case 'VIf': return `((${this.expr(n.cond, cx)}) ? ${this.view(n.then, cx, ind)} : ${n.else ? this.view(n.else, cx, ind) : '[]'})`;
       case 'Comp': {
@@ -555,7 +565,7 @@ class Gen {
           const p = n.decl?.takes.find((t) => t.name === a.name);
           if (p?.type?.name === 'action') {
             if (a.value.kind === 'Name') return `${S(a.name)}: (...x) => ${this.name(a.value, cx)}(...x)`;
-            return `${S(a.name)}: async () => { ${this.expr(a.value, { ...cx, safe: false })}; }`;
+            return `${S(a.name)}: ${this.changing(a.value, `async () => { ${this.expr(a.value, { ...cx, safe: false })}; }`)}`;
           }
           return `${S(a.name)}: ${this.expr(a.value, cx)}`;
         });
@@ -608,7 +618,7 @@ class Gen {
     const cls = prop('class'); if (cls) classes.push(this.expr(cls.value, cx));
     const events = n.props.filter((p) => p.name === 'on').map((p) => [p.event, this.handler(p.value, cx)]);
     for (const c of n.children.filter((c) => c.kind === 'On')) {
-      events.push([c.event, c.body ? `$.on(async () => {\n${this.block(c.body, { ...cx, safe: false }, ind + 2)}${'  '.repeat(ind + 1)}})` : this.handler(c.handler, cx)]);
+      events.push([c.event, c.body ? `$.on(${this.changing(c.body, `async () => {\n${this.block(c.body, { ...cx, safe: false }, ind + 2)}${'  '.repeat(ind + 1)}}`)})` : this.handler(c.handler, cx)]);
     }
     for (const k of ['placeholder', 'alt', 'type']) { const p = prop(k); if (p) P[k] = this.expr(p.value, cx); }
     const lbl = prop('label');
@@ -640,24 +650,26 @@ class Gen {
       let root = n.arg; while (root && (root.kind === 'Member' || root.kind === 'Index')) root = root.obj;
       const bindable = root?.kind === 'Name' && (root.ref?.kind === 'state' || (root.ref?.kind === 'local' && cx.mode === 'page'));
       const target = n.arg && bindable ? this.target(n.arg, cx) : null;
+      // Setting a whole page state redraws by itself; a field of it is a change in place.
+      const touch = n.arg?.kind === 'Name' && root.ref?.kind === 'state' ? '' : ' $.touch();';
       children = '[]';
       if (tag === 'checkbox') {
         P.type = '"checkbox"';
         P.checked = `!!(${arg})`;
         const user = P.onchange;
-        P.onchange = target ? `$.on(async (e) => { ${target} = e.target.checked; $.touch();${user ? ` await (${user})(e);` : ''} })` : user;
+        P.onchange = target ? `$.on(async (e) => { ${target} = e.target.checked;${touch}${user ? ` await (${user})(e);` : ''} })` : user;
         tag = 'input';
       } else if (tag === 'select') {
         const opts = prop('options');
         P.value = `__t(${arg})`;
         const user = P.onchange;
-        P.onchange = `$.on(async (e) => { ${target ? `${target} = e.target.value;` : ''}${user ? ` await (${user})(e);` : ''} })`;
+        P.onchange = `$.on(async (e) => { ${target ? `${target} = e.target.value;${touch}` : ''}${user ? ` await (${user})(e);` : ''} })`;
         children = `__list(${opts ? this.expr(opts.value, cx) : '[]'}).map((o) => h("option", {value: __t(o)}, [__t(o)]))`;
       } else {
         const isNum = P.type === '"number"';
         P.value = `__t(${arg})`;
         const user = P.oninput;
-        if (target) P.oninput = `(e) => { ${target} = ${isNum ? "(e.target.value === '' ? null : Number(e.target.value))" : 'e.target.value'}; $.touch();${user ? ` (${user})(e);` : ''} }`;
+        if (target) P.oninput = `(e) => { ${target} = ${isNum ? "(e.target.value === '' ? null : Number(e.target.value))" : 'e.target.value'};${touch}${user ? ` (${user})(e);` : ''} }`;
         if (prop('multiline')) tag = 'textarea';
       }
     } else if (tag === 'link') {
@@ -687,6 +699,9 @@ class Gen {
     return `h(${S(tag)}, {${props}}, ${children})`;
   }
 }
+
+// A `slot` inside a list puts the same drawn elements into every row.
+const hasSlot = (nodes) => (nodes || []).some((n) => n.kind === 'Slot' || hasSlot(n.children) || hasSlot(n.then) || hasSlot(n.else));
 
 function joinPath(base, path) {
   const j = (base.replace(/\/$/, '') + '/' + path.replace(/^\//, '')).replace(/\/$/, '');
@@ -734,7 +749,6 @@ export function generate(decls, app) {
 
 // Whether a page needs no script in the browser: it, its outer pages, its layout and its components have no
 // state, actions or loading, and its view has no event, input or UI kit element. Such a page ships as plain HTML.
-const SCRIPTED = new Set(['input', 'checkbox', 'select', 'upload', 'form', 'aikey', 'table', 'chart', 'date', 'autocomplete', 'combobox', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu']);
 function isStill(page, decls) {
   // `layout Main` and `inside Settings` only name their declaration; one that can't be found counts as busy.
   const named = (kind, ref) => decls.find((d) => d.kind === kind && d.name === ref.name);
@@ -746,7 +760,7 @@ function isStill(page, decls) {
     return !d.states?.length && !d.actions?.length && !d.onLoad?.length && !d.onChange?.length && !readsBrowser(d.title) && (d.view || []).every(node);
   };
   const node = (n) => {
-    if (n.kind === 'On' || (n.kind === 'El' && (SCRIPTED.has(n.tag) || n.props.some((p) => p.name === 'on')))) return false;
+    if (n.kind === 'On' || (n.kind === 'El' && (REDRAWN.has(n.tag) || n.props.some((p) => p.name === 'on')))) return false;
     if (n.kind === 'Comp' && (!quiet(n.decl) || n.args.some((a) => n.decl.takes.find((t) => t.name === a.name)?.type?.name === 'action'))) return false;
     if ([n.arg, n.cond, n.iter, ...(n.props || []).map((p) => p.value), ...(n.args || []).map((a) => a.value)].some(readsBrowser)) return false;
     return [...(n.children || []), ...(n.then || []), ...(n.else || [])].every(node);

@@ -13,6 +13,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- [Lists](/guide/performance#lists): a `for` list is drawn again only when a state it shows was set, and then only its changed rows; elements of items with an `id` move with their item. Removing one of 1,000 rows takes 1.0 ms instead of 6.5 ms, typing beside them 0.2 ms instead of 1.0 ms.
 - Browsers download half as much JavaScript (86 KB instead of 172 KB on our benchmark page): the server's part of the runtime is no longer sent, and all files are requested at once.
 - `Store.list(skip:, take:)` without `where` or `sortBy` on a memory or JSON-file store copies only the items of the page.
 - A signed-out visitor to a page `for signed in else go to "..."` gets a redirect from the server.

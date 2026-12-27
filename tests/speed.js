@@ -44,6 +44,7 @@ export async function runSpeed(ok, bad) {
   cachingTests(test, same);
   renderingTests(test, same);
   stillTests(test, same);
+  listTests(test, same);
 
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
 }
@@ -444,5 +445,158 @@ function stillTests(test, same) {
       const runtime = await Promise.all(['base.js', 'client.js', 'core.js', 'ai.js'].map(async (f) => (await v.get(`/_cluub/runtime/${f}`)).status === 200 && !(await v.get(`/_cluub/runtime/${f}`)).text.startsWith('<!doctype')));
       return same([scripts(about), about.includes('<h1>About</h1>'), about.includes('<title>About us</title>'), scripts(await get('/')), scripts(await get('/quiet')), scripts(members), members.includes('for members only'), runtime], [[false, false], true, true, [true, true], [true, true], [true, true], false, [true, true, false, false]]);
     } finally { await app.stop(); }
+  });
+}
+
+// ---------- lists that are drawn again only where they changed ----------
+const LISTS = `component Tag
+  takes name: text
+  view
+    badge name
+
+component Fold
+  takes label: text
+  state open = false
+  view
+    button "fold {label} {open}"
+      on click
+        open = not open
+
+page P at "/"
+  state rows = [{id: 1, n: 1, tags: ["a"]}, {id: 2, n: 2, tags: []}, {id: 3, n: 3, tags: ["b", "c"]}]
+  state plain = ["x", "y", "z"]
+  state picked = 0
+  state next = 4
+  state show = true
+  state note = ""
+  action add()
+    rows.add({id: next, n: next, tags: ["new"]})
+    next = next + 1
+  action addFirst()
+    rows = [{id: next, n: next, tags: []}].concat(rows)
+    next = next + 1
+  action drop()
+    rows = rows.where(r => r.id is not rows.first.id)
+  action flip()
+    let out = rows.slice(0)
+    out.reverse()
+    rows = out
+  action flipInPlace()
+    rows.reverse()
+  action bump()
+    let r = rows.last
+    if r is not nothing
+      r.n = r.n + 10
+  action tag()
+    for r in rows
+      r.tags.add("t")
+  action pick()
+    picked = rows.last.id
+  action same()
+    rows = rows.concat(rows.take(1))
+  action twin()
+    if rows.count > 2
+      rows = [{id: next, n: 0, tags: []}, rows.last, rows.first, rows.last, {id: next + 1, n: 0, tags: []}]
+      next = next + 2
+  action every()
+    let out = []
+    for r in rows
+      if r.id > 2
+        out.add({id: r.id, n: r.n + 1, tags: r.tags})
+      else
+        out.add(r)
+    rows = out
+  action late()
+    let out = [{id: next, n: 0, tags: []}]
+    rows = out
+    out.add({id: next + 1, n: 1, tags: []})
+    next = next + 2
+  action half()
+    rows.last.n = 99
+    fail "stopped"
+  action words()
+    plain = plain.slice(1).concat(["w{next}"])
+    next = next + 1
+  action hide()
+    show = not show
+  action empty()
+    rows = []
+  view
+    text "before {rows.count}"
+    if show
+      for r in rows
+        row
+          text "{r.id}: {r.n} {r.id is picked}"
+          for t in r.tags
+            Tag name: t
+        text "after {r.id}"
+    list
+      for r in rows
+        item "li {r.n}", class "c{r.id}"
+        Fold label: "{r.id}"
+    for w in plain
+      text w
+    list
+      for w in plain
+        item "{w} {picked}"
+    input note
+    text "end"
+${['add', 'addFirst', 'drop', 'flip', 'flipInPlace', 'bump', 'tag', 'pick', 'same', 'twin', 'every', 'late', 'half', 'words', 'hide', 'empty'].map((a) => `    button "do ${a}", on click ${a}\n`).join('')}`;
+const press = (root, label) => root.all('button').find((b) => b.textContent === label).onclick({ preventDefault() {} });
+function listTests(test, same) {
+  const shape = (n) => (n.nodeType === 3 ? n.nodeValue : [n.tagName, n.attrs, ...n.childNodes.map(shape)]);
+  // One frontend as built, one that keeps nothing: both must show the same after every step.
+  const open = (code) => {
+    const root = parseHtml(''), fe = createFrontend(instantiate(code, makeR({ h })), { root, doc: testDocument(), request: async () => ({ status: 200, body: null }), onNavigate: () => {} });
+    fe.start('/'); return { root, fe };
+  };
+  const always = (code) => code.replace('__m = $.memo()', '__m = (site, names, rowNames, list, draw) => list().flatMap((v, i) => $.row($.rowId(v, i), draw(v, $.rowId(v, i))))');
+  test('lists: after any order of changes the page is the same as when everything is drawn again', async () => {
+    const code = build(LISTS).client;
+    if ((code.match(/__m\(\d/g) || []).length !== 3) return `lists kept: ${(code.match(/__m\(\d/g) || []).length}, not 3 (the one with component state never is)`;
+    let seed = 7; const pick = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+    const names = ['add', 'addFirst', 'drop', 'flip', 'flipInPlace', 'bump', 'tag', 'pick', 'same', 'twin', 'every', 'late', 'half', 'words', 'hide'];
+    const quiet = console.error; console.error = () => {};
+    try {
+      for (let game = 0; game < 40; game++) {
+        const a = open(code), b = open(always(code)), done = [];
+        for (let step = 0; step < 25; step++) {
+          const name = pick(30) === 0 ? 'empty' : names[pick(names.length)], fold = pick(4) === 0 ? pick(6) : -1, wait = pick(3);
+          done.push(fold >= 0 ? `fold ${fold}` : name);
+          for (const x of [a, b]) {
+            const folds = x.root.all('button').filter((e) => e.textContent.startsWith('fold'));
+            if (fold >= 0) folds[fold]?.onclick({ preventDefault() {} }); else await press(x.root, `do ${name}`);
+            if (wait) await x.fe.settle();
+          }
+          await a.fe.settle(); await b.fe.settle();
+          const [x, y] = [shape(a.root), shape(b.root)].map((v) => JSON.stringify(v));
+          // The elements must also be what the page says it drew: both sides share the code that updates them.
+          const tags = (r) => JSON.stringify([r.textContent, r.all('*').map((e) => e.tagName)]), drawn = tags(parseHtml(toHtml(a.fe.tree)));
+          if (tags(a.root) !== drawn) return `game ${game}, after ${done.join(', ')}, the elements are not what was drawn:\n${tags(a.root)}\n${drawn}`;
+          if (x !== y) return `game ${game}, after ${done.join(', ')}:\n${x}\n${y}`;
+        }
+      }
+      return true;
+    } finally { console.error = quiet; }
+  });
+  test('lists: only the rows that changed are drawn, and elements move with their item', async () => {
+    const src = 'component Row\n  takes n: number\n  view\n    text "{n}"\n\npage P at "/"\n  state rows = [{id: 1, n: 1}, {id: 2, n: 2}, {id: 3, n: 3}]\n  state note = ""\n  action first()\n    rows = [{id: 9, n: 9}].concat(rows)\n  action turn()\n    let out = rows.slice(0)\n    out.reverse()\n    rows = out\n  action drop()\n    rows = rows.where(r => r.id is not 2)\n  view\n    input note\n    for r in rows\n      Row n: r.n\n    button "first", on click first\n    button "turn", on click turn\n    button "drop", on click drop\n';
+    const r = build(src); let draws = 0;
+    const { root, fe } = open(r.client.replace('components.Row = (p, $, slot = [], k = "Row", slots = {}) => {', '$&\n  globalThis.__draws = (globalThis.__draws || 0) + 1;'));
+    await fe.settle();
+    const at = () => root.all('p'), count = async (go) => { globalThis.__draws = 0; await go(); await fe.settle(); return globalThis.__draws; };
+    const [one, two, three] = at(), got = [];
+    got.push(await count(() => root.all('input')[0].oninput({ target: { value: 'a' } })));
+    got.push(await count(() => press(root, 'first')), at()[1] === one && at()[3] === three);
+    got.push(await count(() => press(root, 'turn')), at().map((e) => e.textContent).join(''), at()[2] === one && at()[0] === three);
+    got.push(await count(() => press(root, 'drop')), at().includes(two), at()[0] === three);
+    delete globalThis.__draws;
+    return same(got, [0, 1, true, 0, '3219', true, 0, false, true]);
+  });
+  test('lists: code that changes something in place is marked, and only that code', () => {
+    const marked = (body, more = '') => /\$\.changing\(/.test(build(`page P at "/"\n  state rows = []\n  state n = 0\n  action go2()\n    ${body.replace(/\n/g, '\n    ')}\n${more}  view\n    for r in rows\n      text r.name\n    text "{n}"\n    button "b", on click go2\n`).client);
+    const no = ['rows = []', 'n = n + 1', 'let out = []\nout.add(1)\nrows = out', 'let out = rows.slice(0)\nout[0] = 1\nrows = out', 'let out = rows.slice(0)\nout.reverse()\nrows = out', 'rows = rows.where(r => r.n > 1)', 'let out = []\nfor r in rows\n  if r.n > 1\n    out.add(r)\nrows = out'];
+    const yes = ['rows.add(1)', 'rows[0] = 1', 'rows[0].n = 1', 'let out = rows\nout.add(1)', 'let out = []\nrows = out\nout.add(1)', 'let out = rows.slice(0)\nout[0].n = 1\nrows = out', 'for r in rows\n  r.n = 1', 'let out = []\nwhile n < 3\n  out.add(n)\n  rows = out', 'rows.sort()', 'let out = []\nrows = out.reverse()\nout.add(1)', 'let out = []\nlet b = out\nrows = b\nif n > 1\n  out.add(1)', 'let r = rows.first\nr.n = 2'];
+    return same([no.map((x) => marked(x)), yes.map((x) => marked(x))], [no.map(() => false), yes.map(() => true)]);
   });
 }
