@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-27
+
+Faster apps without changes to your code: pages arrive as ready HTML with their data, pages with nothing to run send no JavaScript, repeated reads are answered from memory, and lists redraw only what changed.
+
 ### Added
 
 - [Automatic caching](/guide/performance#automatic-caching): the answers of service actions and `get` routes that only read stores (in memory, JSON files or SQLite) are kept until one of those stores changes. The compiler decides which ones are safe to keep; answers that depend on the user, permissions, `env`, time, random values, AI or clients are never kept. `autoCache "off"` turns it off.
