@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
+import { createBackendR, instantiate, startModule, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -273,8 +273,19 @@ export function enableSourceMaps() { process.setSourceMapsEnabled?.(true); }
 // dist/server.js with its source map (dist/server.js.map), under a stable name: its file URL. The map's
 // .clb paths are relative to it, so stack frames and debuggers find the real files in the project, and a
 // rebuild in `cluub dev` replaces the program (and its map) instead of adding one.
-export function loadServerProgram(dist, R) {
+//
+// `cluub build` also writes the programs as modules (server.mjs, client.mjs). They run as they are, so a built app
+// makes no code from text; `cluub dev` writes only the text, which it can swap while the server keeps running.
+async function programModule(file) {
+  let at;
+  try { at = fs.statSync(file).mtimeMs; } catch { return null; }
+  const name = `${pathToFileURL(file).href}?v=${at}`;
+  return { make: (await import(name)).default, name, code: fs.readFileSync(file, 'utf8') };
+}
+export async function loadServerProgram(dist, R) {
   enableSourceMaps();
+  const mod = await programModule(path.join(dist, 'server.mjs'));
+  if (mod) return { code: mod.code, prog: startModule(mod.make, R, mod) };
   const file = path.join(dist, 'server.js');
   const code = fs.readFileSync(file, 'utf8');
   let map = null;
@@ -292,7 +303,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // npm packages imported by clients: a real ES module next to server.js, resolved from the project's node_modules.
   const npmFile = path.join(dist, 'npm.mjs');
   if (fs.existsSync(npmFile)) R.npm = (await import(`${pathToFileURL(npmFile).href}?v=${buildId}`)).default;
-  const { code: serverCode, prog } = loadServerProgram(dist, R);
+  const { code: serverCode, prog } = await loadServerProgram(dist, R);
   Object.assign(settings, prog.app.settings);
   const sqlite = Object.values(prog.stores).some((s) => s.engine === 'sqlite') ? await loadSqlite() : null;
   // Sessions are signed with CLUUB_SECRET. Development makes one up (sessions end on restart);
@@ -397,6 +408,12 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const clientFile = path.join(dist, 'client.js');
   const serverRender = String(settings.serverRender || 'on').trim().toLowerCase() !== 'off';
   let frontend = null, frontendAt = null;
+  if (serverRender && !dev) {
+    try {
+      const mod = await programModule(path.join(dist, 'client.mjs'));
+      if (mod) frontend = startModule(mod.make, makeR({ h, ...serverSide(B) }), mod);
+    } catch (e) { console.error(`${c('33')}! The pages can't be drawn on the server, so the browser draws them: ${e?.message || e}${c('0')}`); }
+  }
   const frontendProgram = () => {
     let at = null;
     if (frontend && !dev) return frontend;

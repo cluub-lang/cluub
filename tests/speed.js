@@ -423,6 +423,23 @@ function renderingTests(test, same) {
     console.log = (...x) => (/private|again/.test(x.join(' ')) && !/✓|✗/.test(x[0]) ? said.push(x) : log(...x)); // other tests print meanwhile
     try { const p = await renderPage(instantiate(r.client, R), { path: '/', ask: async () => null }); await new Promise((f) => setTimeout(f, 30)); return same([p.html.includes('n0'), said, sleeps], [true, [], []]); } finally { console.log = log; }
   });
+  test('a built app makes no code from text: pages, api and .clb lines of errors work with that forbidden', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-module-')), CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
+    const files = { 'app.clb': 'app A\n', 'services/s.clb': 'service S\n  action hi() -> text\n    return "hi there"\n  action bad() -> any\n    let x = nothing\n    return x.name.count\n', 'api/a.clb': 'api AApi at "/api/a"\n  uses S\n  get hi at "/hi"\n    return S.hi()\n  get bad at "/bad"\n    return S.bad()\n', 'ui/pages/p.clb': 'page P at "/"\n  uses AApi\n  state t = ""\n  when loaded\n    t = AApi.hi()\n  view\n    text "got {t}"\n' };
+    for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); }
+    let child = null;
+    try {
+      await new Promise((r, j) => execFile(process.execPath, [CLI, 'build'], { cwd: dir }, (e, o) => (e ? j(new Error(o)) : r())));
+      const { spawn } = await import('node:child_process');
+      child = spawn(process.execPath, ['--disallow-code-generation-from-strings', CLI, 'start', '--port', '0'], { cwd: dir, env: { ...process.env, NO_COLOR: '1', CLUUB_SECRET: 'x'.repeat(40) } });
+      let out = ''; for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out += d; });
+      const until = async (f) => { for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`no answer: ${out}`); };
+      const base = `http://127.0.0.1:${(await until(() => /localhost:(\d+)/.exec(out)))[1]}`;
+      const page = await (await fetch(`${base}/`)).text(), bad = await fetch(`${base}/api/a/bad`);
+      const at = await until(() => /services\/s\.clb:\d+/.exec(out));
+      return same([page.includes('<p>got hi there</p>'), bad.status, at[0], fs.existsSync(path.join(dir, 'dist', 'client.js'))], [true, 500, 'services/s.clb:6', false]);
+    } finally { child?.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); }
+  });
   test('server rendering: addresses with letters outside English, and HEAD', async () => {
     const app = await serve({ 'app.clb': 'app A\n', 'ui/pages/p.clb': 'page Priv at "/priv" for signed in else go to "/café"\n  view\n    text "private"\n\npage Cafe at "/café"\n  view\n    text "Bienvenue"\n\npage One at "/thé/{name}"\n  view\n    text "Le {name}"\n' });
     try {

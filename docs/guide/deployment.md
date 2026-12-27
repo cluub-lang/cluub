@@ -10,7 +10,8 @@ This page covers running a Cluub app outside your laptop: what `cluub build` pro
 dist/
 ├── start.mjs                      entry point: node dist/start.mjs
 ├── server.js                      your models, stores, services and apis
-├── client.js                      your pages, for drawing the first view on the server
+├── server.mjs                     the same as a module: this is what runs (+ .map)
+├── client.mjs                     your pages, for drawing the first view on the server (+ .map)
 ├── runtime/                       node.js, client.js, render.js, base.js, core.js, ai.js, errors.js, messages.js, email.js,
 │                                  files.js, saml.js, postgres.js, mysql.js, mongo.js
 ├── compiler/diagnostics.js        "did you mean" hints used by the runtime
@@ -35,6 +36,8 @@ node dist/start.mjs
 ```
 
 `dist/start.mjs` treats the folder *above* `dist/` as the project root: `.env` and file stores (`storage/...`) are read from there. To ship only the build, copy `dist/` into an empty folder and run it from there. The [Docker example](#docker) does exactly this.
+
+A built app makes no code from text (`eval`, `new Function`), so it also runs where that is forbidden, for example with `node --disallow-code-generation-from-strings dist/start.mjs`.
 
 **Bun and Deno** run a built app too:
 

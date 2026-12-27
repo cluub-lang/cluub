@@ -193,7 +193,14 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
     }
   }
   // The whole frontend for the server, which draws each page's first view (runtime/render.js).
-  fs.writeFileSync(path.join(dist, 'client.js'), result.client);
+  if (dev) fs.writeFileSync(path.join(dist, 'client.js'), result.client);
+  else {
+    // Both programs as modules, so that a built app makes no code from text (see programModule in runtime/node.js).
+    for (const [name, code] of [['server', result.server], ['client', result.client]]) {
+      fs.writeFileSync(path.join(dist, `${name}.mjs`), `// Made by cluub build.\nexport default function (R) {\n${code}}\n//# sourceMappingURL=${name}.mjs.map\n`);
+      fs.writeFileSync(path.join(dist, `${name}.mjs.map`), JSON.stringify(sourceMap(code, { file: `${name}.mjs`, lineOffset: 2, sources: result.sources, sourceRoot: '../' })));
+    }
+  }
   // Browser runtime
   for (const f of ['client.js', 'base.js', 'errors.js', 'messages.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
   fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));

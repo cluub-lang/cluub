@@ -11,7 +11,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
-const command = process.argv.slice(2).length ? process.argv.slice(2) : [process.execPath];
+const command = process.argv.slice(2).length ? process.argv.slice(2) : [process.execPath, '--disallow-code-generation-from-strings']; // a built app makes no code from text
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-smoke-'));
 execFileSync(process.execPath, [CLI, 'new', 'demo', '--template', 'showcase'], { cwd: dir, stdio: 'pipe' });
 const app = path.join(dir, 'demo');

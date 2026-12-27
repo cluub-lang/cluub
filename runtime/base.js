@@ -282,11 +282,23 @@ const programs = new Map();
 let programCount = 0;
 const base64 = (s) => (typeof Buffer !== 'undefined' ? Buffer.from(s, 'utf8').toString('base64')
   : btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('')));
-export function instantiate(code, R, { name = null, map = null } = {}) {
-  name ||= `cluub-program-${++programCount}.js`;
+function remember(name, code) {
   programs.delete(name);
   programs.set(name, { lines: code.split('\n'), files: new Set(Array.from(code.matchAll(/\/\*@(.+?):\d+\*\//g), (m) => m[1])) });
   if (programs.size > 20) programs.delete(programs.keys().next().value);
+}
+// A program from a built module (`export default function (R) { ... }`, see programModule in cli/main.js): nothing is
+// made from text, which some platforms forbid. `code` is the module's text, for clbLocation(); its first two lines
+// come before the program, as with new Function.
+export function startModule(make, R, { name, code }) {
+  remember(name, code.split('\n').slice(2).join('\n'));
+  const prog = make(R);
+  R.models = prog.models;
+  return prog;
+}
+export function instantiate(code, R, { name = null, map = null } = {}) {
+  name ||= `cluub-program-${++programCount}.js`;
+  remember(name, code);
   let tail = `\n//# sourceURL=${name}`;
   // new Function puts two lines ("function anonymous(R" and ") {") before the code.
   if (map) tail += `\n//# sourceMappingURL=data:application/json;base64,${base64(JSON.stringify({ ...map, mappings: `;;${map.mappings}` }))}`;

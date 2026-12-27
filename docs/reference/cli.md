@@ -53,6 +53,7 @@ cluub ai remove claude
 dist/
 ├── server.js                 # your backend as plain JavaScript
 ├── server.js.map             # its source map with the .clb text: stack traces name .clb lines (never served)
+├── server.mjs, client.mjs    # the server and the pages as modules: what `cluub start` runs after a build (+ .map)
 ├── start.mjs                 # runs the app with plain Node: node dist/start.mjs
 ├── runtime/…                 # the server runtime (no third-party code)
 └── public/

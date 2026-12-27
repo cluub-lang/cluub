@@ -79,4 +79,4 @@ Pages run in the browser, so use the browser's dev tools: under **Sources** they
 
 ## Production
 
-`cluub build` writes `dist/server.js.map` next to `dist/server.js`. It holds the text of your backend `.clb` files and stays outside `dist/public/`, so it is never served; stack traces in the server log name `.clb` lines. Never expose the inspector of a production server: `cluub start` has no `--inspect` flag, and Node's own `node --inspect` should only ever listen on `127.0.0.1`.
+`cluub build` writes `dist/server.js.map` next to `dist/server.js`, and maps for the modules `server.mjs` and `client.mjs`, which are what runs after a build. They hold the text of your `.clb` files and stay outside `dist/public/`, so they are never served; stack traces in the server log name `.clb` lines. Never expose the inspector of a production server: `cluub start` has no `--inspect` flag, and Node's own `node --inspect` should only ever listen on `127.0.0.1`.

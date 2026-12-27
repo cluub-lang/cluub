@@ -8,6 +8,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 - Docs: a built app [runs on Bun and Deno](/guide/deployment#what-cluub-build-produces), checked in CI.
 
+### Changed
+
+- `cluub build` writes the server program and the pages as real modules (`dist/server.mjs`, `dist/client.mjs`), so a built app makes no code from text and runs where `eval` is forbidden.
+
 ## [0.1.0-beta.8] - 2026-12-27
 
 Faster apps without changes to your code: pages arrive as ready HTML with their data, pages with nothing to run send no JavaScript, repeated reads are answered from memory, and lists redraw only what changed.
