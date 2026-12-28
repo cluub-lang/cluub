@@ -560,6 +560,8 @@ async function test() {
 // `cluub test --coverage`: V8 precise coverage of the test run (block level, with counts), through the
 // inspector of this process. Returns the session, read by coverageReport().
 async function startCoverage() {
+  // Bun has another JavaScript engine, without these counts.
+  if (globalThis.Bun) throw new Error('`cluub test --coverage` needs Node or Deno: Bun can\'t count which lines ran. Run `npx cluub test --coverage`. The tests themselves also run on Bun, without --coverage.');
   const inspector = await import('node:inspector');
   const session = new inspector.Session();
   session.connect();

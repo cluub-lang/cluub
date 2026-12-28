@@ -29,8 +29,8 @@ jobs:
       - run: npm test
       - name: Build the docs
         run: cd docs && npm ci && npm run build
-  # A built app under Bun and Deno, through their Node compatibility. Not promised to users yet, so a failure
-  # here shows up in the run but doesn't stop a release (see "More runtimes" in docs/reference/roadmap.md).
+  # The full test suite and a built app under Bun and Deno, through their Node compatibility. A new version of either
+  # can break something here, so a failure shows up in the run but doesn't stop a release.
   other-runtimes:
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -38,6 +38,17 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [bun, deno]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: cluub
+          POSTGRES_PASSWORD: cluub-ci
+          POSTGRES_DB: cluub
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U cluub" --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      CLUUB_TEST_POSTGRES_URL: postgres://cluub:cluub-ci@localhost:5432/cluub
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
@@ -48,4 +59,5 @@ jobs:
       - if: matrix.runtime == 'deno'
         uses: denoland/setup-deno@v2
       - run: node tests/smoke.mjs
+      - run: ${{ matrix.runtime == 'deno' && 'deno run -A' || 'bun' }} tests/run.js
       - run: node tests/smoke.mjs ${{ matrix.runtime == 'deno' && 'deno run -A' || 'bun' }}

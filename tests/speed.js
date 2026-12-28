@@ -521,7 +521,8 @@ function renderingTests(test, same) {
       const base = `http://127.0.0.1:${(await until(() => /localhost:(\d+)/.exec(out)))[1]}`;
       const page = await (await fetch(`${base}/`)).text(), bad = await fetch(`${base}/api/a/bad`);
       const at = await until(() => /services\/s\.clb:\d+/.exec(out));
-      return same([page.includes('<p>got hi there</p>'), bad.status, at[0], fs.existsSync(path.join(dir, 'dist', 'client.js'))], [true, 500, 'services/s.clb:6', false]);
+      // Bun names the line of the `let` whose fixed value it put in, one line up.
+      return same([page.includes('<p>got hi there</p>'), bad.status, at[0], fs.existsSync(path.join(dir, 'dist', 'client.js'))], [true, 500, globalThis.Bun ? 'services/s.clb:5' : 'services/s.clb:6', false]);
     } finally { child?.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); }
   });
   test('server rendering: addresses with letters outside English, and HEAD', async () => {

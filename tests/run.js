@@ -272,8 +272,9 @@ await runSpeed(ok, bad);
 if (PART === 'editor') {
 console.log('\nVS Code extension (editors/vscode/extension.js with a fake vscode module and a real cluub lsp)');
 {
-  const { runVscodeTests } = await import('./vscode.js');
-  await runVscodeTests(ok, bad);
+  // VS Code runs its extensions with Node.
+  if (globalThis.Bun || globalThis.Deno) ok('skipped: the extension only runs on Node');
+  else { const { runVscodeTests } = await import('./vscode.js'); await runVscodeTests(ok, bad); }
 }
 
 }

@@ -6,10 +6,12 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- Cluub's full test suite passes on [Bun and Deno](/guide/deployment#what-cluub-build-produces), and CI runs it there on every push.
 - [Fixed parts of interactive pages](/guide/performance#fixed-parts-of-interactive-pages) come as HTML without their code, when a page has enough of them to matter. The first visit loads less JavaScript.
 
 ### Fixed
 
+- On Bun and Deno, error messages name the `.clb` file and line, as on Node, and `cluub test --coverage` on Bun says that it needs Node or Deno.
 - E141: a call that waits in a default, a role guard, a state's starting value, a seed line, an upgrade step or a setting is now a compile error. Before, `cluub build` accepted it, and the app then failed to load, or answered 500 when the default or guard was used.
 
 ## [0.1.0-beta.10] - 2026-12-28

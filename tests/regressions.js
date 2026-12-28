@@ -1571,6 +1571,9 @@ export async function runTypeChecks(ok, bad) {
   }
 }
 
+// The suite also runs on Bun and Deno (`bun tests/run.js`); what they lack is left out below, each with the reason.
+const RUNTIME = globalThis.Bun ? 'bun' : globalThis.Deno ? 'deno' : 'node';
+
 export async function runRegressions(ok, bad) {
   for (const [name, src] of Object.entries(programs)) {
     let r = compile({ 'main.clb': src });
@@ -1648,7 +1651,8 @@ export async function runRegressions(ok, bad) {
       const m = run('--mutate', '--min-score', '90');
       const m2 = run('--mutate=1');
       const want = 'TN:\nSF:services/shipping.clb\nDA:5,1\nDA:6,0\nDA:7,1\nLF:3\nLH:2\nend_of_record\n';
-      (c.status === 0 && lcov === want && /services\/shipping\.clb\s+2\/3\s+66\.7\s+6/.test(c.stdout)
+      const covered = RUNTIME === 'bun' ? c.status === 1 && lcov === '' && /needs Node or Deno/.test(c.stdout + c.stderr) : c.status === 0 && lcov === want && /services\/shipping\.clb\s+2\/3\s+66\.7\s+6/.test(c.stdout);
+      (covered
         && m.status === 1 && /Mutation score: 66.7%/.test(m.stdout) && /services\/shipping\.clb:6\s+returns `nothing`/.test(m.stdout) && m2.status === 0 && /of 1\b/.test(m2.stdout))
         ? ok('cluub test --coverage: an untaken branch is uncovered, LCOV names .clb files; --mutate --min-score fails below it')
         : bad('cluub test --coverage and --mutate', JSON.stringify({ c: c.stdout + c.stderr, lcov, m: m.status + m.stdout + m.stderr, m2: m2.stdout }));
@@ -2994,6 +2998,7 @@ page Billing at "/settings/billing" inside Settings
       const root = pathm.resolve(new URL('..', import.meta.url).pathname);
       fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
       fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+      fsm.writeFileSync(pathm.join(dir, 'package.json'), '{"dependencies":{"@cluub-lang/cluub":"*"}}'); // Deno only looks in node_modules with one
       fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
       const run = (...a) => cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' });
       run('--template', 'blank', 'flags-first');
@@ -3309,6 +3314,7 @@ page Keys at "/account/admin/keys" inside Admin
       enableSourceMaps();
       const name = (await import('node:url')).pathToFileURL(pathm.join(dir, 'dist', 'test-server.js')).href;
       const tmap = sourceMap(code, { file: 'test-server.js', sources: files, sourceRoot: '../' });
+      if (RUNTIME !== 'node') throw new Error('stop'); // the rest needs an in-process debugger, which only Node has
       const s = new inspector.Session(); s.connect();
       const post = (m, p) => new Promise((ok2, no) => s.post(m, p, (e, v) => (e ? no(e) : ok2(v))));
       const parsed = [], paused = [];
@@ -3328,10 +3334,13 @@ page Keys at "/account/admin/keys" inside Admin
       } finally { await post('Debugger.disable').catch(() => {}); s.disconnect(); }
       res.inspector = { parsed: parsed.length, inline: parsed.every((u) => u.startsWith('data:application/json;base64,')), paused };
     } catch (e) { res.error = e.message; } finally { console.error = error; fsm.rmSync(dir, { recursive: true, force: true }); }
+    // Bun puts the value of `let x = nothing` where x is used, and then names the line of the `let`, the one before.
+    const at = (m, file, line) => m?.endsWith(`(at ${file}:${line})`) || (RUNTIME === 'bun' && m?.endsWith(`(at ${file}:${line - 1})`));
     const good = res.map?.status === 0 && res.map.marks > 10 && !res.map.wrong.length && res.map.root === '../' && res.map.content && !res.map.public
-      && res.boom?.endsWith('(at services/orders.clb:6)') && res.prompt?.endsWith('(at services/orders.clb:14)') && res.nested?.endsWith('(at services/orders.clb:19)') && res.direct?.endsWith('(at api/orders-api.clb:15)')
-      && Object.values(res.frames || {}).every(Boolean) && res.store?.frame && res.store.at === 'services/orders.clb:22'
-      && res.inspector?.parsed === 2 && res.inspector.inline && res.inspector.paused.join() === 'count,count';
+      && at(res.boom, 'services/orders.clb', 6) && at(res.prompt, 'services/orders.clb', 14) && at(res.nested, 'services/orders.clb', 19) && at(res.direct, 'api/orders-api.clb', 15)
+      // Bun and Deno don't apply the source map to stack traces; the messages above name the .clb lines everywhere.
+      && (RUNTIME !== 'node' || (Object.values(res.frames || {}).every(Boolean) && res.store?.frame && res.store.at === 'services/orders.clb:22'
+      && res.inspector?.parsed === 2 && res.inspector.inline && res.inspector.paused.join() === 'count,count'));
     good ? ok('server source maps: stack traces, messages and breakpoints name .clb lines') : bad('server source maps: stack traces, messages and breakpoints name .clb lines', JSON.stringify({ res, logged: logged.slice(0, 6) }));
   }
   // cluub build --docker: multi-stage, non-root Dockerfile and a hardened compose file; user files are kept.
@@ -3884,6 +3893,7 @@ service SupportBot
       const root = pathm.resolve(new URL('..', import.meta.url).pathname);
       fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
       fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+      fsm.writeFileSync(pathm.join(dir, 'package.json'), '{"dependencies":{"@cluub-lang/cluub":"*"}}'); // Deno only looks in node_modules with one
       fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
       const create = (...a) => cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' });
       const dev = (n) => { try { return JSON.parse(fsm.readFileSync(pathm.join(dir, n, 'package.json'), 'utf8')).scripts.dev; } catch { return null; } };
@@ -4229,7 +4239,9 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       res.exit = await new Promise((r) => { const t = setTimeout(() => { child.kill('SIGKILL'); r('killed'); }, 8000); child.once('exit', (code) => { clearTimeout(t); r(code); }); });
       fsm.rmSync(dir, { recursive: true, force: true });
     }
-    const want = { rate: ['200,200,200,200,200,429', 2], quiet: 0, live: [2, true], missed: [4, 0], ticks: ['tick 1'], replaced: true, exit: 0 };
+    // Bun only spreads connections over its workers on Linux (elsewhere the first one takes them all).
+    const used = RUNTIME === 'bun' && process.platform !== 'linux' ? 1 : 2;
+    const want = { rate: ['200,200,200,200,200,429', used], quiet: 0, live: [used, true], missed: [4, 0], ticks: ['tick 1'], replaced: true, exit: 0 };
     JSON.stringify(res) === JSON.stringify(want) ? ok('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced')
       : bad('--workers 2: rate limits and live updates are shared, schedules run in one worker, a crashed worker is replaced', `${JSON.stringify(res)}\n${out.slice(-800)}`);
   }
@@ -4656,6 +4668,7 @@ service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return
         const root = pathm.resolve(new URL('..', import.meta.url).pathname);
         fsm.mkdirSync(pathm.join(dir, 'node_modules', '@cluub-lang'), { recursive: true });
         fsm.symlinkSync(root, pathm.join(dir, 'node_modules', '@cluub-lang', 'cluub'), 'dir');
+        if (RUNTIME === 'deno') fsm.writeFileSync(pathm.join(dir, 'package.json'), '{"dependencies":{"@cluub-lang/cluub":"*"}}');
         fsm.copyFileSync(pathm.join(root, 'packages', 'create-cluub', 'index.js'), pathm.join(dir, 'create.mjs'));
         const run = (...a) => { const r = cp.spawnSync(process.execPath, [pathm.join(dir, 'create.mjs'), ...a], { cwd: dir, encoding: 'utf8', input: '' }); return [r.status, r.stderr.split('\n').find((l) => l.includes('✗')) ? 'error' : 'none']; };
         res.badName = run('My App', '--template', 'blank');
@@ -4663,7 +4676,7 @@ service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return
         res.typo = run('a1', '--tmplate', 'blank');
         res.noValue = run('a2', '--template');
         res.shortNoValue = run('a3', '-t');
-        res.made = fsm.readdirSync(dir).filter((f) => !['create.mjs', 'node_modules'].includes(f));
+        res.made = fsm.readdirSync(dir).filter((f) => !['create.mjs', 'node_modules', 'package.json'].includes(f));
         res.noName = run('--template', 'blank');
         res.defaultMade = fsm.existsSync(pathm.join(dir, 'my-cluub-app'));
       } finally { fsm.rmSync(dir, { recursive: true, force: true }); }

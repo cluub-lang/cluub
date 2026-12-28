@@ -336,6 +336,16 @@ export function sourceMapLocation(map, line, col) {
   return found;
 }
 
+// The place after a program's name in a frame. Node and Bun write "server.js:41:12", Deno "server.js, <anonymous>:41:12"
+// for a program made from text; Bun writes a file's path where the others write its address (file://...).
+function afterName(frame, name) {
+  const at = frame.lastIndexOf(name);
+  return at >= 0 && /^(?:, <anonymous>)?:(\d+):\d+/.exec(frame.slice(at + name.length));
+}
+function filePath(url) {
+  url = url.split('?')[0]; // `?v=...` of a built module
+  try { return decodeURI(url.slice(/^file:\/\/\/[A-Za-z]:/.test(url) ? 8 : 7)); } catch { return url; }
+}
 // "services/order-service.clb:12" for an error thrown by generated code, or null.
 // Frames come in two forms: "cluub-program-3.js:41:12" (no source map applied: walk back to the
 // nearest mark) and "/home/me/shop/services/orders.clb:12:1" (Node applied the source map).
@@ -352,8 +362,7 @@ export function clbLocation(e) {
       if (best) return `${best}:${clb[2]}`;
     }
     for (const [name, { lines }] of programs) {
-      const at = frame.lastIndexOf(`${name}:`);
-      const m = at >= 0 && frame.slice(at + name.length).match(/^:(\d+):\d+/);
+      const m = afterName(frame, name) || (name.startsWith('file:') && afterName(frame, filePath(name)));
       if (!m) continue;
       for (let i = Number(m[1]) - 3; i >= 0 && i < lines.length; i--) {
         const marks = [...lines[i].matchAll(/\/\*@(.+?:\d+)\*\//g)];

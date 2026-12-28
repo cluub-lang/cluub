@@ -46,7 +46,12 @@ bun dist/start.mjs
 deno run -A dist/start.mjs
 ```
 
-On every push, CI starts a built app with a JSON-file store on both and checks pages, sign-in, saved data and live updates. The full test suite, the `cluub` command and the database stores are only tested on Node, so try those on your runtime first.
+On every push, CI runs Cluub's full test suite on both, starts a built app there and checks pages, sign-in, saved data and live updates. The `cluub` command works too (`bun node_modules/@cluub-lang/cluub/cli/cluub.js test`, for example). What differs from Node:
+
+* **Workers on Bun**: `CLUUB_WORKERS` only spreads the work on Linux. On macOS the first worker takes every connection.
+* **Coverage on Bun**: `cluub test --coverage` needs Node or Deno.
+* **Error messages** name the `.clb` file and line on all three. The stack traces under them show lines of the built program on Bun and Deno. When an error comes from a fixed value (`let x = nothing`), Bun names the line of the `let`.
+* **MySQL and MongoDB stores** have only been tried on Node.
 
 `cluub dev` writes to the same `dist/` folder, adding hot updates. Run `cluub build` before deploying, so you don't ship a dev build.
 
