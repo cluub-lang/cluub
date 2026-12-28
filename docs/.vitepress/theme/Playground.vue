@@ -1,9 +1,11 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { useData } from 'vitepress';
 import { compile, formatDiagnostic, generateTests, explain } from '../../../compiler/index.js';
 import { runTests } from '../../../runtime/testing.js';
 import themeCss from '../../../runtime/theme.css?raw';
 import { startDemo, NOBODY } from '../demos/demo-app.js';
+import { programStyles } from '../demos/styles.js';
 import { standInPictures, leaving, catchLinks } from '../demos/surroundings.js';
 import { standIn, PACKAGES, ENV } from '../demos/stand-ins.js';
 import { examples } from './examples.js';
@@ -23,6 +25,8 @@ const note = ref('');
 const who = ref(NOBODY);
 // The docs example this program came from (`&demo=guide/data.md:3` in the address): how its window starts it.
 const demo = ref(null);
+const projectCss = ref(''); // the theme.css that the example's page shows with it
+const { isDark } = useData();
 let demoName = '', running = null, wanted = null, timer = null;
 const people = computed(() => (demo.value?.auth ? [[NOBODY, 'nobody'], ['user', 'Ada (user)'], ...demo.value.auth.roles.filter((r) => r !== 'user').map((r) => [r, `Ada (${r})`])] : []));
 
@@ -31,16 +35,21 @@ const others = computed(() => (result.value?.diagnostics || []).filter((d) => d.
 const explainText = computed(() => (result.value?.ok ? explain(result.value.decls, role.value) : ''));
 const lineCount = computed(() => code.value.split('\n').length);
 
+// How the program looks, the same as in the window beside an example (see styles.js).
+function dress() {
+  const sheets = frame.value?.contentDocument?.querySelectorAll('head > style'), r = result.value;
+  if (sheets?.length === 2) programStyles({ themeCss, themes: r?.ok ? r.themes : '', css: projectCss.value }, isDark.value).forEach((css, i) => { sheets[i].textContent = css; });
+}
+
 let mountId = 0;
 async function mount(r) {
   const doc = frame.value?.contentDocument;
   if (!doc) return;
   const mine = ++mountId;
-  // The built-in styles plus the program's own themes and component styles (`theme`, `css`).
-  const extraCss = (r.ok && r.themes ? r.themes : '').replace(/<\/style/gi, '');
   doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}</style><style>${extraCss}</style></head><body><div id="app"></div></body></html>`);
+  doc.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><style></style><style></style></head><body><div id="app"></div></body></html>');
   doc.close();
+  dress();
   running?.stop();
   running = null;
   note.value = '';
@@ -134,7 +143,7 @@ function onKey(e) {
 
 function syncScroll(e) { const g = e.target.previousElementSibling; if (g) g.scrollTop = e.target.scrollTop; }
 
-watch(example, (n) => { demo.value = wanted = null; demoName = ''; code.value = examples[n]; tab.value = 'preview'; });
+watch(example, (n) => { demo.value = wanted = null; projectCss.value = ''; demoName = ''; code.value = examples[n]; tab.value = 'preview'; });
 watch(code, () => { clearTimeout(timer); timer = setTimeout(run, 300); });
 watch(tab, (t) => { if (t === 'tests' && !tests.value) runAllTests(); if (t === 'preview') nextTick(() => mount(result.value)); });
 
@@ -143,14 +152,17 @@ let opening = 0;
 async function open() {
   const mine = ++opening, m = location.hash.match(/#code=([^&]+)(?:&demo=([\w./-]+):(\d+))?/);
   if (m) {
-    let text = code.value, from = null;
+    let text = code.value, from = null, css = '';
     try { text = decodeURIComponent(escape(atob(m[1]))); } catch { /* ignore */ }
     if (m[2]) try {
       const { default: pages } = await import('virtual:cluub-demos');
-      from = (await pages[m[2]]()).default.demos[m[3]] || null;
+      const page = (await pages[m[2]]()).default;
+      from = page.demos[m[3]] || null;
+      if (from) css = page.css;
     } catch { /* the docs changed since: it starts like any program */ }
     if (mine !== opening) return;
     demo.value = from;
+    projectCss.value = css;
     demoName = from ? `${m[2]}:${m[3]}` : '';
     wanted = null;
     code.value = text;
@@ -161,6 +173,7 @@ async function open() {
   run();
 }
 onMounted(() => { open(); addEventListener('hashchange', open); });
+watch(isDark, dress);
 onBeforeUnmount(() => { removeEventListener('hashchange', open); clearTimeout(timer); mountId++; running?.stop(); });
 </script>
 
@@ -192,6 +205,7 @@ onBeforeUnmount(() => { removeEventListener('hashchange', open); clearTimeout(ti
             <label v-if="people.length">Signed in: <select :value="who" @change="running?.become($event.target.value)"><option v-for="[id, name] in people" :key="id" :value="id">{{ name }}</option></select></label>
           </div>
           <iframe ref="frame" title="App preview"></iframe>
+          <p v-if="projectCss" class="pg-note">With the <code>theme.css</code> that the docs show next to this example.</p>
           <p v-if="note" class="pg-note" role="status">{{ note }}</p>
         </div>
         <div v-if="tab === 'problems'" class="pg-panel">

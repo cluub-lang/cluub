@@ -158,6 +158,7 @@ page Chat at "/"
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 .bubble { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 8px; max-width: 80%; white-space: pre-line; }
 .bubble p { margin: 0; }

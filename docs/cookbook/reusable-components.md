@@ -159,6 +159,7 @@ page Board at "/"
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; min-width: 120px; }
 .stat-value { font-size: 1.8rem; font-weight: 700; margin: 0; }

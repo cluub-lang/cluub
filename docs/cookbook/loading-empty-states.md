@@ -121,6 +121,7 @@ page ProjectsPage at "/"
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 .empty { text-align: center; padding: 32px 16px; border-style: dashed; }
 ```

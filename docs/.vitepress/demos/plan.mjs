@@ -46,13 +46,15 @@ export function parseMarker(comment) {
   return { kind, options, code: body.trim() ? `${body.replace(/^\n+/, '').trimEnd()}\n` : '' };
 }
 
-// The examples of one page, its hidden setup and its style sheets (```css), which the demos use too.
+// The examples of one page, its hidden setup and the style sheets its demos use: the ```css blocks
+// marked with `demo-css`. Any other ```css block is only something to read (`unused`).
 export function readPage(page, dir = DOCS) {
   const lines = fs.readFileSync(path.join(dir, page), 'utf8').split('\n');
-  const out = { page, blocks: [], setup: '', css: '' };
-  let marker = null;
+  const out = { page, blocks: [], setup: '', css: '', unused: [] };
+  let marker = null, uses = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (/^<!--\s*demo-css\s*-->\s*$/.test(line)) { uses = i + 1; continue; }
     if (/^<!--\s*(demo|no-demo)/.test(line)) {
       let end = i;
       while (end < lines.length && !lines[end].includes('-->')) end++;
@@ -65,11 +67,13 @@ export function readPage(page, dir = DOCS) {
       continue;
     }
     const fence = line.match(/^(\s*)(`{3,})(\w*)/);
-    if (!fence) { if (marker && line.trim()) throw new Error(`${page}:${marker.line}: a demo marker must stand right before a code block`); continue; }
+    if (!fence) { if (marker && line.trim()) throw new Error(`${page}:${marker.line}: a demo marker must stand right before a code block`); if (uses && line.trim()) throw new Error(`${page}:${uses}: demo-css must stand right before a css block`); continue; }
     let end = i + 1;
     while (end < lines.length && !lines[end].trim().startsWith(fence[2])) end++;
     const code = `${lines.slice(i + 1, end).join('\n')}\n`;
-    if (fence[3] === 'css') out.css += code;
+    if (uses && fence[3] !== 'css') throw new Error(`${page}:${uses}: demo-css must stand right before a css block`);
+    if (fence[3] === 'css') { if (uses) out.css += code; else out.unused.push({ line: i + 1, code }); }
+    uses = 0;
     if (fence[3] === 'cluub' || marker) out.blocks.push({ page, n: out.blocks.length, line: i + 1, lang: fence[3], code, marker });
     marker = null;
     i = end;
@@ -288,5 +292,5 @@ export function planPage(page, dir = DOCS, onError = (e) => { throw e; }) {
   const ctx = { decls, setup: declsOf(read.setup, { place: 'setup' }), around };
   const demos = [];
   for (const b of read.blocks) { try { demos.push(demoOf(b, ctx)); } catch (e) { onError(e, b); demos.push({ ...base(b), mode: 'none', reason: 'broken' }); } }
-  return { page, css: read.css, demos };
+  return { page, css: read.css, unused: read.unused, demos };
 }

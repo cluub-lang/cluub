@@ -119,6 +119,7 @@ page Join at "/"
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 form { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
 form label { font-weight: 600; margin-top: 8px; }

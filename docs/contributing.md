@@ -206,6 +206,10 @@ The lines after the first are hidden Cluub code that is added to the program. A 
 | `file="pages/home.clb"` | the file name, for errors about the folder rules |
 | `note="..."` | a sentence under the window |
 
+A ```` ```css ```` block is only something to read, unless `<!-- demo-css -->` stands right before it. Then all examples of the page get it as their project's `theme.css`, in the window and in the playground. Mark the styles a recipe needs, never a snippet that only shows what is possible: a new `--primary` there would recolor every example of the page.
+
+How a program looks is decided in one place, `docs/.vitepress/demos/styles.js`, for both the window and the playground, so the two can't differ. `frame.css` may only style what is around the program.
+
 A marker also makes a demo of a block that isn't ```` ```cluub ````. `<!-- demo-setup`, followed by code, adds hidden declarations for all blocks of a page. A block that really can't run opts out with a reason, which the self-test prints: `<!-- no-demo: needs a phone -->`.
 
 ## Publishing the npm packages

@@ -134,6 +134,7 @@ page Summarizer at "/"
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 .summary { white-space: pre-line; }
 ```

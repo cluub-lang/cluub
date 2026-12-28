@@ -1,6 +1,8 @@
 // Every ```cluub example of the docs runs in the window beside it. This starts each of those programs the way the window
 // does, without a browser: it must compile, open its page and answer with no program error; the examples that are tests
 // must pass, and the examples of errors must still give the errors they show. See docs/contributing.md, "Live examples".
+import fs from 'node:fs';
+import { programStyles, lookProblems, classesOf } from '../docs/.vitepress/demos/styles.js';
 import { compile, generateTests } from '../compiler/index.js';
 import '../runtime/node.js'; // requests that run at the same time keep to their own visitor, as on a server
 import { CluubRuntimeError } from '../runtime/core.js';
@@ -45,7 +47,11 @@ export async function checkDemos({ ok, bad }) {
   for (const page of pagesOf()) {
     const problems = [];
     let n = 0;
-    const { demos } = planPage(page, undefined, (e) => problems.push(e.message));
+    const { demos, css, unused } = planPage(page, undefined, (e) => problems.push(e.message));
+    // A style sheet on a page is for its examples only when the page says so, and then it must be for one of them.
+    const used = new Set(demos.flatMap((d) => [...(d.source || '').matchAll(/\bclass "([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/))));
+    for (const b of unused) { const c = [...classesOf(b.code)].filter((x) => used.has(x)); if (c.length) problems.push(`docs/${page}:${b.line}: the examples use .${c.join(', .')} from this css block: put <!-- demo-css --> before it`); }
+    if (css && !demos.some((d) => d.mode === 'app')) problems.push(`docs/${page}: demo-css, but no example shows a program`);
     for (const d of demos) {
       const at = `docs/${page}:${d.line}`, say = (m) => problems.push(`${at}: ${m}`);
       count.examples++; count[d.mode]++; n++;
@@ -79,6 +85,11 @@ export async function checkDemos({ ok, bad }) {
   }
   ok(`${count.examples} examples: ${count.app} run as an app, ${count.tests} run their tests, ${count.error} show the compiler's errors, ${count.none} opted out; ${count.simulated} have a simulated part`);
   for (const r of reasons) console.log(`      not run: ${r}`);
+
+  const look = lookProblems(fs.readFileSync(new URL('../docs/.vitepress/demos/frame.css', import.meta.url), 'utf8'));
+  const [, night] = programStyles({ themeCss: '', css: '@media (prefers-color-scheme: dark) { a { color: red } }' }, true);
+  if (!night.includes('(min-width: 0px)')) look.push('a dark style sheet does not follow the docs');
+  look.length ? bad('examples look the same in the window and in the playground', look.join('\n')) : ok('examples look the same in the window and in the playground');
 
   const refused = (marker, message) => { try { parseMarker(marker); } catch (e) { return e.message.includes(message); } return false; };
   refused('<!-- no-demo: -->', 'needs a reason') && refused('<!-- demo opne="/x" -->', 'Unknown demo option') && refused('<!-- demo what -->', "Can't read")

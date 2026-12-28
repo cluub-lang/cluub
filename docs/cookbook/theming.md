@@ -14,6 +14,7 @@ Use three tools, from broadest to most specific:
 
 **`theme.css`**
 
+<!-- demo-css -->
 ```css
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap");
 

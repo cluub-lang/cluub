@@ -2,6 +2,7 @@
 // network (see frameHtml in window.js). The docs page sends it the compiled program; it runs the program and tells
 // the page how high it is. Bundled with the runtime by plugin.mjs.
 import { startDemo, NOBODY } from './demo-app.js';
+import { programStyles } from './styles.js';
 import { standInPictures, leaving, catchLinks } from './surroundings.js';
 import { PACKAGES, ENV } from './stand-ins.js';
 import { runTests } from '../../../runtime/testing.js';
@@ -18,19 +19,19 @@ const el = (tag, props = {}, ...children) => { const e = Object.assign(document.
 
 // The window's own controls live in shadow trees, so that the program's styles don't reach them.
 const CSS = `
-  :host { display: block; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; color: var(--ink); background: var(--back); }
+  :host { display: block; color-scheme: var(--demo-scheme); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; color: var(--demo-ink); background: var(--demo-back); }
   :host([hidden]) { display: none; }
   .bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; }
-  :host(#top) .bar { border-bottom: 1px solid var(--line); } :host(#bottom) .bar, :host(#bottom) section { border-top: 1px solid var(--line); }
+  :host(#top) .bar { border-bottom: 1px solid var(--demo-line); } :host(#bottom) .bar, :host(#bottom) section { border-top: 1px solid var(--demo-line); }
   label { display: flex; gap: 6px; align-items: center; } label.address { flex: 1 1 150px; min-width: 0; }
-  input, select, button { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--control); border-radius: 6px; padding: 2px 8px; min-height: 26px; }
+  input, select, button { font: inherit; color: inherit; background: var(--demo-field); border: 1px solid var(--demo-control); border-radius: 6px; padding: 2px 8px; min-height: 26px; }
   input { width: 100%; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; box-sizing: border-box; }
-  button { cursor: pointer; font-weight: 600; } button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; font-weight: 600; } button[aria-pressed=true] { background: var(--demo-accent); color: var(--demo-on-accent); border-color: transparent; }
+  :focus-visible { outline: 2px solid var(--demo-accent); outline-offset: 1px; }
   section { padding: 6px 10px; } h2 { font: inherit; font-weight: 600; margin: 0 0 2px; }
   pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; }
   .note { padding: 6px 10px; } .note:empty { display: none; }
-  ul { list-style: none; margin: 6px 0 0; padding: 0; } li { padding: 2px 0; overflow-wrap: anywhere; } .ok { color: var(--good); font-weight: 600; } .no { color: var(--bad); font-weight: 600; }`;
+  ul { list-style: none; margin: 6px 0 0; padding: 0; } li { padding: 2px 0; overflow-wrap: anywhere; } .ok { color: var(--demo-good); font-weight: 600; } .no { color: var(--demo-bad); font-weight: 600; }`;
 const shadow = (id) => { const s = document.getElementById(id).attachShadow({ mode: 'open' }); s.append(el('style', { textContent: CSS })); return s; };
 const top_ = shadow('top'), bottom = shadow('bottom'), topBar = el('div', { className: 'bar' }), bottomBar = el('div', { className: 'bar' });
 const note = el('div', { className: 'note' }); note.setAttribute('role', 'status');
@@ -40,16 +41,13 @@ bottom.append(note, bottomBar);
 const showBars = () => { for (const [bar, host] of [[topBar, top_.host]]) host.hidden = !bar.childNodes.length; bottomBar.hidden = !bottomBar.childNodes.length; bottomBar.style.display = bottomBar.hidden ? 'none' : ''; };
 
 // ---------- light and dark ----------
-// The program's styles ask for the visitor's system setting; the window follows the docs page instead.
-let sheets = [];
+// The window follows the docs page. How the program looks is decided in styles.js, as in the playground.
+const base = document.getElementById('theme-css'), own = document.head.appendChild(el('style'));
+const looks = { themeCss: base.textContent };
 function setTheme(dark) {
   document.documentElement.classList.toggle('demo-dark', dark);
-  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-  for (const { node, css } of sheets) node.textContent = css.replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/g, (_, k) => ((k === 'dark') === dark ? '(min-width: 0px)' : '(max-width: 0px)'));
+  [base.textContent, own.textContent] = programStyles(looks, dark);
 }
-const addSheet = (css, node = document.head.appendChild(el('style'))) => sheets.push({ node, css });
-const theme = document.getElementById('theme-css');
-addSheet(theme.textContent, theme); // stays in its place, before frame.css
 
 // ---------- height ----------
 let last = 0;
@@ -130,8 +128,7 @@ async function showTests({ server, client }) {
 }
 
 async function start({ demo, app, tests, themes, css, dark }) {
-  if (themes) addSheet(themes);
-  if (css) addSheet(css);
+  Object.assign(looks, { themes, css });
   setTheme(dark);
   const testHost = document.getElementById('tests'), testRoot = shadow('tests');
   testRoot.append(el('section', {}, testList));

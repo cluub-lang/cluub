@@ -8,7 +8,7 @@ import { planPage, pagesOf, DOCS } from './plan.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME = path.resolve(HERE, '../../../runtime');
-const MARKER = /^<!--\s*(demo-setup|demo|no-demo)\b/;
+const MARKER = /^<!--\s*(demo-setup|demo-css|demo|no-demo)(?![\w-])/;
 
 // Plans are kept until the page changes.
 const kept = new Map();
@@ -28,7 +28,7 @@ export function demoMarkdown(md) {
     let n = 0, marked = false;
     state.tokens = state.tokens.filter((t) => {
       const marker = t.type === 'html_block' && t.content.trim().match(MARKER);
-      if (marker) { marked ||= marker[1] !== 'demo-setup'; return false; }
+      if (marker) { marked ||= !/^demo-(setup|css)$/.test(marker[1]); return false; }
       if (t.type === 'fence') { if (marked || /^cluub\b/.test(t.info.trim())) t.meta = { ...t.meta, demo: { page, n: n++ } }; marked = false; }
       return true;
     });
