@@ -4,6 +4,8 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.15] - 2026-12-28
+
 Update soon: this release closes a way into apps that use `oauth saml`, several ways for a visitor to stop the server, and cases where stores lost changes or upgraded items twice.
 
 ### Security
