@@ -1,0 +1,13 @@
+service RowService
+  about "The rows of the comparison"
+  uses Rows
+
+  action top(group: text) -> list of Row
+    return Rows.list(where: r => r.group is group, sortBy: r => r.score, descending: true, take: 20)
+
+  action fill()
+    Rows.clear()
+    let i = 0
+    while i < 5000
+      Rows.add(Row(label: "row {i}", group: "g{i % 10}", score: (i * 7919) % 10007))
+      i = i + 1

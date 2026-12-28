@@ -1,0 +1,29 @@
+# The three programs of run.mjs in Cluub: the same loops as in programs.go, .rs, .js and .py.
+service Programs
+  action primes(max: number) -> number
+    let count = 0
+    let i = 2
+    while i < max
+      let d = 2
+      let prime = yes
+      while d * d <= i and prime
+        if i % d is 0
+          prime = no
+        d = d + 1
+      if prime
+        count = count + 1
+      i = i + 1
+    return count
+
+  action fib(n: number) -> number
+    if n < 2
+      return n
+    return fib(n - 1) + fib(n - 2)
+
+  action lists(n: number) -> number
+    let out = []
+    let i = 0
+    while i < n
+      out.add({n: i, g: "g{i % 10}"})
+      i = i + 1
+    return out.where(x => x.g is "g3").map(x => x.n * 2).count

@@ -1,0 +1,12 @@
+api RowApi at "/api"
+  about "The routes of server.go and server.rs"
+  uses RowService
+
+  get hello at "/hello"
+    return {message: "hello"}
+
+  get top at "/top" with group: text
+    return RowService.top(group)
+
+  post fill at "/fill"
+    RowService.fill()

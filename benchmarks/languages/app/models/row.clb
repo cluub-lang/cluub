@@ -1,0 +1,4 @@
+model Row
+  label: text
+  group: text
+  score: number
