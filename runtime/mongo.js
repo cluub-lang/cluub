@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, fieldKind, listCount, listInApp, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, ODD_CASE, fieldKind, listCount, listInApp, requestContext } from './core.js';
 import { PgPool, scramProof, connectLimit, inTime, open } from './postgres.js';
 import { msg as messages } from './messages.js';
 
@@ -146,6 +146,22 @@ export class MongoClient {
     return r;
   }
   query(cmd) { return this.run(() => this.send(cmd)); }
+  // The one lock of a database for servers that start (see PgPool.alone): a document that says whose turn it is. It runs
+  // out 30 seconds after the last word of its server, so one that was stopped half-way holds nobody up.
+  static async lock(url) {
+    const c = new MongoClient(url), me = crypto.randomUUID(), _id = 'cluub setup';
+    const free = { $or: [{ $lt: ['$until', '$$NOW'] }, { $eq: ['$by', me] }] }; // no `until` counts as long ago
+    const take = async () => (await c.query({ findAndModify: '_cluub_locks', query: { _id }, upsert: true, new: true,
+      update: [{ $set: { by: { $cond: [free, me, '$by'] }, until: { $cond: [free, { $add: ['$$NOW', 30000] }, '$until'] } } }] })
+      .catch((e) => { if (e.code === 11000) return null; throw e; }))?.value?.by === me; // 11000: another one made it just now
+    try { while (!await take()) await new Promise((r) => setTimeout(r, 50 + Math.random() * 50)); } catch (e) { await c.close(); throw e; }
+    const again = setInterval(() => { take().catch(() => {}); }, 10000);
+    return async () => {
+      clearInterval(again);
+      await c.query({ delete: '_cluub_locks', deletes: [{ q: { _id, by: me }, limit: 1 }] }).catch(() => {});
+      await c.close();
+    };
+  }
   // mongodb+srv://: the hosts are the SRV records of _mongodb._tcp.<name>, and a TXT record may add
   // authSource and replicaSet (the only options it may set, as in the MongoDB spec).
   async resolveSrv() {
@@ -243,7 +259,7 @@ export function mongoWhere(q, M) {
     }
     const ops = { '<': '$lt', '>': '$gt', '<=': '$lte', '>=': '$gte' };
     if (ops[q.op]) return kind === 'number' && fits('number', v) ? { filter: { $or: [{ [p]: { [ops[q.op]]: v } }, { [p]: null }] }, exact: false } : ANY;
-    if (q.op === 'has') return kind === 'text' && typeof v === 'string' ? { filter: { [p]: { $regex: v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }, exact: false } : ANY;
+    if (q.op === 'has') return kind === 'text' && typeof v === 'string' && !/[\u0130\u0307\u212a]/.test(v) ? { filter: { [p]: { $regex: [v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ...ODD_CASE].join('|'), $options: 'i' } }, exact: false } : ANY;
     if (q.op === 'oneOf') {
       if (!Array.isArray(v) || v.some((x) => x === null || x === undefined)) return ANY;
       const ok = v.filter((x) => fits(kind, x));
@@ -272,9 +288,10 @@ export class MongoStore extends MemoryStore {
     this.db = mongoPool(String(url));
     this.c = name;
     this.spec = spec;
-    this.ready = this.setup(upgrades);
+    this.ready = this.db.alone(() => this.setup(upgrades));
     this.ready.catch(() => {});
   }
+  setupAlone(fn) { return this.db.alone(fn); }
   // Inside a `transaction` block every command of this database runs on one connection, in one
   // MongoDB session and transaction (MongoDB needs a replica set or a sharded cluster for that).
   async cmd(c) {
@@ -331,11 +348,11 @@ export class MongoStore extends MemoryStore {
     const target = latestVersion(upgrades);
     // Made here, not by the first insert: transactions can't create a collection at the same moment.
     await this.db.query({ create: this.c }).catch((e) => { if (e.code !== 48) throw e; }); // 48: it already exists
-    await this.makeIndexes();
     const v = (await this.db.query({ find: '_cluub_versions', filter: { _id: this.name }, limit: 1 })).cursor.firstBatch[0];
     const from = Number(v?.version || 0);
     if (from > target) throw new Error(`Collection ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from !== target) await this.upgrade(upgrades, from, target);
+    await this.makeIndexes(); // after the upgrade, which may be what makes the items fit them
     await this.fillMissing();
   }
   // Items saved before a field was added get its default (or empty value) written in, as the app reads them.
@@ -414,7 +431,7 @@ export class MongoStore extends MemoryStore {
     const seq = (await this.plain({ findAndModify: '_cluub_counters', query: { _id: this.name }, update: { $inc: { seq: 1 } }, upsert: true, new: true })).value.seq;
     for (let attempt = 0; ; attempt++) {
       if (auto) {
-        const top = (await this.plain({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,18}$' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
+        const top = (await this.plain({ aggregate: this.c, pipeline: [{ $match: { _id: { $regex: '^[0-9]{1,15}\\z' } } }, { $group: { _id: null, n: { $max: { $toLong: '$_id' } } } }], cursor: {} })).cursor.firstBatch[0];
         // One more than both the id counter and the highest number saved (ids given by hand count too),
         // reserved atomically: a removed item's id is never given again, and two adds never get the same one.
         m.id = String((await this.plain({ findAndModify: '_cluub_counters', query: { _id: `${this.name}#id` },
@@ -433,7 +450,7 @@ export class MongoStore extends MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    try { await this.cmd({ update: this.c, updates: [{ q: { _id: m.id }, u: { $set: { data: m.toJSON() } } }] }); }
+    try { await this.cmd({ update: this.c, updates: [{ q: { _id: m.id }, u: { $set: { _id: m.id, ...Object.fromEntries(Object.entries(changedFields(m, patch)).map(([f, v]) => [path(f), v])) } } }] }); }
     catch (e) { if (e.code === 11000) throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
     this.changed?.();
     return new this.M(m.toJSON());

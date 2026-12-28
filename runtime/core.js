@@ -174,6 +174,7 @@ export const tooMany = (what, wait) => new CluubRuntimeError(`${what}. Try again
 export const newFileId = () => b64u(crypto.getRandomValues(new Uint8Array(24)));
 // Half of an emoji (a cut at 200 can leave one) can't be put in an address or a header, so it is dropped.
 export const wholeLetters = (s) => String(s).replace(/[\ud800-\udfff]/gu, '');
+const pathValue = (v) => { try { return decodeURIComponent(v); } catch { throw new CluubRuntimeError('The request address is not valid.', 400, { code: 'bad_url' }); } };
 export const cleanFileName = (n) => wholeLetters(String(n || 'file').replace(/[\u0000-\u001f\u007f/\\]/g, '').replace(/^\.+/, '').slice(0, 200)) || 'file';
 export const cleanFileType = (t) => (/^[\w.+-]+\/[\w.+-]+$/.test(String(t || '')) ? String(t).toLowerCase() : 'application/octet-stream');
 export function parseSize(v, fallback) {
@@ -247,6 +248,9 @@ export function fieldKind(M, name) {
   return TEXTY.includes(t) ? 'text' : t === 'number' ? 'number' : t === 'bool' ? 'bool' : null;
 }
 const fits = (kind, v) => (kind === 'text' ? typeof v === 'string' : kind === 'number' ? typeof v === 'number' && Number.isFinite(v) : typeof v === 'boolean');
+// Two letters outside English become (or start with) an English one in lower case: İ and the Kelvin sign. Databases
+// differ there, so `has` keeps texts with them for the condition itself to decide.
+export const ODD_CASE = ['\u0130', '\u212a'];
 // dialect: { col(field, kind) -> sql, param(value, kind) -> placeholder, yes, no }
 export function sqlWhere(q, M, d) { return sqlWhereParts(q, M, d).sql; }
 // { sql, exact }: exact when SQL gives the same rows as the condition itself.
@@ -635,7 +639,6 @@ export function etagOf(text) {
 // PostgreSQL transactions use their own connection instead (see postgres.js).
 class Gate {
   constructor() { this.held = null; }
-  async wait() { while (this.held) await this.held.done; }
   async take() {
     // Check and claim with no `await` in between, or every waiter gets in at once.
     while (this.held) await this.held.done;
@@ -646,20 +649,30 @@ class Gate {
 }
 export const localGate = new Gate();
 export class Transaction {
-  constructor() { this.parts = new Map(); this.after = new Set(); this.jobs = []; this.touched = new Set(); }
+  constructor() { this.parts = new Map(); this.opening = new Map(); this.after = new Set(); this.jobs = []; this.touched = new Set(); }
   // One part per resource (the local lock, a SQLite file, a PostgreSQL connection), begun on first use.
-  async part(key, begin) {
-    if (!this.parts.has(key)) this.parts.set(key, await begin());
-    return this.parts.get(key);
+  // Calls made at the same time share it.
+  part(key, begin) {
+    if (!this.opening.has(key)) {
+      const p = begin().then((x) => { this.parts.set(key, x); return x; });
+      this.opening.set(key, p);
+      p.catch(() => this.opening.delete(key));
+    }
+    return this.opening.get(key);
   }
   // The local part: the lock, plus a copy of each in-process store before its first change.
   local() {
     return this.part('local', async () => {
       const release = await localGate.take();
       const saved = new Map();
+      // Files are written at the end, so a crash half-way leaves them as they were.
       return {
         release, saved,
-        rollback: async () => { for (const [store, s] of saved) { store.items = s.items; store.next = s.next; await store.persist(); } },
+        commit: async () => { for (const [store, s] of saved) { s.written = true; store.persist(); } },
+        rollback: async () => {
+          for (const [store, s] of saved) { store.items = s.items; store.next = s.next; }
+          for (const [store, s] of saved) if (s.written) store.persist();
+        },
       };
     });
   }
@@ -678,7 +691,8 @@ export function guardStore(raw, spec) {
   const on = () => { const ctx = requestContext(); return !!ctx && !ctx.system; };
   const can = (op, item) => { const f = allow[op]; if (f === true) return true; if (!f) return false; try { return f(item) === true; } catch { return false; } };
   const deny = (op) => new Fail(`You don't have permission to ${op === 'add' ? 'add to' : op} ${raw.name}.`, 403);
-  const both = (a, b) => (a && b ? { and: [a, b] } : a || b);
+  // A condition the compiler has no query for (q is missing) counts as a part no database can work out by itself.
+  const both = (q) => (rq ? { and: [rq, q || null] } : q);
   const readable = (x) => can('read', x);
   const visible = async (id) => { const x = await raw.find(id); return x && readable(x) ? x : null; };
   const w = Object.create(raw);
@@ -691,9 +705,9 @@ export function guardStore(raw, spec) {
       if (!x) throw new NotFound(msg.notFound(raw.label(), id));
       return x;
     },
-    where: (fn, q) => (on() ? raw.where((x) => readable(x) && fn(x), both(rq, q)) : raw.where(fn, q)),
+    where: (fn, q) => (on() ? raw.where((x) => readable(x) && fn(x), both(q)) : raw.where(fn, q)),
     // The read rule is checked again on what comes back, whatever the database answered.
-    list: async (o = {}) => (on() ? (await raw.list({ ...o, where: o.where ? (x) => readable(x) && o.where(x) : readable, query: both(rq, o.query) })).filter(readable) : raw.list(o)),
+    list: async (o = {}) => (on() ? (await raw.list({ ...o, where: o.where ? (x) => readable(x) && o.where(x) : readable, query: o.where ? both(o.query) : rq })).filter(readable) : raw.list(o)),
     count: async () => (on() ? (await raw.where(readable, rq)).length : raw.count()),
     async add(item) {
       if (on() && !can('add', item instanceof raw.M ? item : new raw.M(item instanceof Model ? item.toJSON() : item))) throw deny('add');
@@ -727,6 +741,13 @@ const PLAIN = new Set(['string', 'number', 'boolean', 'undefined']);
 // store's own rows; any other one gets copies, which it may change or keep.
 const complete = (q) => !!q && (q.op ? true : q.not ? complete(q.not) : (q.and || q.or || [null]).every(complete));
 
+// Automatic ids go on from the highest number given by hand, up to 15 digits: a larger one (a request may bring its
+// own id) would leave no numbers after it.
+const idNumber = (id) => (/^\d{1,15}$/.test(id) ? Number(id) : 0);
+// The fields a change names, as the model stored them: only those are written, so changes to other fields of the
+// same item at the same moment stay.
+export const changedFields = (m, patch) => { const row = m.toJSON(); return Object.fromEntries(Object.keys(patch).filter((k) => k !== 'id').map((k) => [k, row[k] ?? null])); };
+
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Rows(); this.next = 1; }
   copy(item) {
@@ -735,51 +756,63 @@ export class MemoryStore {
     return new this.M(row);
   }
   label() { return this.M.def.name; }
-  // Waits while another request's transaction holds the store, or joins this request's transaction.
-  async enter(write = false) {
+  // Runs fn (which must not wait for anything) on the store: in this request's transaction, or while no other
+  // request's transaction holds it. As nothing can come in between, what fn reads is still true when it writes.
+  async alone(fn, write = false) {
     const tx = requestContext()?.tx;
-    if (!tx) return localGate.wait();
-    const part = await tx.local();
-    if (write && this.items && !part.saved.has(this)) part.saved.set(this, { items: new Rows(this.items), next: this.next });
+    if (tx) await this.join(tx, write); else while (localGate.held) await localGate.held.done;
+    return fn();
   }
-  async all() { await this.enter(); return [...this.items.values()].map((x) => this.copy(x)); }
-  async find(id) { await this.enter(); const x = this.items.get(String(id)); return x ? this.copy(x) : null; }
-  async get(id) { await this.enter(); const x = this.items.get(String(id)); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return this.copy(x); }
+  async join(tx, write) {
+    const part = await tx.local();
+    if (write && !part.saved.has(this)) part.saved.set(this, { items: new Rows(this.items), next: this.next });
+  }
+  // A change, then saved. When saving fails, the store is as it was.
+  change(fn) {
+    return this.alone(() => {
+      const tx = requestContext()?.tx, was = !tx && this.keeps ? { items: new Rows(this.items), next: this.next } : null;
+      const out = fn();
+      try { if (!tx) this.persist(); } catch (e) { if (was) { this.items = was.items; this.next = was.next; } throw e; }
+      this.changed?.();
+      return out;
+    }, true);
+  }
+  now(id) { const x = this.items.get(String(id)); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return x; }
+  all() { return this.alone(() => [...this.items.values()].map((x) => this.copy(x))); }
+  find(id) { return this.alone(() => { const x = this.items.get(String(id)); return x ? this.copy(x) : null; }); }
+  get(id) { return this.alone(() => this.copy(this.now(id))); }
   async add(item) {
-    await this.enter(true);
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
-    if (m.id === undefined || m.id === '') m.id = String(this.next);
-    if (this.items.has(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
-    await this.checkUnique(m);
-    this.next = Math.max(this.next, (Number(m.id) || 0)) + 1;
-    this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
-    await this.persist();
-    this.changed?.();
-    return this.copy(m);
+    return this.change(() => {
+      const auto = m.id === undefined || m.id === '';
+      if (auto) { while (this.items.has(String(this.next))) this.next++; m.id = String(this.next); }
+      if (this.items.has(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
+      this.checkUniqueNow(m);
+      this.next = auto ? this.next + 1 : Math.max(this.next, idNumber(m.id) + 1);
+      this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
+      return this.copy(m);
+    });
   }
   async update(id, changes) {
-    await this.enter(true);
-    const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
-    const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
-    await this.checkUnique(m, m.id);
-    this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
-    await this.persist();
-    this.changed?.();
-    return this.copy(m);
+    return this.change(() => {
+      const current = this.now(id);
+      const m = new this.M({ ...this.copy(current).toJSON(), ...patch, id: current.id });
+      this.checkUniqueNow(m, m.id);
+      this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
+      return this.copy(m);
+    });
   }
-  async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); this.changed?.(); return true; }
+  remove(id) { return this.change(() => { this.now(id); this.items.delete(String(id)); return true; }); }
   async where(fn, query = null) {
     if (!complete(query)) return (await this.all()).filter(fn);
-    await this.enter();
-    return [...this.items.values()].filter(fn).map((x) => this.copy(x));
+    return this.alone(() => [...this.items.values()].filter(fn).map((x) => this.copy(x)));
   }
   // list(where:, sortBy:, descending:, skip:, take:): all named and optional.
   async list(o = {}) {
     listCount(o.skip, 'skip'); listCount(o.take, 'take');
     // Filtered and sorted by plain fields only: copy just the items of the page.
-    if ((!o.where || complete(o.query)) && (!o.sortBy || o.sortField) && this.items) {
-      await this.enter();
+    if ((!o.where || complete(o.query)) && (!o.sortBy || o.sortField)) return this.alone(() => {
       const kept = o.sortBy ? this.items.sorted(o.sortField, !!o.descending) : null;
       if (kept) {
         const out = [], take = o.take ?? Infinity;
@@ -789,7 +822,7 @@ export class MemoryStore {
       }
       const rows = [...this.items.values()];
       return listInApp(o.where ? rows.filter(o.where) : rows, o).map((x) => this.copy(x));
-    }
+    });
     return listInApp(o.where ? await this.where(o.where, o.query) : await this.all(), o);
   }
   // `unique on email`: a second item with the same (non-empty) value is refused.
@@ -799,11 +832,15 @@ export class MemoryStore {
       if (await this.taken(f, m[f], exceptId)) throw new Fail(`${this.label()} with this ${f} already exists`, 409);
     }
   }
-  async taken(f, v, exceptId) { for (const x of this.items.values()) if (x.id !== exceptId && __eq(x[f], v)) return true; return false; }
-  async count() { await this.enter(); return this.items.size; }
-  async clear() { await this.enter(true); this.items.clear(); this.next = 1; await this.persist(); this.changed?.(); }
-  load(list) { for (const x of list || []) { const m = new this.M(x); this.items.set(m.id, m); this.next = Math.max(this.next, (Number(m.id) || 0) + 1); } }
-  async persist() {}
+  // The same for stores in this process, whose `taken` answers at once.
+  checkUniqueNow(m, exceptId = null) {
+    for (const f of this.unique || []) if (uniqueValue(m[f]) && this.taken(f, m[f], exceptId)) throw new Fail(`${this.label()} with this ${f} already exists`, 409);
+  }
+  taken(f, v, exceptId) { for (const x of this.items.values()) if (x.id !== exceptId && __eq(x[f], v)) return true; return false; }
+  count() { return this.alone(() => this.items.size); }
+  clear() { return this.change(() => { this.items.clear(); this.next = 1; }); }
+  load(list) { for (const x of list || []) { const m = new this.M(x); this.items.set(m.id, m); this.next = Math.max(this.next, idNumber(m.id) + 1); } }
+  persist() {} // writes at once, or throws
 }
 
 // ---------- network layer ----------
@@ -1015,7 +1052,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
         const seq = R.live.seq, bus = R.live;
         const args = {};
         for (const p of r.params) {
-          let raw = p.from === 'path' ? decodeURIComponent(m.groups[p.name]) : p.from === 'query' ? url.searchParams.get(p.name) : body?.[p.name];
+          let raw = p.from === 'path' ? pathValue(m.groups[p.name]) : p.from === 'query' ? url.searchParams.get(p.name) : body?.[p.name];
           if (raw === undefined || raw === null || raw === '') {
             if (p.optional) { args[p.name] = p.default ? p.default() : null; continue; }
             throw new ValidationError(msg.missingParam(p.name), p.name);
@@ -1096,8 +1133,9 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
       if (!s.seed) continue;
       const store = get(name);
       await store.ready;
-      if ((await store.count()) > 0) continue;
-      for (const item of s.seed()) await store.add(item);
+      const fill = async () => { if (!(await store.count())) for (const item of s.seed()) await store.add(item); };
+      // Servers that start together: the first one fills the store, and the others find it full.
+      await (store.setupAlone ? store.setupAlone(fill) : fill());
     }
   }
 

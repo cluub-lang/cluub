@@ -2114,7 +2114,7 @@ test "npm functions"
       && /ORDER BY \(total IS NULL\), total, seq$/.test(res.listLoose.sql) && res.listLoose.slice && res.listLoose.filter && /whole number/.test(res.badTake)
       && res.sqlite === expected && res.sqliteIdx === SQLITE_IDX && /email already exists/.test(res.sqliteDup)
       && (!url || (res.pg === expected && /__status,.*__status_total,.*__u_email/.test(res.pgIdx) && /email already exists/.test(res.pgDup)))
-      && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup) && /__status,.*__status_total,.*__u_email/.test(res.mysqlIdx) && /__status/.test(res.mysqlPlan) && /email already exists/.test(res.mysqlRace)))
+      && (!process.env.CLUUB_TEST_MYSQL_URL || (res.mysql === expected && /email already exists/.test(res.mysqlDup) && /__status__255,.*__status_total__255,.*__u_email/.test(res.mysqlIdx) && /__status/.test(res.mysqlPlan) && /email already exists/.test(res.mysqlRace)))
       && (!process.env.CLUUB_TEST_MONGO_URL || (res.mongo === expected && /__status,.*__status_total,.*__u_email/.test(res.mongoIdx) && /email already exists/.test(res.mongoDup)));
     const engines = [url && 'PostgreSQL', process.env.CLUUB_TEST_MYSQL_URL && 'MySQL', process.env.CLUUB_TEST_MONGO_URL && 'MongoDB'].filter(Boolean);
     good ? ok(`database where: same answers in memory, SQLite${engines.map((e) => `, ${e}`).join('')}; indexes and unique`) : bad('database where: same answers in memory, SQLite and PostgreSQL; indexes and unique', JSON.stringify(res));

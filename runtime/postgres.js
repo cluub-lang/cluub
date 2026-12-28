@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, sqlWhere, ODD_CASE, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -55,6 +55,17 @@ export async function open(client, asked) {
   try { await client.connect(); client.down = null; }
   catch (e) { client.drop(); if (e.late) client.down = { at: performance.now(), error: e }; throw e; }
 }
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// Errors of a database that aren't the program's fault, in the app's words.
+export const conflict = () => new Fail('Another change to the same data happened at the same moment. Try again.', 409);
+export const unstorable = (db) => new Fail(`A text holds a character that ${db} can't store.`, 400);
+const known = (e) => (['40P01', '40001'].includes(e?.code) ? conflict()
+  : ['22021', '22P05'].includes(e?.code) || (e?.code === '22P02' && /json|unicode/i.test(e.message)) ? unstorable('PostgreSQL') : e);
+// What later calls and the end of a `transaction` block get when a database gave the transaction up after an error
+// (which the program may have caught).
+export const givenUp = (e) => (e instanceof Fail ? e : [23505, '23505', 1213].includes(e.code) ? conflict()
+  : Object.assign(new Error(`A store call in this transaction failed, so none of it can be saved: ${e.message}`), { cause: e }));
 
 // One connection; queries run one after another. Connects (and reconnects after a failure) on demand.
 export class PgClient {
@@ -275,6 +286,22 @@ export class PgClient {
     sock.write(Buffer.concat(parts));
   }
   send(sql, params = []) { this.write(sql, encode(params)); return this.collect(); }
+  // The one lock of a database for servers that start (see PgPool.alone), on a connection of its own. Asked for again and
+  // again instead of waiting in the database: a waiting query would hold up indexes the other server builds.
+  static async lock(url) {
+    const c = new PgClient(url);
+    // As plain text: a query with its parts sent apart keeps its snapshot to the end of the transaction, and
+    // CREATE INDEX CONCURRENTLY waits for everyone's snapshots.
+    const ask = (sql) => c.run(() => { c.sock.write(msg('Q', cstr(sql))); return c.collect(); });
+    try {
+      for (;;) {
+        await ask('BEGIN');
+        if ((await ask('SELECT pg_try_advisory_xact_lock(7224912002) AS got')).rows[0]?.got === 't') return () => ask('COMMIT').catch(() => {}).then(() => c.close());
+        await ask('ROLLBACK');
+        await pause(50 + Math.random() * 50);
+      }
+    } catch (e) { await c.close(); throw e; }
+  }
   // Several statements in one transaction; rolls back if any fails.
   transaction(fn) {
     return this.run(async () => {
@@ -329,6 +356,19 @@ export class PgPool {
     }
   }
   release(c) { c.held = false; this.wake(); }
+  // Runs fn while no other server process sets up its stores in this database: tables, indexes, upgrades and seeds are
+  // made once, however many start together. The stores of this process share the turn. first: runs once per turn.
+  async alone(fn, first = null) {
+    this.inside = (this.inside || 0) + 1;
+    this.turn ||= (async () => {
+      const unlock = await this.Client.lock(this.url);
+      try { await first?.(); } catch (e) { await unlock(); throw e; }
+      return unlock;
+    })();
+    const { turn } = this;
+    try { await turn; return await fn(); }
+    finally { if (!--this.inside) { this.turn = null; await turn.then((unlock) => unlock(), () => {}); } }
+  }
   // For upgrades at startup: BEGIN ... COMMIT on one connection.
   async transaction(fn) { const c = await this.acquire(); try { return await c.transaction(fn); } finally { this.release(c); } }
   close() { return Promise.all(this.conns.map((c) => c.close().catch(() => {}))); }
@@ -352,19 +392,21 @@ export class PgStore extends MemoryStore {
     this.db = pgClient(String(url));
     this.t = `"${name.replace(/"/g, '')}"`;
     this.spec = spec;
-    this.ready = this.setup(upgrades);
+    this.ready = this.db.alone(() => this.setup(upgrades), async () => {
+      await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+      // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
+      await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store TEXT PRIMARY KEY, n BIGINT NOT NULL)');
+    });
     this.ready.catch(() => {}); // reported by startServer, or by the first call
   }
+  setupAlone(fn) { return this.db.alone(fn); }
   async setup(upgrades) {
     const t = this.t, target = latestVersion(upgrades);
     await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data JSONB NOT NULL, seq BIGSERIAL)`);
-    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
-    // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
-    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store TEXT PRIMARY KEY, n BIGINT NOT NULL)');
-    await this.makeIndexes();
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = $1', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from !== target) await this.upgrade(upgrades, from, target);
+    await this.makeIndexes(); // after the upgrade, which may be what makes the rows fit them
     await this.fillMissing();
   }
   // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
@@ -405,7 +447,7 @@ export class PgStore extends MemoryStore {
   }
   col(f, kind) { return f === 'id' ? 'id' : kind === 'number' ? `(data->>'${f}')::numeric` : kind === 'bool' ? `(data->>'${f}')::boolean` : `(data->>'${f}')`; }
   dialect(params) {
-    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(strpos(lower(${c}), lower(${p})) > 0, FALSE)`,
+    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `(COALESCE(strpos(lower(${c}), lower(${p})) > 0, FALSE)${ODD_CASE.map((x) => ` OR strpos(${c}, '${x}') > 0`).join('')})`,
       param: (v, kind) => { params.push(String(v)); return `$${params.length}::${kind === 'number' ? 'numeric' : kind === 'bool' ? 'boolean' : 'text'}`; },
       asciiLower: true }; // lower() folds only ASCII letters in a database with LC_CTYPE C
   }
@@ -435,12 +477,18 @@ export class PgStore extends MemoryStore {
   async q(sql, params) {
     await this.ready;
     const tx = requestContext()?.tx;
-    if (!tx) return this.db.query(sql, params);
+    if (!tx) return this.db.query(sql, params).catch((e) => { throw known(e); });
     const part = await tx.part(`pg:${this.db.url}`, async () => {
       const c = await this.db.acquire();
       try { await c.query('BEGIN'); } catch (e) { this.db.release(c); throw e; }
       // A new connection would know nothing of this transaction: once it is lost, all of it has failed.
-      const sock = c.sock, query = async (...a) => { if (!c.sock || c.sock !== sock) throw new Error('The PostgreSQL connection closed during a transaction.'); return c.query(...a); };
+      const sock = c.sock;
+      let failed = null; // after any error PostgreSQL undoes the transaction, and says so only in the answer to COMMIT
+      const query = async (...a) => {
+        if (!c.sock || c.sock !== sock) throw new Error('The PostgreSQL connection closed during a transaction.');
+        if (failed) throw failed;
+        try { return await c.query(...a); } catch (e) { const why = known(e); failed ||= givenUp(why); throw why; }
+      };
       return { query, commit: () => query('COMMIT'), rollback: async () => { if (c.sock && c.sock === sock) await c.query('ROLLBACK'); }, release: () => this.db.release(c) };
     });
     return part.query(sql, params);
@@ -450,7 +498,8 @@ export class PgStore extends MemoryStore {
     catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
   }
   async all() { return (await this.q(`SELECT data FROM ${this.t} ORDER BY seq`)).rows.map((r) => this.row(r)); }
-  async find(id) { const r = (await this.q(`SELECT data FROM ${this.t} WHERE id = $1`, [String(id)])).rows[0]; return r ? this.row(r) : null; }
+  // In a transaction, an item it reads by id stays as it is until the end: others who want it wait.
+  async find(id) { const r = (await this.q(`SELECT data FROM ${this.t} WHERE id = $1${requestContext()?.tx ? ' FOR UPDATE' : ''}`, [String(id)])).rows[0]; return r ? this.row(r) : null; }
   async get(id) { const x = await this.find(id); if (!x) throw new NotFound(messages.notFound(this.label(), id)); return x; }
   async add(item) {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
@@ -461,7 +510,7 @@ export class PgStore extends MemoryStore {
     // id given by hand at the same moment take it, the next number is tried.
     for (let attempt = 0; ; attempt++) {
       if (auto) {
-        const top = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,18}$'`)).rows[0].n;
+        const top = (await this.q(`SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) AS n FROM ${this.t} WHERE id ~ '^[0-9]{1,15}$'`)).rows[0].n;
         m.id = String((await this.q('INSERT INTO _cluub_counters (store, n) VALUES ($1, $2::bigint + 1) ON CONFLICT (store) DO UPDATE SET n = GREATEST(_cluub_counters.n + 1, EXCLUDED.n) RETURNING n', [this.name, String(top)])).rows[0].n);
       }
       let r;
@@ -476,10 +525,12 @@ export class PgStore extends MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    try { await this.q(`UPDATE ${this.t} SET data = $1 WHERE id = $2`, [JSON.stringify(m), m.id]); }
+    let saved;
+    try { saved = (await this.q(`UPDATE ${this.t} SET data = data || $1::jsonb WHERE id = $2 RETURNING data`, [JSON.stringify(changedFields(m, patch)), m.id])).rows[0]; }
     catch (e) { if (e.code === '23505') throw new Fail(`${this.label()} with the same ${(this.spec.unique || []).join(' or ')} already exists`, 409); throw e; }
+    if (!saved) throw new NotFound(messages.notFound(this.label(), id)); // removed at the same moment
     this.changed?.();
-    return new this.M(m.toJSON());
+    return this.row(saved);
   }
   async remove(id) { await this.get(id); await this.q(`DELETE FROM ${this.t} WHERE id = $1`, [String(id)]); this.changed?.(); return true; }
   async count() { return Number((await this.q(`SELECT COUNT(*) AS n FROM ${this.t}`)).rows[0].n); }

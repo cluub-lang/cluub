@@ -4,8 +4,8 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
-import { PgPool, connectLimit, inTime, open } from './postgres.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, ODD_CASE, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { PgPool, connectLimit, inTime, open, conflict, unstorable } from './postgres.js';
 import { msg as messages } from './messages.js';
 
 export class MyError extends Error {
@@ -266,6 +266,14 @@ export class MyClient {
   }
   send(sql, params = []) { return params.length ? this.prepared(sql, params) : this.text(sql); }
   query(sql, params = []) { return this.run(() => this.send(sql, params)); }
+  // The one lock of a database for servers that start (see PgPool.alone), on a connection of its own.
+  static async lock(url) {
+    const c = new MyClient(url), name = `cluub:${crypto.createHash('sha1').update(c.opts.database).digest('hex')}`; // names are shared by all databases of the server
+    try {
+      while (Number((await c.query('SELECT GET_LOCK(?, 5) AS got', [name])).rows[0]?.got) !== 1);
+      return () => c.query('SELECT RELEASE_LOCK(?) AS gone', [name]).catch(() => {}).then(() => c.close());
+    } catch (e) { await c.close(); throw e; }
+  }
   transaction(fn) {
     return this.run(async () => {
       await this.text('START TRANSACTION');
@@ -274,6 +282,10 @@ export class MyClient {
     });
   }
 }
+
+// Errors that aren't the program's fault, in the app's words.
+const known = (e) => ([1213, 1205].includes(e?.code) ? conflict() : [3140, 3141].includes(e?.code) ? unstorable('MySQL')
+  : e?.code === 1406 && /'id'/.test(e.message) ? new Fail('An id can have at most 191 characters.', 400) : e);
 
 // ---------- the store ----------
 // One table per store (id, data as JSON, seq for insertion order) and upgrade versions in _cluub_versions.
@@ -292,15 +304,17 @@ export class MyStore extends MemoryStore {
     this.db = myPool(String(url));
     this.t = `\`${name.replace(/`/g, '')}\``;
     this.spec = spec;
-    this.ready = this.setup(upgrades);
+    this.ready = this.db.alone(() => this.setup(upgrades), async () => {
+      await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store VARCHAR(191) NOT NULL PRIMARY KEY, version INT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
+      // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
+      await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store VARCHAR(191) NOT NULL PRIMARY KEY, n BIGINT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
+    });
     this.ready.catch(() => {});
   }
+  setupAlone(fn) { return this.db.alone(fn); }
   async setup(upgrades) {
     const t = this.t, target = latestVersion(upgrades);
     await this.db.query(`CREATE TABLE IF NOT EXISTS ${t} (id VARCHAR(191) NOT NULL PRIMARY KEY, data JSON NOT NULL, seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin`);
-    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_versions (store VARCHAR(191) NOT NULL PRIMARY KEY, version INT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
-    // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
-    await this.db.query('CREATE TABLE IF NOT EXISTS _cluub_counters (store VARCHAR(191) NOT NULL PRIMARY KEY, n BIGINT NOT NULL) DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_bin');
     const from = Number((await this.db.query('SELECT version FROM _cluub_versions WHERE store = ?', [this.name])).rows[0]?.version || 0);
     if (from > target) throw new Error(`Table ${this.name} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from !== target) await this.upgrade(upgrades, from, target);
@@ -340,15 +354,19 @@ export class MyStore extends MemoryStore {
   }
   // What an `index on` indexes: MySQL can't index long text, so text fields keep their first 255 characters.
   // A query on an indexed field adds `key = value` (see narrow), which uses the index; the full comparison still decides.
-  key(f, kind) { return kind === 'number' ? this.col(f, kind) : kind === 'bool' ? `CAST(${this.raw(f)} AS CHAR(5))` : `CAST(${this.raw(f)} AS CHAR(255) CHARSET utf8mb4)`; }
+  key(f, kind) { return kind === 'number' ? this.col(f, kind) : kind === 'bool' ? `CAST(${this.raw(f)} AS CHAR(5))` : `CAST(LEFT(${this.raw(f)}, 255) AS CHAR(255) CHARSET utf8mb4)`; }
   // Functional indexes (MySQL 8.0.13+). `unique on` hashes the whole value, so long texts are compared exactly;
   // empty text and nothing may repeat, as in the other databases.
   async makeIndexes() {
+    const named = (name) => (name.length > 64 ? `${name.slice(0, 51)}_${crypto.createHash('sha1').update(name).digest('hex').slice(0, 12)}` : name);
+    const exists = async (name) => (await this.db.query('SELECT 1 AS x FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1', [this.name, name])).rows.length > 0;
     const ix = async (fields, unique) => {
-      let name = `${this.name}__${unique ? 'u_' : ''}${fields.join('_')}`;
-      if (name.length > 64) name = `${name.slice(0, 51)}_${crypto.createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
-      const exists = (await this.db.query('SELECT 1 AS x FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1', [this.name, name])).rows.length;
-      if (exists) return;
+      const plain = `${this.name}__${unique ? 'u_' : ''}${fields.join('_')}`;
+      // Indexes on text made before 0.1.0-beta.15 refused texts over 255 characters: they get another name now, and go.
+      const text = !unique && fields.some((f) => !['number', 'bool'].includes(fieldKind(this.M, f)));
+      const name = named(text ? `${plain}__255` : plain);
+      if (text && await exists(named(plain))) await this.db.query(`DROP INDEX \`${named(plain).replace(/`/g, '')}\` ON ${this.t}`).catch((e) => { if (e.code !== 1091) throw e; }); // 1091: already gone
+      if (await exists(name)) return;
       const cols = unique ? `(SHA2(NULLIF(${this.raw(fields[0])}, ''), 256))` : fields.map((f) => `(${this.key(f, fieldKind(this.M, f))})`).join(', ');
       try { await this.db.query(`CREATE ${unique ? 'UNIQUE ' : ''}INDEX \`${name.replace(/`/g, '')}\` ON ${this.t} (${cols})`); }
       catch (e) {
@@ -362,7 +380,7 @@ export class MyStore extends MemoryStore {
   }
   dialect(params) {
     const param = (v, kind) => { params.push(kind === 'number' ? Number(v) : kind === 'bool' ? !!v : String(v)); return '?'; };
-    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `COALESCE(LOCATE(LOWER(${p}), LOWER(${c})) > 0, FALSE)`, param,
+    return { yes: 'TRUE', no: 'FALSE', col: (f, kind) => this.col(f, kind), has: (c, p) => `(COALESCE(LOCATE(LOWER(${p}), LOWER(${c})) > 0, FALSE)${ODD_CASE.map((x) => ` OR LOCATE('${x}', ${c}) > 0`).join('')})`, param, asciiLower: true,
       // `field is value` on the first field of an `index on`: a plain comparison MySQL can look up in the index.
       narrow: (f, kind, v) => (this.indexed?.has(f) && f !== 'id' && kind !== 'bool'
         ? `${this.key(f, kind)} = ${kind === 'number' ? param(v, kind) : `LEFT(${param(v, kind)}, 255)`}` : null) };
@@ -371,13 +389,19 @@ export class MyStore extends MemoryStore {
     if (!query) return super.where(fn);
     const params = [];
     const sql = sqlWhere(query, this.M, this.dialect(params));
-    return (await this.q(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY seq`, params)).rows.map((r) => this.row(r)).filter(fn);
+    return (await this.rows(`WHERE ${sql} ORDER BY seq`, params)).map((r) => this.row(r)).filter(fn);
+  }
+  // SELECT data. Items of a megabyte don't fit where MySQL sorts (1038): then it gets more room, for this query only.
+  async rows(rest, params = []) {
+    const read = async (hint) => (await this.q(`SELECT ${hint}data FROM ${this.t} ${rest}`, params)).rows;
+    try { return await read(''); }
+    catch (e) { if (e.code !== 1038) throw e; return read('/*+ SET_VAR(sort_buffer_size = 268435456) */ '); }
   }
   async list(o = {}) {
     const params = [];
     const d = { ...this.dialect(params), order: (c) => c, limit: (take, skip) => `LIMIT ${take === null ? '18446744073709551615' : take} OFFSET ${skip}` };
     const p = sqlList(o, this.M, d, 'seq');
-    const rows = (await this.q(`SELECT data FROM ${this.t} ${p.sql}`, params)).rows.map((r) => this.row(r));
+    const rows = (await this.rows(p.sql, params)).map((r) => this.row(r));
     return listInApp(p.filter ? rows.filter(o.where) : rows, o, p);
   }
   async taken(f, v, exceptId) {
@@ -389,12 +413,18 @@ export class MyStore extends MemoryStore {
   async q(sql, params) {
     await this.ready;
     const tx = requestContext()?.tx;
-    if (!tx) return this.db.query(sql, params);
+    if (!tx) return this.db.query(sql, params).catch((e) => { throw known(e); });
     const part = await tx.part(`mysql:${this.db.url}`, async () => {
       const c = await this.db.acquire();
       try { await c.query('START TRANSACTION'); } catch (e) { this.db.release(c); throw e; }
       // A new connection would know nothing of this transaction: once it is lost, all of it has failed.
-      const sock = c.sock, query = async (...a) => { if (!c.sock || c.sock !== sock) throw new Error('The MySQL connection closed during a transaction.'); return c.query(...a); };
+      const sock = c.sock;
+      let failed = null; // a deadlock ends the whole transaction; MySQL would save what comes after it by itself
+      const query = async (...a) => {
+        if (!c.sock || c.sock !== sock) throw new Error('The MySQL connection closed during a transaction.');
+        if (failed) throw failed;
+        try { return await c.query(...a); } catch (e) { const why = known(e); if (e.code === 1213) failed = why; throw why; }
+      };
       return { query, commit: () => query('COMMIT'), rollback: async () => { if (c.sock && c.sock === sock) await c.query('ROLLBACK'); }, release: () => this.db.release(c) };
     });
     return part.query(sql, params);
@@ -403,8 +433,9 @@ export class MyStore extends MemoryStore {
     try { return new this.M(typeof r.data === 'string' ? JSON.parse(r.data) : r.data); }
     catch (e) { throw new Error(`A ${this.label()} row in the ${this.name} table no longer fits the model: ${e.message}. If the model changed, add an \`upgrade\` block to the store, or fix the row.`); }
   }
-  async all() { return (await this.q(`SELECT data FROM ${this.t} ORDER BY seq`)).rows.map((r) => this.row(r)); }
-  async find(id) { const r = (await this.q(`SELECT data FROM ${this.t} WHERE id = ?`, [String(id)])).rows[0]; return r ? this.row(r) : null; }
+  async all() { return (await this.rows('ORDER BY seq')).map((r) => this.row(r)); }
+  // In a transaction, an item it reads by id stays as it is until the end: others who want it wait.
+  async find(id) { const r = (await this.q(`SELECT data FROM ${this.t} WHERE id = ?${requestContext()?.tx ? ' FOR UPDATE' : ''}`, [String(id)])).rows[0]; return r ? this.row(r) : null; }
   async get(id) { const x = await this.find(id); if (!x) throw new NotFound(messages.notFound(this.label(), id)); return x; }
   async add(item) {
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
@@ -414,7 +445,7 @@ export class MyStore extends MemoryStore {
     // hand count too), and the counter keeps it: a removed item's id is never given again.
     for (let attempt = 0; ; attempt++) {
       if (auto) {
-        const top = Number((await this.q(`SELECT COALESCE(MAX(CAST(id AS UNSIGNED)), 0) AS n FROM ${this.t} WHERE id REGEXP '^[0-9]{1,18}$'`)).rows[0].n);
+        const top = Number((await this.q(`SELECT COALESCE(MAX(CAST(id AS UNSIGNED)), 0) AS n FROM ${this.t} WHERE id REGEXP '^[0-9]{1,15}\\\\z'`)).rows[0].n);
         const r = await this.q('INSERT INTO _cluub_counters (store, n) VALUES (?, LAST_INSERT_ID(? + 1)) ON DUPLICATE KEY UPDATE n = LAST_INSERT_ID(GREATEST(n + 1, VALUES(n)))', [this.name, top]);
         m.id = String(r.insertId);
       }
@@ -435,7 +466,8 @@ export class MyStore extends MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    try { await this.q(`UPDATE ${this.t} SET data = ? WHERE id = ?`, [JSON.stringify(m), m.id]); }
+    const fields = Object.entries(changedFields(m, patch));
+    try { if (fields.length) await this.q(`UPDATE ${this.t} SET data = JSON_SET(data, ${fields.map(([f]) => `'$.${f}', CAST(? AS JSON)`).join(', ')}) WHERE id = ?`, [...fields.map(([, v]) => JSON.stringify(v)), m.id]); }
     catch (e) { throw e.code === 1062 ? this.duplicate() : e; }
     this.changed?.();
     return new this.M(m.toJSON());

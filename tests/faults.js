@@ -10,6 +10,12 @@ import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../runtime/node.js';
 import { smtpSend, buildMessage } from '../runtime/email.js';
+import { compile, formatAll } from '../compiler/index.js';
+import { createBackendR, instantiate, createBackend, runInContext } from '../runtime/core.js';
+import { storeFactoryFor } from '../runtime/node.js';
+import { closePostgres } from '../runtime/postgres.js';
+import { closeMysql } from '../runtime/mysql.js';
+import { closeMongo } from '../runtime/mongo.js';
 
 const CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,6 +61,7 @@ export async function runFaults(ok, bad) {
   const loud = console.error;
   console.error = () => {}; // the servers report what these tests do to them
   serverTests(test, same);
+  await storeTests(test, same);
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
   console.error = loud;
 }
@@ -241,5 +248,183 @@ if (cluster.isPrimary) { console.log('ready'); process.on('SIGUSR2', () => { for
     await app.stop();
     collector.close();
     return same(spans, 5);
+  });
+}
+
+// ---------- stores: the same answers and the same care in every one ----------
+// ZZ in a source text is a name of its own for each store, so tables of a shared test database never meet.
+const URLS = { postgres: process.env.CLUUB_TEST_POSTGRES_URL, mysql: process.env.CLUUB_TEST_MYSQL_URL, mongo: process.env.CLUUB_TEST_MONGO_URL };
+async function storeTests(test, same) {
+  const sqlite = await import('node:sqlite').catch(() => null);
+  const engines = ['memory', 'json', ...(sqlite ? ['sqlite'] : []), ...Object.keys(URLS).filter((e) => URLS[e])];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-faults-'));
+  let made = 0;
+  const drops = [];
+  const open = async (src, engine, tag = ``, url = URLS[engine] || '') => {
+    tag ||= `Flt${process.pid.toString(36)}${(made++).toString(36)}`;
+    const saved = engine === 'memory' ? '' : engine === 'json' ? ` saved in "${tag}.json"` : engine === 'sqlite' ? ` saved in sqlite "${tag}.db"` : ` saved in ${engine} env.DB`;
+    const r = compile({ 'main.clb': src.replace(/ SAVED/g, saved).replace(/ZZ/g, tag) });
+    if (!r.ok) throw new Error(formatAll(r.diagnostics.filter((d) => d.severity === 'error'), r.sources));
+    const R = createBackendR({ env: { DB: url, CLUUB_SECRET: 'x'.repeat(40) } });
+    const prog = instantiate(r.server, R), be = createBackend(prog, R, { storeFactory: storeFactoryFor(dir, sqlite) });
+    for (const n of Object.keys(prog.stores)) await be.get(n).ready;
+    const store = be.get(tag), call = (name, ...args) => runInContext({}, () => be.get('S')[name](...args)).then((v) => v, (e) => `${e.status} ${e.message}`);
+    if (URLS[engine]) drops.push(async () => {
+      const t = `"${tag}"`;
+      if (engine === 'mongo') { await store.db.query({ drop: tag }).catch(() => {}); await store.db.query({ delete: '_cluub_versions', deletes: [{ q: { _id: tag }, limit: 1 }] }); await store.db.query({ delete: '_cluub_counters', deletes: [{ q: { _id: { $in: [tag, `${tag}#id`] } }, limit: 0 }] }); return; }
+      await store.db.query(`DROP TABLE IF EXISTS ${engine === 'mysql' ? `\`${tag}\`` : t}`);
+      for (const x of ['_cluub_versions', '_cluub_counters']) await store.db.query(`DELETE FROM ${x} WHERE store = ${engine === 'mysql' ? '?' : '$1'}`, [tag]);
+    });
+    return { be, prog, store, call, tag };
+  };
+  const each = (name, fn, only = engines) => test(`${name} (${only.join(', ')})`, async () => {
+    const out = await Promise.all(only.map(async (e) => { try { const r = await fn(e); return r === true ? null : `${e}: ${r}`; } catch (err) { return `${e}: ${err.stack}`; } }));
+    return out.every((x) => x === null) || out.filter(Boolean).join('\n');
+  });
+  const waits = [];
+  const last = (p) => { waits.push(p); return p; };
+
+  const BANK = `model Acc
+  name: text
+  n: number = 0
+  a: number = 0
+  b: number = 0
+
+store ZZ holds Acc SAVED
+  unique on name
+
+service S
+  uses ZZ
+  action spend(id: text) -> text
+    transaction
+      let acc = ZZ.get(id)
+      require acc.n >= 100, "Not enough money"
+      sleep(2)
+      ZZ.update(id, {n: acc.n - 100})
+      ZZ.add(Acc(name: "paid {acc.n}"))
+    return "ok"
+  action slow()
+    transaction
+      ZZ.count()
+      sleep(20)
+  action failing()
+    transaction
+      ZZ.add(Acc(name: "undone"))
+      sleep(10)
+      fail "undo"
+`;
+  each('stores: changes at the same moment are neither lost nor made twice', (engine) => last((async () => {
+    const { store, call } = await open(BANK, engine);
+    const x = await store.add({ name: 'x', n: 100 });
+    const paid = await Promise.all([call('spend', x.id), call('spend', x.id)]);
+    const good = paid.filter((p) => p === 'ok').length === 1 && paid.some((p) => /^400 Not enough money|^409 /.test(p)) && (await store.get(x.id)).n === 0;
+    await Promise.all([store.update(x.id, { a: 1 }), store.update(x.id, { b: 1 })]);
+    const both = await store.get(x.id);
+    const slow = call('slow'), added = await Promise.all([store.add({ name: 'one' }), store.add({ name: 'two' })]); await slow;
+    const failing = call('failing'); await sleep(2);
+    const kept = await store.add({ name: 'kept' }); await failing;
+    const all = await store.all();
+    const names = all.map((r) => r.name).sort().join(',');
+    return same([good, both.a, both.b, new Set(added.map((r) => r.id)).size, all.some((r) => r.id === kept.id), names], [true, 1, 1, 2, true, 'kept,one,paid 100,two,x']);
+  })()));
+
+  each('stores: servers that start together upgrade the items once, and fill an empty store once', (engine) => last((async () => {
+    const NOTE = (extra, rest = '') => `model Note\n  title: text\n  price: number\n\nstore ZZ holds Note SAVED\n${extra}\nservice S\n  uses ZZ\n  action cheap(max: number) -> list of Note\n    return ZZ.where(p => p.price < max)\n${rest}`;
+    const old = await open(NOTE(''), engine);
+    for (const price of [1, 2]) await old.store.add({ title: 't', price });
+    const other = (n) => URLS[engine] && `${URLS[engine]}${URLS[engine].includes('?') ? '&' : '?'}pool=${n + 1}`; // a pool of its own
+    const up = NOTE('  upgrade 1\n    change price with p => p * 100\n');
+    const news = await Promise.all([1, 2, 3].map((n) => open(up, engine, old.tag, other(n))));
+    const prices = (await news[0].store.all()).map((r) => r.price);
+    const seeded = NOTE('  seed\n    Note(title: "first", price: 1)\n    Note(title: "second", price: 2)\n');
+    const empty = await open(seeded, engine), more = await Promise.all([1, 2].map((n) => open(seeded, engine, empty.tag, other(n))));
+    if (URLS[engine]) await Promise.all([empty, ...more].map((o) => o.be.seedStores())); else await empty.be.seedStores();
+    return same([prices, await empty.store.count()], [[100, 200], 2]);
+  })()), engines.filter((e) => e !== 'memory'));
+
+  each('stores: ids that a request brings never stop automatic ones', (engine) => last((async () => {
+    const { store } = await open('model Acc\n  name: text\n\nstore ZZ holds Acc SAVED\n\nservice S\n  uses ZZ\n  action n() -> number\n    return ZZ.count()\n', engine);
+    const ids = [];
+    for (const id of ['Infinity', '1e300', '999999999999999999', '9007199254740993', '5\n', 'abc', '7', undefined, undefined]) {
+      if (id) await store.add({ id, name: 'x' }).catch((e) => { ids.push(e.message); });
+      ids.push((await store.add({ name: 'x' })).id);
+    }
+    return same(ids, ['1', '2', '3', '4', '5', '6', '8', '9', '10']);
+  })()));
+
+  each('stores: a condition only the app can check still counts under a read rule', (engine) => last((async () => {
+    const { be, tag } = await open(`model Note
+  t: text
+  owner: text
+
+store ZZ holds Note SAVED
+  allow read when item.owner is user.id
+  allow add
+
+service S
+  uses ZZ
+  action long() -> list of text
+    return ZZ.list(where: i => i.t.count > 3, take: 2).map(n => n.t)
+  action longer() -> list of text
+    return ZZ.where(i => i.t.count > 3).map(n => n.t)
+  action has(q: text) -> list of text
+    return ZZ.where(i => i.t has q).map(n => n.t)
+`, engine);
+    const as = (id, fn) => runInContext({ user: { id, role: 'user' } }, fn), S = be.get('S');
+    for (const [t, owner] of [['a', 'ann'], ['bbbb', 'ann'], ['other', 'bob'], ['c', 'ann'], ['dddd', 'ann'], ['İstanbul', 'ann'], ['ΟΔΟΣ', 'ann']]) await as(owner, () => be.get(tag).add({ t, owner }));
+    return same(await as('ann', async () => [await S.long(), await S.longer(), await S.has('istan'), await S.has('i'), await S.has('οδος')]),
+      [['bbbb', 'dddd'], ['bbbb', 'dddd', 'İstanbul', 'ΟΔΟΣ'], [], ['İstanbul'], ['ΟΔΟΣ']]);
+  })()));
+
+  each('stores: an error the program caught never makes a lost transaction look saved', (engine) => last((async () => {
+    const { store, call } = await open(`model Acc
+  name: text
+
+store ZZ holds Acc SAVED
+
+service S
+  uses ZZ
+  action both() -> text
+    transaction
+      ZZ.add(Acc(name: "first"))
+      try
+        ZZ.add(Acc(name: json("\\"\\\\ud83d\\"")))
+      catch problem
+        ZZ.count()
+    return "saved"
+`, engine);
+    const said = await call('both');
+    const there = (await store.all()).some((r) => r.name === 'first');
+    return (said === 'saved') === there || `answered ${said}, and the first item is ${there ? '' : 'not '}there`;
+  })()));
+
+  if (URLS.mysql) test('mysql: long texts in an indexed field, and items of a megabyte', () => last((async () => {
+    const { store, call } = await open('model P\n  link: text\n  big: text\n  n: number\n\nstore ZZ holds P SAVED\n\nservice S\n  uses ZZ\n  action find(l: text) -> number\n    return ZZ.where(p => p.link is l).count\n  action sorted() -> list of number\n    return ZZ.list(sortBy: p => p.n, take: 3).map(p => p.n)\n', 'mysql');
+    const long = 'x'.repeat(400);
+    for (let n = 20; n; n--) await store.add({ link: n === 1 ? long : `${long}${n}`, big: 'y'.repeat(1e6), n });
+    return same([await call('find', long), await call('sorted'), (await store.all()).length], [1, [1, 2, 3], 20]);
+  })()));
+
+  test('json store: a failed write changes nothing, and a transaction is written once, at its end', () => last((async () => {
+    const { store, call, tag } = await open(BANK, 'json');
+    const file = path.join(dir, `${tag}.json`), read = () => JSON.parse(fs.readFileSync(file, 'utf8')).map((r) => r.name);
+    const x = await store.add({ name: 'x', n: 100 });
+    const write = store.writeFile;
+    store.writeFile = () => { throw new Error('disk full'); };
+    const errors = [];
+    for (const f of [() => store.add({ name: 'y' }), () => store.update(x.id, { name: 'z' }), () => store.remove(x.id), () => store.clear()]) await f().catch((e) => errors.push(e.message));
+    const now = (await store.all()).map((r) => r.name);
+    let writes = 0;
+    store.writeFile = function count() { writes++; return write.call(this); };
+    const paid = await call('spend', x.id);
+    return same([errors.length, now, paid, writes, read()], [4, ['x'], 'ok', 1, ['x', 'paid 100']]);
+  })()));
+
+  // When all of them are done: the tables go, and the connections.
+  Promise.resolve().then(async () => {
+    await Promise.allSettled(waits);
+    for (const d of drops) await d().catch(() => {});
+    await Promise.all([closePostgres(), closeMysql(), closeMongo()]);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 }

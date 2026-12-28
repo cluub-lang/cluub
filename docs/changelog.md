@@ -4,7 +4,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-Update soon: this release closes a way into apps that use `oauth saml`, and several ways for a visitor to stop the server.
+Update soon: this release closes a way into apps that use `oauth saml`, several ways for a visitor to stop the server, and cases where stores lost changes or upgraded items twice.
 
 ### Security
 
@@ -12,13 +12,27 @@ Update soon: this release closes a way into apps that use `oauth saml`, and seve
 - A visitor who left while sending a request, an upload whose long name was cut inside an emoji, a refused WebSocket that was reset, `fail` with an impossible status, and `then go to` an address with letters outside English could each stop the server. A request can no longer stop it, whatever goes wrong.
 - `oauth saml`: a crafted reply could keep the server busy for half a minute. Replies with more than 100 attributes on an element or 50 prefixes in a list are refused.
 
+- `allow read when o => ...` (a quick function as a store permission) is a compile error ([E131](/reference/errors#e131)). Before, it compiled and allowed everyone.
+
 ### Changed
 
+- In a `transaction` with PostgreSQL or MySQL, an item read by id stays as it is until the block ends, so other blocks that want it wait. See [Transactions](/reference/store#transactions).
+- Automatic ids no longer count ids of more than 15 digits, so a request that brings its own huge id can't stop later `add`s.
+- MySQL: indexes on text fields are built again at the next start, under a new name.
 - Parts that a page, component, layout, service, api or app can have only once are now a compile error ([E115](/reference/errors#e115)) when they are there twice: `when loaded`, `view`, `title`, `layout`, `about`, `css`, a state and an app setting. Before, only the last one counted, without a word.
 - Creating a value in a block that already used an outer value of the same name (`let x = x + 1`), and `for x in x`, are compile errors ([E111](/reference/errors#e111)). Before, they failed when the app ran.
 
 ### Fixed
 
+- PostgreSQL, MySQL and MongoDB: servers that started at the same moment (`--workers`, several containers) each ran a store's upgrades, so `change price with p => p * 100` could multiply more than once. They take turns now; so do `seed` blocks and creating tables.
+- PostgreSQL and MySQL: two `transaction` blocks at the same moment could both spend the same balance. In all stores, two updates of different fields of one item at the same moment both count.
+- Memory, JSON and SQLite stores: an `add` or `update` that waited for another request's transaction could get an id twice, or be undone with it, after it had answered.
+- PostgreSQL and MySQL: a `transaction` that caught a database error answered as if it was saved. It fails now.
+- `list(where: ...)` and `where` on a store with `allow read when` ignored conditions the database can't check (`item.title.count > 3`), so other items of the same user came back too. This happened with database stores, not in memory.
+- JSON stores: a crash or a full disk in the middle of a change leaves the file and the store as they were, and a `transaction` is written once.
+- PostgreSQL and MongoDB: `unique on` and indexes are made after an upgrade, not before it, so the upgrade can make old items fit them.
+- MySQL: texts over 255 characters in an indexed field are saved, and stores with items of a megabyte can be sorted. `has` finds Greek words that end in `ς`, and İ in every database.
+- Characters a database can't store, ids that are too long and broken `%` codes in addresses answer 400, not 500.
 - `send email` over SMTP no longer waits forever, holding up background jobs, when the mail server hangs up or stops answering. A sender name with a comma (`"Shop, Inc." <...>`) keeps its quotes.
 - `--workers`: when all workers stop at the same moment, they are started again. Before, the app ended.
 - `stream ai`: an error the provider reports part-way through is a failed reply, so `then` doesn't save half an answer. Before, that worked only with Claude. `ask ai ... with tools` asks again when the AI answers with plain text.

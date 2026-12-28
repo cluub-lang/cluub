@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, wholeLetters, makeR, B } from './core.js';
+import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, ODD_CASE, sqlList, listInApp, requestContext, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, wholeLetters, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -49,7 +49,8 @@ export class FileStore extends MemoryStore {
     catch (e) { throw new Error(`Could not load ${file} for store ${name}: ${e.message}. If the model changed, add an \`upgrade\` block to the store (see "Store upgrades" in the docs), or fix the file.`); }
     if (from < this.version) this.writeFile();
   }
-  async persist() { this.writeFile(); }
+  get keeps() { return true; } // a failed write puts the items back
+  persist() { this.writeFile(); }
   writeFile() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
@@ -71,7 +72,12 @@ export class SqliteStore extends MemoryStore {
     if (!db) {
       fs.mkdirSync(path.dirname(full), { recursive: true });
       db = new sqlite.DatabaseSync(full);
-      db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+      db.exec('PRAGMA busy_timeout = 5000;');
+      // Another process that opens the file at the same moment can make this fail at once, whatever the timeout.
+      for (let i = 0; ; i++) {
+        try { db.exec('PRAGMA journal_mode = WAL;'); break; }
+        catch (e) { if (i >= 100 || !/lock|busy/i.test(e.message)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
+      }
       sqliteDbs.set(full, db);
     }
     const t = `"${name.replace(/"/g, '')}"`;
@@ -91,7 +97,8 @@ export class SqliteStore extends MemoryStore {
       remove: db.prepare(`DELETE FROM ${t} WHERE id = ?`),
       count: db.prepare(`SELECT COUNT(*) AS n FROM ${t}`),
       clear: db.prepare(`DELETE FROM ${t}`),
-      maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t}`),
+      maxId: db.prepare(`SELECT MAX(CAST(id AS INTEGER)) AS n FROM ${t} WHERE length(id) <= 15 AND id NOT GLOB '*[^0-9]*'`),
+      begin: db.prepare('BEGIN IMMEDIATE'), commit: db.prepare('COMMIT'), rollback: db.prepare('ROLLBACK'),
       nextId: db.prepare('INSERT INTO _cluub_counters (store, n) VALUES (?, ?) ON CONFLICT(store) DO UPDATE SET n = max(n + 1, excluded.n) RETURNING n'),
       resetId: db.prepare('DELETE FROM _cluub_counters WHERE store = ?'),
     };
@@ -129,14 +136,12 @@ export class SqliteStore extends MemoryStore {
   }
   col(f) { return f === 'id' ? 'id' : `json_extract(data, '$.${f}')`; }
   dialect(params) {
-    return { yes: '1', no: '0', col: (f) => this.col(f), has: (c, p) => `COALESCE(instr(lower(${c}), lower(${p})) > 0, 0)`,
+    return { yes: '1', no: '0', col: (f) => this.col(f), has: (c, p) => `(COALESCE(instr(lower(${c}), lower(${p})) > 0, 0)${ODD_CASE.map((x) => ` OR instr(${c}, '${x}')`).join('')})`,
       param: (v) => { params.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); return '?'; }, asciiLower: true };
   }
   // where: the condition runs in SQLite as far as it can (see sqlWhere), then on each returned row.
   // In a transaction: the app-wide lock, then BEGIN IMMEDIATE on this database file (once per file).
-  async enter() {
-    const tx = requestContext()?.tx;
-    if (!tx) return localGate.wait();
+  async join(tx) {
     await tx.local();
     await tx.part(`sqlite:${this.full}`, async () => {
       this.db.exec('BEGIN IMMEDIATE');
@@ -145,21 +150,18 @@ export class SqliteStore extends MemoryStore {
   }
   async where(fn, q) {
     if (!q) return super.where(fn);
-    await this.enter();
     const params = [];
     const sql = sqlWhere(q, this.M, this.dialect(params));
-    return this.db.prepare(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY rowid`).all(...params).map((r) => this.row(r)).filter(fn);
+    return this.alone(() => this.db.prepare(`SELECT data FROM ${this.t} WHERE ${sql} ORDER BY rowid`).all(...params).map((r) => this.row(r)).filter(fn));
   }
   async list(o = {}) {
-    await this.enter();
     const params = [];
     const d = { ...this.dialect(params), order: (c) => c, limit: (take, skip) => `LIMIT ${take === null ? -1 : take} OFFSET ${skip}` };
     const p = sqlList(o, this.M, d, 'rowid');
-    const rows = this.db.prepare(`SELECT data FROM ${this.t} ${p.sql}`).all(...params).map((r) => this.row(r));
+    const rows = await this.alone(() => this.db.prepare(`SELECT data FROM ${this.t} ${p.sql}`).all(...params).map((r) => this.row(r)));
     return listInApp(p.filter ? rows.filter(o.where) : rows, o, p);
   }
-  async taken(f, v, exceptId) {
-    await this.enter();
+  taken(f, v, exceptId) {
     const params = [], d = this.dialect(params);
     const sql = `SELECT 1 AS x FROM ${this.t} WHERE ${d.col(f)} = ${d.param(v)}${exceptId !== null ? ` AND id <> ${d.param(String(exceptId))}` : ''} LIMIT 1`;
     return !!this.db.prepare(sql).get(...params);
@@ -168,10 +170,13 @@ export class SqliteStore extends MemoryStore {
   upgrade(t, file, upgrades) {
     const db = this.db, target = latestVersion(upgrades);
     db.exec('CREATE TABLE IF NOT EXISTS _cluub_versions (store TEXT PRIMARY KEY, version INTEGER NOT NULL)');
-    const from = Number(db.prepare('SELECT version FROM _cluub_versions WHERE store = ?').get(this.name)?.version || 0);
+    const saved = () => Number(db.prepare('SELECT version FROM _cluub_versions WHERE store = ?').get(this.name)?.version || 0);
+    let from = saved();
     if (from > target) throw new Error(`Table ${this.name} in ${file} was saved at upgrade ${from}, but this program only knows upgrades up to ${target}. Run the newer version of the app.`);
     if (from === target) return;
-    db.exec('BEGIN');
+    db.exec('BEGIN IMMEDIATE');
+    from = saved(); // another process may have upgraded it while this one waited
+    if (from >= target) { db.exec('ROLLBACK'); return; }
     try {
       const rows = db.prepare(`SELECT data FROM ${t} ORDER BY rowid`).all().map((r) => JSON.parse(r.data));
       const set = db.prepare(`UPDATE ${t} SET data = ? WHERE id = ?`);
@@ -189,33 +194,48 @@ export class SqliteStore extends MemoryStore {
   }
   // Changes when another connection (another worker, or another program) commits to this database file.
   stamp() { return (this.q.version ||= this.db.prepare('PRAGMA data_version')).get().data_version; }
-  async all() { await this.enter(); return this.q.all.all().map((r) => this.row(r)); }
-  async find(id) { await this.enter(); const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }
-  async get(id) { const x = await this.find(id); if (!x) throw new NotFound(msg.notFound(this.label(), id)); return x; }
+  // A change in one piece, also for other processes that use this file. In a transaction, that is the piece.
+  change(fn) {
+    return this.alone(() => {
+      const own = !requestContext()?.tx;
+      let out;
+      if (own) this.q.begin.run();
+      try { out = fn(); if (own) this.q.commit.run(); }
+      catch (e) { if (own) try { this.q.rollback.run(); } catch { /* already undone */ } throw e; }
+      this.changed?.();
+      return out;
+    });
+  }
+  now(id) { const r = this.q.one.get(String(id)); if (!r) throw new NotFound(msg.notFound(this.label(), id)); return this.row(r); }
+  all() { return this.alone(() => this.q.all.all().map((r) => this.row(r))); }
+  find(id) { return this.alone(() => { const r = this.q.one.get(String(id)); return r ? this.row(r) : null; }); }
+  get(id) { return this.alone(() => this.now(id)); }
   async add(item) {
-    await this.enter();
     const m = item instanceof this.M ? new this.M(item.toJSON()) : new this.M(item);
+    return this.change(() => this.addNow(m));
+  }
+  addNow(m) {
     if (m.id === undefined || m.id === '') m.id = String(this.q.nextId.get(this.name, (this.q.maxId.get().n || 0) + 1).n);
     if (this.q.one.get(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
-    await this.checkUnique(m);
+    this.checkUniqueNow(m);
     try { this.q.insert.run(m.id, JSON.stringify(m)); }
     catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ') || 'id'} already exists`, 409); throw e; }
-    this.changed?.();
     return new this.M(m.toJSON());
   }
   async update(id, changes) {
-    const current = await this.get(id);
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
-    const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
-    await this.checkUnique(m, m.id);
-    try { this.q.update.run(JSON.stringify(m), m.id); }
-    catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ')} already exists`, 409); throw e; }
-    this.changed?.();
-    return new this.M(m.toJSON());
+    return this.change(() => {
+      const current = this.now(id);
+      const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
+      this.checkUniqueNow(m, m.id);
+      try { this.q.update.run(JSON.stringify(m), m.id); }
+      catch (e) { if (/UNIQUE/i.test(e.message)) throw new Fail(`${this.label()} with the same ${(this.unique || []).join(' or ')} already exists`, 409); throw e; }
+      return new this.M(m.toJSON());
+    });
   }
-  async remove(id) { await this.get(id); this.q.remove.run(String(id)); this.changed?.(); return true; }
-  async count() { await this.enter(); return Number(this.q.count.get().n); }
-  async clear() { await this.enter(); this.q.clear.run(); this.q.resetId.run(this.name); this.changed?.(); }
+  remove(id) { return this.change(() => { this.now(id); this.q.remove.run(String(id)); return true; }); }
+  count() { return this.alone(() => Number(this.q.count.get().n)); }
+  clear() { return this.change(() => { this.q.clear.run(); this.q.resetId.run(this.name); }); }
 }
 
 // node:sqlite ships with Node 22.13+ (and 23.4+). Loaded only by apps that use it.
@@ -952,11 +972,14 @@ function startCluster({ n, quiet, log }) {
   };
   return new Promise((resolve, reject) => {
     let ready = 0, firstPort = null;
-    for (let i = 0; i < n; i++) {
+    // The first worker sets up the stores (tables, upgrades, seeds) before the others start.
+    const start = (i) => {
       const w = fork(i);
       w.once('cluub-ready', (p) => {
         firstPort ??= p;
-        if (++ready < n) return;
+        ready++;
+        if (i === 0) for (let j = 1; j < n; j++) start(j);
+        if (ready < n) return;
         say(`${c('2')}${n} workers (process ids ${slots.map((x) => x?.process.pid).join(', ')})${c('0')}`);
         resolve({
           port: firstPort, workers: n,
@@ -973,7 +996,8 @@ function startCluster({ n, quiet, log }) {
         });
       });
       w.once('exit', (code) => { if (ready < n && !stopping) { stopping = true; for (const o of slots) o?.process.kill(); } if (ready < n) reject(new Error(`A worker stopped while starting (code ${code}). Run without --workers to see the error.`)); });
-    }
+    };
+    start(0);
   });
 }
 

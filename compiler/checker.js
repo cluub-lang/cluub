@@ -242,6 +242,10 @@ class Checker {
         for (const [k, v] of Object.entries(e)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v, shadow);
       };
       walk(rule.cond);
+      // A function is a value of its own, and any value but false, 0 and nothing counts as true: everyone would be allowed.
+      const fnIn = (e) => (!e ? null : e.kind === 'Lambda' ? e : ['Binary', 'Unary', 'Ternary', 'IfElse'].includes(e.kind) ? [e.left, e.right, e.expr, e.then, e.else].map(fnIn).find(Boolean) || null : null);
+      const fn = fnIn(rule.cond);
+      if (fn) this.err('E131', 'A permission is a condition, not a function: this one would allow everyone.', 'The item is called `item`: write `allow read when item.ownerId is user.id`.', fn);
       this.expr(rule.cond, this.ctx(d, 'Store'), [new Map([['item', { kind: 'local' }]])]);
     }
   }
