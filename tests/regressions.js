@@ -4206,7 +4206,10 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       });
       const limited = [];
       for (let i = 0; i < 6; i++) limited.push(await get('/api/ping', '10.0.0.1'));
-      res.rate = [limited.map((x) => x.status).join(','), new Set(limited.map((x) => x.pid)).size];
+      // Bun leaves the choice of worker to the system, which picks at random: connect until both have answered.
+      const byChance = RUNTIME === 'bun' && process.platform === 'linux', pids = new Set(limited.map((x) => x.pid));
+      for (let i = 0; byChance && pids.size < 2 && i < 100; i++) pids.add((await get('/health', '10.0.0.6')).pid);
+      res.rate = [limited.map((x) => x.status).join(','), pids.size];
       // Live updates: four WebSockets spread over the workers all hear a notify made on one of them.
       const connect = (at) => new Promise((resolve, reject) => {
         const rq = http.request({ host: '127.0.0.1', port, path: `/_cluub/live${at ? `?at=${at}` : ''}`, agent: false, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', origin: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}` } });
@@ -4216,6 +4219,7 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
         rq.on('error', reject); rq.end();
       });
       const sockets = await Promise.all([0, 1, 2, 3].map(() => connect()));
+      for (let i = 0; byChance && new Set(sockets.map((s) => s.pid)).size < 2 && i < 100; i++) sockets.push(await connect());
       // A page drawn by one worker may connect to the other: told to load again only when something changed.
       const drawn = async () => /"at":"([^"]+)"/.exec((await get('/home', '10.0.0.5')).text)?.[1];
       const again = async (ats) => { const all = await Promise.all(ats.map(connect)); await new Promise((r) => setTimeout(r, 200)); for (const s of all) s.socket.destroy(); return all.filter((s) => s.text.includes('"changed":"*"')).length; };
@@ -4230,7 +4234,7 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
       await until(() => (out.match(/tick/g) || []).length >= 2, 4000);
       res.ticks = [...new Set(out.match(/tick \d+/g) || [])];
       // A worker that dies is replaced.
-      const before = [...new Set(limited.map((x) => x.pid))];
+      const before = [...pids];
       process.kill(Number(before[0]), 'SIGKILL');
       const fresh = await until(async () => { const r = await get('/health', '10.0.0.4').catch(() => null); return r && r.status === 200 && !before.includes(r.pid) ? r.pid : null; }, 6000);
       res.replaced = !!fresh;
