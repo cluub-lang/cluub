@@ -51,6 +51,15 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 - Requests that offer to switch to HTTP/2 (`curl --http2`, some proxies) are answered. Before, the connection was closed.
 - Browser files that caches may keep for everyone no longer carry a visitor's security cookie, the last traces are sent before the server stops, and an address with a broken `%` code answers 400 in a batch too.
 - PostgreSQL, MySQL and MongoDB: a server that accepts the connection but never answers no longer makes requests wait forever; they fail after 10 seconds ([`connect_timeout`](/reference/store#postgresql-stores) changes it). A MongoDB host like that no longer keeps the other hosts of a replica set from being tried.
+- A page the visitor has left no longer sends them somewhere, shows its errors on the next page, or keeps asking the server from a `while` loop.
+- Bound inputs and selects show every digit of a number; they were rounded to two decimals while typing.
+- A link that starts with `#` (`#top`) stays on the page and keeps what was typed. Addresses with `#` or a second `?` open the right page.
+- A `link` with `on click` runs it, and a link to `nothing` no longer crashes.
+- `cluub fix` no longer deletes a file whose folder differs only in capital letters (macOS, Windows).
+- `cluub restore --replace` is all or nothing: a damaged or unfitting backup no longer empties the stores.
+- `cluub dev` starts the server again after a save that repairs it.
+- `cluub build --docker` adds a volume for every folder the app writes to, uploaded files included, and warns about a store file outside a folder. `backups/` is ignored by Git and Docker.
+- Renaming a state or action in an editor leaves parameters, named values and object keys with that name alone, and refuses a rename that would add an error.
 
 ## [0.1.0-beta.14] - 2026-12-28
 

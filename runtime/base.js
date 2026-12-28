@@ -8,6 +8,8 @@ import { suggest } from '../compiler/suggest.js';
 export * from './errors.js';
 
 // ---------- helpers used by generated code ----------
+// What a bound input or select holds: a number with all its digits (`__t` shows two decimals).
+export const __v = (x) => (typeof x === 'number' ? String(x) : __t(x));
 export const __t = (x) => {
   if (x === null || x === undefined) return '';
   if (typeof x === 'number') return Number.isInteger(x) ? String(x) : String(Math.round(x * 100) / 100);
@@ -267,7 +269,7 @@ export function sampleValue(f, models = {}, opts = {}) {
 export function makeR(extra = {}) {
   const R = {
     h: (tag, props, children) => ({ tag, props: props || {}, children }),
-    B, __t, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed,
+    B, __t, __v, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed,
     Model, ValidationError, Fail, toError, pieces, env: {}, models: {},
     // Runs independent calls at the same time; the first error in line order is the one thrown.
     parallel: async (fns) => { const r = await Promise.allSettled(fns.map(async (f) => f())); /* a call that throws at once is a rejection too */ const bad = r.find((x) => x.status === 'rejected'); if (bad) throw bad.reason; return r.map((x) => x.value); },

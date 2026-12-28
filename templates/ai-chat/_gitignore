@@ -1,4 +1,5 @@
 dist/
 storage/
+backups/
 coverage/
 .env

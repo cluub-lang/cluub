@@ -570,9 +570,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
   function match(to) {
     // Letters outside English arrive encoded (/caf%C3%A9): compared as they are written in the page's path.
-    const clean = (to.split('?')[0].replace(/\/+$/, '') || '/').replace(/(?:%[89A-F][0-9A-F])+/gi, decode);
+    const full = to.split('#')[0], q = full.indexOf('?');
+    const clean = ((q < 0 ? full : full.slice(0, q)).replace(/\/+$/, '') || '/').replace(/(?:%[89A-F][0-9A-F])+/gi, decode);
     // The query string (?page=2&q=tea) is readable in the page as `query`.
-    const query = Object.fromEntries(new URLSearchParams(to.split('?')[1] || ''));
+    const query = Object.fromEntries(new URLSearchParams(q < 0 ? '' : full.slice(q + 1)));
     for (const { p, re } of matchers) { const m = clean.match(re); if (m) return { p, params: Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decode(v)])), query }; }
     return null;
   }
@@ -593,9 +594,14 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     return map ? sourceMapLocation(map, Number(m[1]), Number(m[2])) : null;
   }
 
-  function showError(e) {
+  // Whether the visitor left the page an action belongs to. An action that went to another page itself may go on.
+  const left = ($) => !!$?.gone && visit !== $.went;
+  const LEFT = { message: 'left the page' };
+  function showError(e, $ = null) {
     release();
     const known = e instanceof CluubRuntimeError;
+    // An error of a page that is gone means nothing on the one that is open now.
+    if (left($)) { if (!known && !quiet) console.error(e); return; }
     if (!known) {
       if (!quiet) console.error(e);
       if (strict) crash = crash || e;
@@ -607,11 +613,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (!headless) setTimeout(() => { if (toast && Date.now() - toast.at >= 4900) { toast = null; schedule(); } }, 5000);
   }
 
-  async function run(fn, e) {
+  async function run(fn, e, $ = null) {
     pending++;
-    try { await fn(e); } catch (err) { showError(err); } finally {
+    try { await fn(e); } catch (err) { if (err !== LEFT) showError(err, $); } finally {
       pending--; schedule();
-
     }
   }
 
@@ -664,7 +669,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         if (typeof id === 'string') out.forEach((n, i) => { const key = `${id}/${n.key ?? i}`; if (shared) out[i] = { ...n, key }; else n.key = key; });
         return out;
       },
-      on: (fn) => (e) => run(fn, e),
+      on: (fn) => (e) => run(fn, e, $d),
       // The built-in `aikey` element: lets the end user add or forget their own AI key.
       aiKeyForm() {
         const saved = aiKeyStore.get();
@@ -689,7 +694,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         ])];
       },
       // Every round of a `while` in page code passes here: the server stops one that keeps it busy.
-      turn() { turn?.(); },
+      // One that waits (`sleep`, an api call) ends when the visitor has left the page.
+      turn() { turn?.(); if ($d.gone) throw LEFT; },
       touch() { epoch++; schedule(); },
       // `use theme "Dark"`: switches the theme and remembers it in this browser.
       useTheme(name) {
@@ -727,8 +733,16 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       submit: (handler) => (e) => { e.preventDefault?.(); if (handler) handler(e); },
       // Links to a page stay in the app; anything else (another site, an api route such as a sign-in
       // with Google) is a normal browser visit.
-      link: (href) => (e) => { if (e.metaKey || e.ctrlKey || /^https?:/.test(href) || (!headless && !match(href))) return; e.preventDefault?.(); go(href); },
-      go,
+      // A link with `#` (`#top`) is the browser's too, which also scrolls.
+      link: (href, also = null) => (e) => {
+        also?.(e);
+        if (href === null || href === undefined) { e.preventDefault?.(); return; }
+        const to = String(href);
+        if (e.metaKey || e.ctrlKey || /^https?:/.test(to) || (to.includes('#') && (!headless || to[0] === '#')) || (!headless && !match(to))) return;
+        e.preventDefault?.(); go(to);
+      },
+      // An action of a page the visitor has left no longer takes them anywhere.
+      go: (to) => { if (left($d)) return; go(to); $d.went = visit; },
     };
     $d.kit = uiKit($d, { headless, nextId: () => ++ids, focus: (sel) => queueMicrotask(() => root?.querySelector(sel)?.focus?.()) });
     return $d;
@@ -742,12 +756,13 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     // instead, it would share this page's entry in the history, and after a reload Back could not leave it.)
     if (preloaded && !dev && !stay && m?.p.still) { leave(to, replace); return; }
     path = to;
+    if (page?.$) page.$.gone = true;
     if (!headless && globalThis.history && !onNavigate) { if (replace) history.replaceState({}, '', to); else history.pushState({}, '', to); }
     onNavigate?.(to);
     if (stopped) return;
     toast = null;
     const mine = ++visit;
-    if (!m) { page = { notFound: true }; render(); release(); return; }
+    if (!m) { goneOuter(); page = { notFound: true }; render(); release(); return; }
     // A guarded page asks the server who is signed in before it draws anything. This is for the
     // visitor's convenience; the api guards are what actually protect the data.
     // The nearest guard: the page's own, else the closest outer page's.
@@ -760,12 +775,15 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         const access = pageAccess(guard, res.status < 400 ? res.body?.user : null);
         if (access === 'ok') return open(m);
         if (access === 'signin' && guard.redirect) return onRedirect ? onRedirect(guard.redirect) : go(guard.redirect, true);
-        page = { blocked: access }; render(); release();
+        goneOuter(); page = { blocked: access }; render(); release();
       });
       return;
     }
     open(m, replace);
   }
+
+  // The outer pages of the last page are not shown any more, except those in `kept`.
+  function goneOuter(kept = []) { for (const o of page?.parents || []) if (!kept.some((k) => k.$ === o.$)) o.$.gone = true; }
 
   // Live updates: one subscription for the app, opened by the first page with `when "x" changes`.
   // Bursts of changes are folded into one run per name; "*" (after a reconnect) runs them all.
@@ -776,9 +794,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     const handlers = Object.assign({}, ...(p?.parents || []).map((o) => o.inst.changed || {}), p?.inst?.changed || {});
     for (const n of name === '*' ? Object.keys(handlers) : [name]) {
       if (!handlers[n]) continue;
-      if (headless) { run(() => handlers[n]()); continue; }
+      const owner = p.inst?.changed?.[n] ? p.$ : (p.parents || []).findLast((o) => o.inst.changed?.[n])?.$;
+      if (headless) { run(() => handlers[n](), null, owner); continue; }
       clearTimeout(liveTimers[n]);
-      liveTimers[n] = setTimeout(() => { if (page === p) run(() => handlers[n]()); }, 50);
+      liveTimers[n] = setTimeout(() => { if (page === p) run(() => handlers[n](), null, owner); }, 50);
     }
   }
 
@@ -820,12 +839,14 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       return { def, $: $p, inst: def.create($p), fresh: true };
     });
     const $ = makeDollar(m.params, m.query, m.p);
+    goneOuter(parents);
     page = { def: m.p, $, inst: m.p.create($), parents, parent: parents[parents.length - 1] || null };
     if (live && !liveOff && [page, ...parents].some((x) => Object.keys(x.inst.changed || {}).length)) liveOff = live(onLive);
     render();
     if (!replace && !headless) queueMicrotask(() => { const main = root?.querySelector('main'); if (main) { main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: false }); } });
-    for (const o of parents) if (o.fresh) run(() => o.inst.load());
-    run(() => page.inst.load());
+    for (const o of parents) if (o.fresh) run(() => o.inst.load(), null, o.$);
+    const inst = page.inst;
+    run(() => inst.load(), null, $);
     release();
   }
 
@@ -885,7 +906,11 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       }
     },
     start(initial) {
-      if (!headless && globalThis.addEventListener && !onNavigate) addEventListener('popstate', () => go(location.pathname + location.search, true, true));
+      if (!headless && globalThis.addEventListener && !onNavigate) addEventListener('popstate', () => {
+        // A link to `#a-place` on the open page is not another visit: what was typed stays.
+        const to = location.pathname + location.search, here = new URL(path, location.href);
+        if (to !== here.pathname + here.search || !page) go(to, true, true); else path = to + location.hash;
+      });
       go(initial ?? (globalThis.location ? location.pathname + location.search : '/'), true, true);
       return app;
     },

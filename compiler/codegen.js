@@ -702,13 +702,13 @@ class Gen {
         tag = 'input';
       } else if (tag === 'select') {
         const opts = prop('options');
-        P.value = `__t(${arg})`;
+        P.value = `__v(${arg})`;
         const user = P.onchange;
         P.onchange = `$.on(async ($e) => { ${target ? `${target} = $e.target.value;${touch}` : ''}${user ? ` await (${user})($e);` : ''} })`;
-        children = `__list(${opts ? this.expr(opts.value, cx) : '[]'}).map((o) => h("option", {value: __t(o)}, [__t(o)]))`;
+        children = `__list(${opts ? this.expr(opts.value, cx) : '[]'}).map((o) => h("option", {value: __v(o)}, [__t(o)]))`;
       } else {
         const isNum = P.type === '"number"';
-        P.value = `__t(${arg})`;
+        P.value = `__v(${arg})`;
         const user = P.oninput;
         if (target) P.oninput = `($e) => { ${target} = ${isNum ? "($e.target.value === '' ? null : Number($e.target.value))" : '$e.target.value'};${touch}${user ? ` (${user})($e);` : ''} }`;
         if (prop('multiline')) tag = 'textarea';
@@ -716,7 +716,7 @@ class Gen {
     } else if (tag === 'link') {
       const to = prop('to');
       P.href = to ? this.expr(to.value, cx) : '"#"';
-      P.onclick = `$.link(${P.href})`;
+      P.onclick = `$.link(${P.href}${P.onclick ? `, ${P.onclick}` : ''})`; // its own `on click` runs too, before the visit
       tag = 'a';
     } else if (tag === 'image') {
       P.src = arg; children = '[]'; tag = 'img';
@@ -750,7 +750,7 @@ function joinPath(base, path) {
 }
 
 function header() {
-  return '"use strict";\nconst { h, B, __t, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed } = R;\n';
+  return '"use strict";\nconst { h, B, __t, __v, __eq, __has, __oneOf, __empty, __count, __first, __last, __list, __sortBy, __take, __skip, __reversed } = R;\n';
 }
 
 // The server build's npm imports as a real ES module (dist/npm.mjs). The server program

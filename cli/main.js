@@ -415,12 +415,15 @@ async function dockerCmd(root, r) {
   if (!pj.devDependencies?.['@cluub-lang/cluub'] && !pj.dependencies?.['@cluub-lang/cluub'])
     console.log(yellow('! package.json does not list @cluub-lang/cluub. The image builds with it: run `npm install -D @cluub-lang/cluub`.'));
   const port = r.app?.settings?.port?.kind === 'Num' ? Number(r.app.settings.port.value) : 3000;
-  const storage = r.decls.some((d) => d.kind === 'Store' && d.savedIn && !['postgres', 'mysql', 'mongo'].includes(d.engine));
+  // The folders the app writes to: those of its file stores, and storage/ for uploaded files.
+  const files = r.decls.filter((d) => d.kind === 'Store' && d.savedIn?.kind === 'Str' && !['postgres', 'mysql', 'mongo'].includes(d.engine)).map((d) => ({ name: d.name, file: path.posix.normalize(d.savedIn.parts.map((p) => p.text ?? '').join('')) }));
+  const storage = [...new Set([...files.map((s) => path.posix.dirname(s.file)), ...(/, files:true\}/.test(r.server) ? ['storage'] : [])])].filter((dir) => dir !== '.' && !dir.startsWith('/') && !dir.startsWith('..'));
+  for (const s of files) if (path.posix.dirname(s.file) === '.') console.log(yellow(`! Store ${s.name} is saved in ${s.file}, outside a folder, so the container can't keep it. Save it in "storage/${s.file}".`));
   // The first database the stores use gets a service in the Compose file.
   const database = ['postgres', 'mysql', 'mongo'].find((e) => r.decls.some((d) => d.kind === 'Store' && d.engine === e)) || null;
   const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, database });
   const label = { postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' }[database];
-  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage ? ', storage volume' : ''}${label ? `, ${label} service` : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
+  if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage.length ? `, ${storage.join(' and ')} volume${storage.length > 1 ? 's' : ''}` : ''}${label ? `, ${label} service` : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
   if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete ${kept.length === 1 ? 'it' : 'them'} to regenerate.`));
 }
 
@@ -516,15 +519,18 @@ async function dev() {
     // What changed since the last build that compiled (the one open pages run, also after a save with
     // errors) decides how open browsers catch up: the server restarts only when its program (or .env)
     // changed; the browsers get the new client program and keep their page state.
-    const kind = !srv ? 'start' : devChange(last, r, others);
-    last = r;
+    const kind = !srv ? (last ? 'reload' : 'start') : devChange(last, r, others);
     const build = kind === 'none' ? hub.current : `${Date.now()}-${++seq}`;
     writeDist(root, r, { dev: true, build });
     if (kind !== 'client' && kind !== 'none') {
-      if (srv) await srv.close();
-      srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, reload: hub });
+      // A server that can't start (a store without its address) is tried again at the next save, whatever changes.
+      const old = srv; srv = null;
+      if (old) await old.close();
+      try { srv = await startServer({ root, dist: path.join(root, 'dist'), port, dev: true, reload: hub }); }
+      catch (e) { for (const f of others) touched.add(f); throw e; }
       port = srv.port;
     }
+    last = r;
     hub.publish(build, kind);
     const ms = Math.round(performance.now() - started);
     const how = { start: '', client: ' · hot update, page state kept', server: ' · server restarted, page state kept', reload: ' · browsers reload', none: ' · nothing to update' }[kind];
@@ -774,12 +780,27 @@ function applyFixes(root, { dryRun = false, selfWrites = null } = {}) {
     fs.writeFileSync(full, text);
     selfWrites?.set(rel, text);
   };
+  // Moves come first: where Services/ and services/ are one folder (macOS, Windows), deleting the old name after
+  // writing the new one would delete the file.
+  for (const m of res.moves) { moveFile(root, m.from, m.to); selfWrites?.set(m.from, null); }
   for (let [rel, text] of Object.entries(res.files)) {
     try { text = keepEol(text, format(text, rel)); } catch { /* still has a syntax error: keep the fixed text as it is */ }
     write(rel, text);
   }
-  for (const m of res.moves) { fs.rmSync(path.join(root, m.from), { force: true }); selfWrites?.set(m.from, null); }
   return res.applied;
+}
+
+// Moves a file inside the project. A folder that differs only in its letters' case gets the new name.
+function moveFile(root, from, to) {
+  let dir = root;
+  for (const name of path.dirname(to).split('/')) {
+    const next = path.join(dir, name);
+    const other = fs.existsSync(next) && !fs.readdirSync(dir).includes(name) ? fs.readdirSync(dir).find((n) => n.toLowerCase() === name.toLowerCase()) : null;
+    if (other) { const tmp = path.join(dir, `.${name}-${process.pid}`); fs.renameSync(path.join(dir, other), tmp); fs.renameSync(tmp, next); }
+    dir = next;
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.renameSync(path.join(root, from), path.join(root, to));
 }
 
 function fixCmd() {

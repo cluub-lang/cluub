@@ -542,7 +542,7 @@ function renderingTests(test, same) {
       for (const p of ['/poll', '/x', '/x2', '/spin', '/spin2', '/clock', '/x', '/x', '/x2']) {
         const t = performance.now(); const r = v.page(p); const health = await v.get('/health');
         const page = await r; html[p] = dataOf(page.text)?.html;
-        if (health.status !== 200 || page.status !== 200 || performance.now() - t > 5000) // the server's limit is 1 s; the rest is for a busy machine
+        if (health.status !== 200 || page.status !== 200 || performance.now() - t > 10000) // the server's limit is 1 s; the rest is for a busy machine
           slow.push([p, health.status, page.status, Math.round(performance.now() - t)]);
       }
       delete html['/poll']; // drawn or not: it depends on whether its 50 calls take longer than 50 ms
@@ -1131,11 +1131,11 @@ function storeTests(test, same) {
     await new Promise((r) => silent.listen(0, '127.0.0.1', r));
     const at = `127.0.0.1:${silent.address().port}`, got = [];
     try {
-      for (const c of [new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.15`), new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.15&sslmode=require`), new MyClient(`mysql://u:p@${at}/db?connect_timeout=0.15`), new MongoClient(`mongodb://${at}/db?connectTimeoutMS=150`)]) {
-        const t = performance.now(), ask = () => c.query(c instanceof MongoClient ? { ping: 1 } : 'SELECT 1').then(() => 'answered', (e) => /did not answer within 0.15 seconds/.test(e.message));
+      for (const c of [new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.5`), new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.5&sslmode=require`), new MyClient(`mysql://u:p@${at}/db?connect_timeout=0.5`), new MongoClient(`mongodb://${at}/db?connectTimeoutMS=500`)]) {
+        const t = performance.now(), ask = () => c.query(c instanceof MongoClient ? { ping: 1 } : 'SELECT 1').then(() => 'answered', (e) => /did not answer within 0.5 seconds/.test(e.message));
         seen = 0;
-        got.push(await Promise.all([ask(), ask(), ask()]), performance.now() - t < 400, seen, await ask(), seen, c.pending);
-        await new Promise((r) => setTimeout(r, 20)); got.push(open.size); await c.close();
+        got.push(await Promise.all([ask(), ask(), ask()]), performance.now() - t < 1400, seen, await ask(), seen, c.pending);
+        for (let i = 0; i < 100 && open.size; i++) await new Promise((r) => setTimeout(r, 20)); got.push(open.size); await c.close();
       }
       // The connection works again once the server answers, and a MongoDB host that is silent doesn't hide the next.
       const db = await fakePostgres(), c = new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.1`);

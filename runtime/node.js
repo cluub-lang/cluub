@@ -1067,7 +1067,7 @@ async function openStores(root, serverCode) {
   const backend = createBackend(prog, R, { storeFactory: storeFactoryFor(root, sqlite) });
   const saved = Object.entries(prog.stores).filter(([, s]) => s.file).map(([n]) => n);
   for (const n of saved) await backend.get(n).ready;
-  return { prog, backend, saved, env };
+  return { R, prog, backend, saved, env };
 }
 
 export async function backupApp({ root, serverCode, out }) {
@@ -1092,7 +1092,7 @@ export async function backupApp({ root, serverCode, out }) {
 
 export async function restoreApp({ root, serverCode, from, replace = false }) {
   if (!fs.existsSync(path.join(from, 'backup.json'))) throw new Error(`${from} is not a Cluub backup (no backup.json).`);
-  const { prog, backend, saved, env } = await openStores(root, serverCode);
+  const { R, prog, backend, saved, env } = await openStores(root, serverCode);
   try {
     const plan = saved.filter((n) => fs.existsSync(path.join(from, `${n}.json`)));
     // Check everything before changing anything.
@@ -1100,14 +1100,23 @@ export async function restoreApp({ root, serverCode, from, replace = false }) {
       const n = await backend.get(name).count();
       if (n && !replace) throw new Error(`Store ${name} already has ${n} item${n === 1 ? '' : 's'}. Restore into empty stores, or add --replace to delete what is there first.`);
     }
-    const counts = {};
+    const counts = {}, load = new Map();
     for (const name of plan) {
-      const store = backend.get(name);
-      const rows = JSON.parse(fs.readFileSync(path.join(from, `${name}.json`), 'utf8'));
-      if (replace) await store.clear();
-      for (const row of rows) await store.add(row);
+      const M = prog.models[prog.stores[name].model];
+      let rows;
+      try { rows = JSON.parse(fs.readFileSync(path.join(from, `${name}.json`), 'utf8')); if (!Array.isArray(rows)) throw new Error('it is not a list'); }
+      catch (e) { throw new Error(`${path.join(from, `${name}.json`)} can't be read: ${e.message}. Nothing was changed.`); }
+      for (const row of rows) { try { new M(row); } catch (e) { throw new Error(`${name} ${row?.id ?? ''} in the backup doesn't fit the model: ${e.message}. Nothing was changed.`); } }
+      load.set(name, rows);
       counts[name] = rows.length;
     }
+    const fill = async (rowsOf) => { for (const name of plan) { const store = backend.get(name); if (replace) await store.clear(); for (const row of rowsOf.get(name)) await store.add(row); } };
+    // All or nothing. A single MongoDB server has no transactions: there, what was in the stores is put back.
+    if (plan.some((n) => prog.stores[n].engine === 'mongo')) {
+      const before = new Map();
+      for (const name of plan) before.set(name, (await backend.get(name).all()).map((m) => m.toJSON()));
+      try { await fill(load); } catch (e) { replace = true; await fill(before); throw new Error(`${e.message} The stores hold what they held before.`); }
+    } else await R.transaction(() => fill(load));
     let uploads = 0;
     if (prog.app.files && !env.S3_BUCKET && fs.existsSync(path.join(from, 'uploads'))) {
       const dir = path.resolve(root, env.CLUUB_UPLOADS || 'storage/uploads');

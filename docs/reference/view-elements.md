@@ -48,7 +48,7 @@ These take an optional primary argument, which becomes their text (or value, for
 | `badge` | `<span class="badge">` | text | Small pill for counts and statuses. |
 | `item` | `<li>` | text | Meant for use inside `list`. |
 | `button` | `<button type="button">` | label | `type "submit"` overrides the type. |
-| `link` | `<a href="...">` | label | Target set with `to`. |
+| `link` | `<a href="...">` | label | Target set with `to`. An `on click` runs before the visit; with `to nothing` the link goes nowhere. `#top` scrolls to the top of the page. |
 | `image` | `<img src="...">` | image URL | Use `alt`. Children are ignored. |
 | `upload` | `<input type="file">` | a page state | Uploads the chosen file and keeps it in the state. See [`upload`](#upload). |
 | `table` | `<table>` with sorting, search and pages | a list | See [UI kit](#ui-kit). |

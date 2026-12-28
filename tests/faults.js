@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../runtime/node.js';
 import { smtpSend, buildMessage } from '../runtime/email.js';
+import { leavingTests } from './leaving.js';
 import { compile, formatAll } from '../compiler/index.js';
 import { createBackendR, instantiate, createBackend, runInContext } from '../runtime/core.js';
 import { storeFactoryFor } from '../runtime/node.js';
@@ -62,6 +63,7 @@ export async function runFaults(ok, bad) {
   console.error = () => {}; // the servers report what these tests do to them
   serverTests(test, same);
   await storeTests(test, same);
+  leavingTests(test, same);
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
   console.error = loud;
 }

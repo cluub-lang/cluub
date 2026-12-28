@@ -250,7 +250,7 @@ export function startServer({ input = process.stdin, output = process.stdout, on
     const add = (list) => list.forEach((t, i) => {
       if (t.type !== 'name') return;
       const dot = list[i - 1]?.type === 'op' && list[i - 1].value === '.';
-      out.push({ value: t.value, line: t.line, col: t.col, dot, owner: dot && list[i - 2]?.type === 'name' ? list[i - 2].value : null });
+      out.push({ value: t.value, line: t.line, col: t.col, dot, before: list[i - 1]?.type === 'name' ? list[i - 1].value : null, owner: dot && list[i - 2]?.type === 'name' ? list[i - 2].value : null });
     });
     add(toks);
     toks.forEach((t, i) => {
@@ -295,11 +295,23 @@ export function startServer({ input = process.stdin, output = process.stdout, on
     if (sym.kind !== 'member') return out;
     const d = sym.decl, name = sym.member.name;
     const [from, to] = declSpan(res, d);
+    // Inside its declaration the name alone can also be a parameter, a local, the key of an object, a named value
+    // (`place(title: title)`) or a word of the language (`input title, label label`): only what the checker linked counts.
+    const linked = new Set();
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (n.kind === 'Name' && n.name === name && ['state', 'action'].includes(n.ref?.kind)) linked.add(`${n.line}:${n.col}`);
+      for (const [k, v] of Object.entries(n)) if (!['ref', 'decl', 'resolved', 'type'].includes(k)) walk(v);
+    };
+    walk(d);
+    const def = memberLocation(proj, d, sym.member)?.range.start;
     for (const [f, src] of Object.entries(proj.files)) {
       for (const t of nameTokens(f, src)) {
         if (t.value !== name) continue;
         const qualified = t.dot && t.owner === d.name;
-        const local = f === d.file && t.line >= from && t.line <= to && !t.dot;
+        const local = f === d.file && t.line >= from && t.line <= to && !t.dot
+          && (linked.has(`${t.line}:${t.col}`) || (def?.line === t.line - 1 && def.character === t.col - 1) || ['then', 'run', 'into'].includes(t.before));
         if (qualified || local) out.push({ uri: uriOf(proj, f), range: { start: { line: t.line - 1, character: t.col - 1 }, end: { line: t.line - 1, character: t.col - 1 + name.length } } });
       }
     }
@@ -473,6 +485,16 @@ export function startServer({ input = process.stdin, output = process.stdout, on
       const refs = references(a.proj, a.res, sym);
       const changes = {};
       for (const r of refs) (changes[r.uri] ||= []).push({ range: r.range, newText: to });
+      // The project must still mean the same: a rename that adds an error is not made.
+      const next = { ...a.proj.files };
+      for (const f of Object.keys(next)) {
+        const edits = changes[uriOf(a.proj, f)]; if (!edits) continue;
+        const lines = next[f].split('\n');
+        for (const e of [...edits].sort((x, y) => y.range.start.character - x.range.start.character)) { const { line, character } = e.range.start; lines[line] = lines[line].slice(0, character) + to + lines[line].slice(e.range.end.character); }
+        next[f] = lines.join('\n');
+      }
+      const errors = (files) => compile(files, a.proj.single ? {} : OPTS).diagnostics.filter((x) => x.severity === 'error').length;
+      if (errors(next) > errors(a.proj.files)) throw new LspError(`Can't rename "${sym.word}" to "${to}": the project would no longer compile, for example because a parameter or value there has that name.`);
       return { changes };
     },
     'textDocument/formatting'(params) {

@@ -178,6 +178,7 @@ Permissions protect the data whatever route reaches it; [route guards](/guide/au
 `cluub backup` writes every saved store (JSON, SQLite, PostgreSQL, MySQL or MongoDB) as a plain JSON file, `backups/<date>/Orders.json`, plus a copy of uploaded files kept on disk, while the app can keep running. `cluub restore backups/<date>` loads such a backup back:
 
 * Restore refuses to add to a store that already has items; add `--replace` to empty those stores first.
+* A restore is all or nothing: every row is checked against the models first, and a backup that doesn't fit leaves the stores as they were.
 * A backup is not tied to the kind of store: back up a JSON-file app and restore it into the same app saved in PostgreSQL to move your data.
 * Ids, and therefore links between items, are kept. Seeds don't run during backup or restore.
 * Uploaded files in S3 are not copied; use your provider's versioning or replication. For large PostgreSQL databases, also use `pg_dump`.
