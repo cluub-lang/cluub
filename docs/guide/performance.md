@@ -124,7 +124,7 @@ Two workers do twice the work. Four are held back by the laptop, not by Cluub: f
 
 **Measured** (Node 24.21, 2026-12-28, medians), a memory store with 5,000 rows, automatic caching off:
 
-| Read | 0.1.0-beta.10 | Now |
+| Read | 0.1.0-beta.10 | 0.1.0-beta.11 |
 |---|---|---|
 | `Rows.where(r => r.group is "g3")`: 500 rows | 3.9 ms | 0.15 ms |
 | the same as `list`, sorted, first 20 | 4.1 ms | 0.10 ms |

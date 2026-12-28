@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.11] - 2026-12-28
+
+Faster reads from memory and JSON stores, the full test suite on Bun and Deno, and a clear error where the compiler used to stay silent.
+
 ### Added
 
 - Docs: measurements [next to Go and Rust](/guide/performance#next-to-go-and-rust), and of [several workers](/guide/performance#several-workers).
