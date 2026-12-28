@@ -134,6 +134,8 @@ Two workers do twice the work. Four are held back by the laptop, not by Cluub: f
 
 Before, every read made a deep copy of every row.
 
+After 0.1.0-beta.12, memory and JSON stores also keep the sort orders that lists ask for. The first list sorted by a field sorts the store; after that each write puts its item in the right place, and "the first 20" reads from the top instead of sorting everything. The api route for the sorted list of the first 20, over HTTP with automatic caching off, went from 7,200 to 32,100 req/s (one process, 32 connections). An order that is written to 200 times without being read is dropped. Stores of fewer than 50 items, and fields that hold lists or mixed values, are sorted each time.
+
 ## Next to Go and Rust
 
 The same small programs and the same two api routes in each language. The code is in `benchmarks/languages/`; `node benchmarks/languages/run.mjs` repeats it. **Measured** on an Apple M3 with Node 24.21, Go 1.27, Rust 1.100 and Python 3.15 (2026-12-28), medians, after a warm-up.

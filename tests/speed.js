@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compile, formatAll } from '../compiler/index.js';
-import { createBackendR, instantiate, createBackend, createKeeper } from '../runtime/core.js';
+import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp } from '../runtime/core.js';
 import { startServer } from '../runtime/node.js';
 import { createFrontend, makeR, h } from '../runtime/client.js';
 import { renderPage, serverSide, toHtml } from '../runtime/render.js';
@@ -915,6 +915,26 @@ function listTests(test, same) {
 // ---------- reading stores ----------
 function storeTests(test, same) {
   const ROWS = (saved = '', allow = '') => `model Row\n  label: text\n  tags: list of text\n  extra: any\n  n: number\n\nstore Rows holds Row${saved}\n${allow}\nservice S\n  uses Rows\n  action fill()\n    for i in [1, 2, 3, 4, 5, 6]\n      Rows.add(Row(label: "r{i}", tags: ["a"], extra: {deep: {n: i}}, n: i))\n`;
+  test('stores: kept sort orders give exactly what sorting gives, through adds, changes, removals and undone transactions', async () => {
+    class M { constructor(d) { Object.assign(this, d); } toJSON() { return { ...this }; } }
+    M.def = { name: 'M' };
+    let seed = 7; const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const word = () => [null, '', 'a', 'B', 'é', '\u{1F600}', '\uFFFD', 'ab', `w${rnd(30)}`][rnd(9)];
+    const store = new MemoryStore('S', M), fields = ['n', 'text', 'on', 'mixed', 'list', 'id'], wrong = [];
+    const fresh = () => ({ n: rnd(8) ? rnd(40) - 20 : rnd(2) ? null : undefined, text: word(), on: !!rnd(2), mixed: rnd(2) ? 1 : 'x', list: [rnd(3)] });
+    let kept = 0, undo = null;
+    for (let i = 0; i < 1500; i++) {
+      const ids = [...store.items.keys()], id = ids[rnd(ids.length || 1)], what = i < 120 ? 0 : rnd(12);
+      if (what < 4) await store.add(new M(fresh())); else if (what < 7) await store.update(id, fresh()); else if (what < 9) await store.remove(id);
+      else if (what === 9 && !undo) undo = { items: new Rows(store.items), next: store.next }; else if (what === 9) { Object.assign(store, undo); undo = null; }
+      if (i % 700 === 699) for (let j = 0; j < 250; j++) await store.update([...store.items.keys()][0], fresh()); // long unread: dropped
+      const sortField = fields[rnd(6)], o = { sortField, sortBy: (x) => x[sortField], descending: !!rnd(2), skip: rnd(3) ? undefined : rnd(9), take: rnd(3) ? rnd(12) : undefined, ...(rnd(2) ? { where: (x) => x.on, query: { op: 'is' } } : {}) };
+      const rows = [...store.items.values()], want = listInApp(o.where ? rows.filter(o.where) : rows, o).map((x) => x.id), got = (await store.list(o)).map((x) => x.id);
+      if (store.items.orders?.get(`${o.descending ? '-' : '+'}${sortField}`)?.list) kept++;
+      if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push([i, o, got, want]);
+    }
+    return same([wrong.slice(0, 1), wrong.length, kept > 700], [[], 0, true]);
+  });
   test('stores: rows that are read are copies, however they are found, and only the rows of the answer are copied', async () => {
     const { backend: be } = backendOf(`${ROWS()}  action spoil(kind: text) -> any\n    let found = []\n    if kind is "where"\n      found = Rows.where(r => r.n > 2 and r.label is "r3")\n    if kind is "list"\n      found = Rows.list(where: r => r.label is "r3", sortBy: r => r.n, take: 1)\n    if kind is "page"\n      found = Rows.list(sortBy: r => r.n, skip: 2, take: 1)\n    if kind is "all"\n      found = Rows.all().skip(2).take(1)\n    let row = found.first\n    row.tags.add("spoiled")\n    row.extra.deep.n = 99\n    row.n = 99\n    return Rows.get("3")\n  action changing() -> any\n    let seen = Rows.where(r => r.tags.add("x") > 0)\n    return [seen.count, Rows.get("3")]\n  action few() -> number\n    return Rows.list(where: r => r.n > 1, sortBy: r => r.n, take: 2).count + Rows.where(r => r.n is 5).count\n`);
     const S = be.get('S'); await S.fill();

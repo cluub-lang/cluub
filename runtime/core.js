@@ -327,6 +327,67 @@ export function listInApp(rows, o, { sort = true, slice = true } = {}) {
   }
   return out;
 }
+// The items of a store by id, in the order they were added. It also keeps the sort orders that lists ask for, so
+// "the 20 newest" takes the first 20 instead of sorting everything. Each write puts its item in the right place.
+const ORDERED_FROM = 50, UNREAD_WRITES = 200;
+export class Rows extends Map {
+  // The items sorted by a field, as listInApp sorts them, or null when they can't be kept that way.
+  sorted(field, descending) {
+    if (this.size < ORDERED_FROM) return null;
+    this.orders ||= new Map();
+    const name = `${descending ? '-' : '+'}${field}`;
+    let o = this.orders.get(name);
+    if (!o) {
+      if (this.orders.size >= 8) this.orders.delete(this.orders.keys().next().value);
+      o = { field, descending, type: null, seq: 0, list: [], at: new Map(), unread: 0 };
+      this.orders.set(name, o);
+      for (const x of this.values()) if (!this.enter(o, x)) break;
+      o.list?.sort((a, b) => this.compare(o, a, b));
+      o.ready = true;
+    }
+    o.unread = 0;
+    return o.list;
+  }
+  // null: a value that doesn't sort by itself (a list, not a number, or text among numbers), so nothing is kept.
+  enter(o, x) {
+    const v = x[o.field], key = v === undefined ? null : v;
+    if (!Object.hasOwn(x, o.field) || (key !== null && (!['string', 'number', 'boolean'].includes(typeof key) || key !== key || (o.type ||= typeof key) !== typeof key))) { o.list = o.at = null; return null; }
+    const e = { key, x, seq: o.at.get(x.id)?.seq ?? o.seq++ };
+    o.at.set(x.id, e);
+    if (!o.ready) o.list.push(e);
+    return e;
+  }
+  each(write) {
+    for (const [name, o] of this.orders || []) {
+      if (++o.unread > UNREAD_WRITES) this.orders.delete(name); // written to much more than read
+      else if (o.list) write(o);
+    }
+  }
+  set(id, x) {
+    this.each((o) => {
+      const old = o.at.get(id);
+      if (old) o.list.splice(this.place(o, old), 1);
+      const e = this.enter(o, x);
+      if (e) o.list.splice(this.place(o, e), 0, e);
+    });
+    return super.set(id, x);
+  }
+  delete(id) {
+    this.each((o) => { const old = o.at.get(id); if (old) { o.list.splice(this.place(o, old), 1); o.at.delete(id); } });
+    return super.delete(id);
+  }
+  clear() { this.orders = null; super.clear(); }
+  compare(o, a, b) {
+    if (a.key === null || b.key === null) return a.key === b.key ? a.seq - b.seq : a.key === null ? 1 : -1;
+    const c = compareKeys(a.key, b.key);
+    return c ? (o.descending ? -c : c) : a.seq - b.seq;
+  }
+  place(o, e) { // where e is in the list, or belongs
+    let lo = 0, hi = o.list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.compare(o, o.list[mid], e) < 0) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+}
 // For database stores: WHERE, ORDER BY and LIMIT / OFFSET as far as SQL can give the same answer.
 // d also has order(col, kind) for how a column sorts, and limit(take, skip) for the paging clause.
 export function sqlList(o, M, d, seq) {
@@ -664,7 +725,7 @@ const PLAIN = new Set(['string', 'number', 'boolean', 'undefined']);
 const complete = (q) => !!q && (q.op ? true : q.not ? complete(q.not) : (q.and || q.or || [null]).every(complete));
 
 export class MemoryStore {
-  constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
+  constructor(name, M) { this.name = name; this.M = M; this.items = new Rows(); this.next = 1; }
   copy(item) {
     const row = item.toJSON();
     for (const k in row) { const v = row[k]; if (v !== null && !PLAIN.has(typeof v)) row[k] = structuredClone(v); } // lists; `any` fields may hold objects too
@@ -676,7 +737,7 @@ export class MemoryStore {
     const tx = requestContext()?.tx;
     if (!tx) return localGate.wait();
     const part = await tx.local();
-    if (write && this.items && !part.saved.has(this)) part.saved.set(this, { items: new Map(this.items), next: this.next });
+    if (write && this.items && !part.saved.has(this)) part.saved.set(this, { items: new Rows(this.items), next: this.next });
   }
   async all() { await this.enter(); return [...this.items.values()].map((x) => this.copy(x)); }
   async find(id) { await this.enter(); const x = this.items.get(String(id)); return x ? this.copy(x) : null; }
@@ -716,6 +777,13 @@ export class MemoryStore {
     // Filtered and sorted by plain fields only: copy just the items of the page.
     if ((!o.where || complete(o.query)) && (!o.sortBy || o.sortField) && this.items) {
       await this.enter();
+      const kept = o.sortBy ? this.items.sorted(o.sortField, !!o.descending) : null;
+      if (kept) {
+        const out = [], take = o.take ?? Infinity;
+        let skip = o.skip || 0;
+        for (let i = 0; i < kept.length && out.length < take; i++) if (!o.where || o.where(kept[i].x)) { if (skip) skip--; else out.push(this.copy(kept[i].x)); }
+        return out;
+      }
       const rows = [...this.items.values()];
       return listInApp(o.where ? rows.filter(o.where) : rows, o).map((x) => this.copy(x));
     }

@@ -6,6 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- Lists with `sortBy` from memory and JSON stores [no longer sort everything each time](/guide/performance#reading-stores): the store keeps the order up to date. The first 20 of a group from 5,000 rows, over HTTP and without automatic caching, went from 7,200 to 32,100 requests a second.
 - The server answers small requests [about 30% faster](/guide/performance#requests): answers go out in one write with their length, and request logs are written together.
 - [Browser files](/guide/performance#browser-files) are compressed at build time, a quarter smaller before that, and kept by browsers until the next build that changes something. The first visit downloads 28 KB instead of 113 KB, and later visits ask for no files.
 - CI tests the MySQL and MongoDB stores against real databases, as it did PostgreSQL, on Node, [Bun and Deno](/guide/deployment#what-cluub-build-produces). `bash tests/databases.sh start` starts the same databases for [local tests](/contributing).
