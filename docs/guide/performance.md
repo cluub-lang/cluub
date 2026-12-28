@@ -221,9 +221,10 @@ That is the best case. The first request after each change does the whole work, 
 A page arrives as ready HTML with its data in it. For each page address the server runs the page's own code for that visitor (starting values, `when loaded`, the view), makes the `get` calls itself, and sends the finished HTML plus the answers it used. The browser then takes over the elements that are already there: it runs `when loaded` once with the sent answers, so no call is made twice, nothing flashes, and what the visitor already typed, the focus and the scroll position stay. There is nothing to write.
 
 * **Calls the server makes.** Only `get` routes that change nothing and call nothing outside the app (no store writes, AI, `client` calls, email, `notify`, sign-in). The browser makes the others, and the page arrives as it looks while it waits for them.
+* **Slow data doesn't hold up the page.** When a call takes longer than 0.05 seconds, the page goes out as it looks at that moment, with its scripts. Each answer follows in the same response as soon as it is there, and the browser waits for it instead of asking again. So the page can be seen and used while the rest is on its way. (A proxy that collects responses before passing them on undoes this. The server asks nginx not to, with `x-accel-buffering: no`.)
 * **Private data.** The calls run as the visitor who asked for the page, with the same guards, store permissions and `rateLimit` as a call from their browser. Pages are sent with `cache-control: no-store`.
 * **Guards.** A page `for signed in else go to "/login"` answers a signed-out visitor with a redirect.
-* **When the server can't draw a page** (its `when loaded` goes to another page, it fails, or it takes over a second), the browser draws it, as before.
+* **When the server can't draw a page** (its `when loaded` goes to another page, it fails, or its own code takes too long), the browser draws it, as before. A page that was already sent while it waited for data finishes in the browser. Answers that take over 10 seconds are asked for again by the browser.
 * **Page code also runs on the server**, but never for long. A page that makes more than 50 calls, stays in a `while` loop for 0.1 seconds without a pause or keeps going from page to page is left to the browser. `sleep` doesn't wait there: the page is sent as it looks at that moment. `log` in page code writes only to the visitor's console. A `for` over a very long list is not stopped, so don't let the address (`query`) decide how long a list gets.
 * **Dates and numbers** in the visitor's own time zone or language can differ from the server's; the browser corrects them when it takes over.
 
@@ -240,6 +241,14 @@ A page arrives as ready HTML with its data in it. For each page address the serv
 | Server: static page | 24,178 req/s (empty page) | 17,687 req/s (drawn) |
 
 The server does more work per page view; in return the browser no longer asks for the data in a second request.
+
+A page with slow data, **measured** the same way (one call of 1 ms, then one of 250 ms, then one of 200 ms, 2026-12-28, median of 5):
+
+| | 0.1.0-beta.12 | Now |
+|---|---|---|
+| first content on the screen | 576 ms | 128 ms |
+| usable | 636 ms | 185 ms |
+| all data there | 488 ms | 463 ms |
 
 ## Browser files
 

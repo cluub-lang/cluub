@@ -29,11 +29,12 @@ function backendOf(src) {
   return { R, prog, backend: createBackend(prog, R), r };
 }
 // A built project with a running server. files: { "app.clb": "..." }.
-async function serve(files, { env = {}, ...opts } = {}) {
+async function serve(files, { env = {}, edit = null, ...opts } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-speed-'));
   for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
   fs.writeFileSync(path.join(dir, '.env'), Object.entries({ CLUUB_SECRET: 's'.repeat(40), ...env }).map(([k, v]) => `${k}=${v}`).join('\n'));
   await new Promise((resolve, reject) => execFile(process.execPath, [CLI, 'build'], { cwd: dir }, (e, out, err) => (e ? reject(new Error(out + err)) : resolve())));
+  if (edit) for (const f of ['server.mjs', 'server.js']) fs.writeFileSync(path.join(dir, 'dist', f), edit(fs.readFileSync(path.join(dir, 'dist', f), 'utf8')));
   const start = () => startServer({ root: dir, dist: path.join(dir, 'dist'), port: 0, quiet: true, ...opts });
   const srv = await start();
   return { dir, srv, start, base: `http://127.0.0.1:${srv.port}`, async stop() { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
@@ -505,7 +506,8 @@ function renderingTests(test, same) {
         if (health.status !== 200 || page.status !== 200 || performance.now() - t > 5000) // the server's limit is 1 s; the rest is for a busy machine
           slow.push([p, health.status, page.status, Math.round(performance.now() - t)]);
       }
-      return same([slow, html], [[], { '/poll': false, '/x': false, '/x2': false, '/spin': false, '/spin2': false, '/clock': true }]);
+      delete html['/poll']; // drawn or not: it depends on whether its 50 calls take longer than 50 ms
+      return same([slow, html], [[], { '/x': false, '/x2': false, '/spin': false, '/spin2': false, '/clock': true }]);
     } finally { await app.stop(); }
   });
   test('server rendering: nothing of a page runs on after its answer; its `log` is not written on the server', async () => {
@@ -590,6 +592,27 @@ function renderingTests(test, same) {
   test('hydration: attributes only the server drew are removed', async () => {
     const t = await takeOver('page P at "/"\n  state n = 0\n  view\n    if n is 0\n      button "Ask"\n', { api, change: (root) => { const b = root.all('button')[0]; for (const k of ['disabled', 'aria-label', 'class']) b.setAttribute(k, 'x'); } });
     return same(t.root.all('button')[0].attrs, { type: 'button' });
+  });
+  const SLOW = {
+    'app.clb': 'app Slow\n',
+    'models/m.clb': 'model Account\n  name: text\n  role: text = "user"\n', 'data/d.clb': 'store Accounts holds Account\n',
+    'services/s.clb': 'service Slow\n  uses Accounts\n  action wait(ms: number, what: text) -> text\n    sleep(ms)\n    return "{what} <b>"\n  action mine(ms: number) -> text\n    sleep(ms)\n    if user is nothing\n      return "nobody"\n    return "secret of {user.id}"\n  action login(name: text)\n    let a = Accounts.add(Account(name: name))\n    sign in a\n',
+    'api/a.clb': 'api SlowApi at "/api"\n  uses Slow\n  get wait at "/wait" with ms: number, what: text\n    return Slow.wait(ms, what)\n  get mine at "/mine" with ms: number\n    return Slow.mine(ms)\n  post login at "/login" with name: text\n    Slow.login(name)\n',
+    'ui/pages/p.clb': 'page Home at "/"\n  uses SlowApi\n  state a = "-"\n  state b = "-"\n  state c = "-"\n  state n = 0\n  when loaded\n    a = SlowApi.wait(1, "quick")\n    b = SlowApi.wait(250, "slow")\n    c = SlowApi.wait(200, "after {b}")\n  action add()\n    n = n + 1\n  view\n    heading "Top"\n    text "[{a}] [{b}] [{c}]"\n    button "n{n}", on click add\n\npage Mine at "/mine" for signed in\n  uses SlowApi\n  state a = "-"\n  when loaded\n    a = SlowApi.mine(200)\n  view\n    text "[{a}]"\n\npage Quick at "/quick"\n  uses SlowApi\n  state a = "-"\n  when loaded\n    a = SlowApi.wait(1, "quick")\n  action wipe()\n    a = ""\n  view\n    text "[{a}]"\n    button "x", on click wipe\n',
+  };
+  test('pages in pieces: the page goes out while its data is on the way, the answers follow, and each visitor gets only their own', async () => {
+    // `sleep` stands for a slow database, so these routes may run before the page asks for them.
+    const app = await serve(SLOW, { edit: (js) => js.replace(/\{method:"GET", name:"(wait|mine)",/g, '$& safe:true,') });
+    try {
+      const ann = visitor(app.base); await ann.post('/api/login', { name: 'ann' });
+      const read = async (at, cookie = '', method = 'GET') => { const t = performance.now(), r = await fetch(app.base + at, { method, redirect: 'manual', headers: { cookie } }); const parts = []; for await (const c of r.body || []) parts.push([performance.now() - t, Buffer.from(c).toString()]); return { r, parts, text: parts.map((x) => x[1]).join('') }; };
+      const home = await read('/'), more = [...home.text.matchAll(/class="cluub-late">(.*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const data = JSON.parse(/id="cluub-data">(.*?)<\/script>/.exec(home.text)[1]), quick = await read('/quick'), head = await read('/', '', 'HEAD'), guest = await read('/mine');
+      const mine = [await ann.page('/mine'), await visitor(app.base).page('/mine')].map((r) => (r.text.match(/secret of \w+/g) || []).length);
+      return same([home.parts[0][1].includes('[quick &lt;b&gt;] [-] [-]'), home.parts[0][1].includes('cluub-late'), home.parts[0][0] < home.parts.at(-1)[0] - 150, data.answers.length, data.late.length, more.map((m) => [m.answers.map((a) => a[2]), m.late.length]), home.text.includes('<b>'), / async /.test(home.text), home.r.headers.get('cache-control'), /unsafe-inline/.test(home.r.headers.get('content-security-policy')),
+        quick.text.includes('[quick &lt;b&gt;]'), / async /.test(quick.text), head.text, guest.text.includes('cluub-late'), mine],
+      [true, false, true, 1, 1, [[['slow <b>'], 1], [['after slow <b> <b>'], 0], [[], 0]], false, true, 'no-store', false, true, false, '', false, [1, 0]]);
+    } finally { await app.stop(); }
   });
   test('themes: a name this app does not have (a cookie of another app on the host) is not used', async () => {
     const app = await serve({ 'app.clb': 'app A\n  theme "Brand"\n', 'ui/themes/b.clb': 'theme Brand\n  primary "#123456"\n', 'ui/themes/d.clb': 'theme Dark\n  primary "#654321"\n', 'ui/pages/p.clb': 'page P at "/"\n  view\n    text "{currentTheme}"\n' });

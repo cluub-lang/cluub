@@ -463,28 +463,38 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     let saved = null;
     try { saved = decodeURIComponent(/(?:^|;\s*)cluub_theme=([^;]+)/.exec(String(req.headers.cookie || ''))?.[1] || ''); } catch { /* not ours */ }
     const theme = front.themes?.includes(saved) ? saved : settings.theme || null; // a cookie is shared by all apps on this host
-    const page = await renderPage(front, { path: url.pathname + url.search, ask, theme, tick: setImmediate });
+    // Fills the empty page: as HTML, with the answers it used.
+    const fill = (page) => {
+      let html = readShell();
+      const put = (from, to) => { html = html.replace(from, () => to); };
+      if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
+      if (page.title) put(/<title>[^<]*<\/title>/, `<title>${escapeHtml(page.title)}</title>`);
+      if (theme) put('<html ', `<html data-theme="${escapeHtml(theme)}" `);
+      // A page without anything to run is only HTML: no scripts, no data. (`cluub dev` keeps them for hot updates.)
+      if (page.still && !dev) return html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '').replace(/<script type="module"[^>]*><\/script>\n?/, '');
+      // The page's own files, when the build put them apart: asked for at once, not after the scripts before them.
+      const own = (page.parts || []).filter(hasOwnFile);
+      const base = version ? `/_cluub/v-${version}` : '/_cluub';
+      if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="${base}/pages/${n}.js">\n`).join('')}</head>`);
+      put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [], ...(page.waiting ? { late: page.waiting } : {}) })}</script>\n<script type="module"${page.waiting ? ' async' : ''}`);
+      return html;
+    };
+    // Made for this visitor, now: never kept by the browser or a proxy. (no-store: Back asks again, after a sign-out or with another theme.)
+    const headers = { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP };
+    // A page whose data takes long goes out at once as it is, with its scripts; the answers follow in the same
+    // response, and the browser waits for them instead of asking again. (x-accel-buffering: nginx passes it on at once.)
+    const early = req.method === 'GET' ? (page) => {
+      const html = fill(page), end = html.lastIndexOf('</body>');
+      res.writeHead(200, { ...headers, 'x-accel-buffering': 'no' });
+      res.write(html.slice(0, end));
+    } : null;
+    const more = (m) => { if (!res.destroyed) res.write(`<script type="application/json" class="cluub-late">${scriptJson(m)}</script>\n<script type="application/json"></script>\n`); }; // the empty one: the one before it is complete
+    const page = await renderPage(front, { path: url.pathname + url.search, ask, theme, tick: setImmediate, early, more });
+    if (page.sent) { res.end('</body>\n</html>\n'); return true; }
     const to = page.redirect && encodeURI(page.redirect).replace(/%25/g, '%'); // letters outside English, as in url.pathname
     if (to && to.split('?')[0] !== url.pathname) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); return true; }
-    let html = readShell();
-    const put = (from, to) => { html = html.replace(from, () => to); };
-    if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
-    if (page.title) put(/<title>[^<]*<\/title>/, `<title>${escapeHtml(page.title)}</title>`);
-    if (theme) put('<html ', `<html data-theme="${escapeHtml(theme)}" `);
-    // A page without anything to run is only HTML: no scripts, no data. (`cluub dev` keeps them for hot updates.)
-    if (page.still && !dev) {
-      html = html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '').replace(/<script type="module"[^>]*><\/script>\n?/, '');
-      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP, 'content-length': Buffer.byteLength(html) }); // no-store: Back asks again, after a sign-out or with another theme
-      res.end(html);
-      return true;
-    }
-    // The page's own files, when the build put them apart: asked for at once, not after the scripts before them.
-    const own = (page.parts || []).filter(hasOwnFile);
-    const base = version ? `/_cluub/v-${version}` : '/_cluub';
-    if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="${base}/pages/${n}.js">\n`).join('')}</head>`);
-    put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
-    // Made for this visitor, now: never kept by the browser or a proxy.
-    res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP, 'content-length': Buffer.byteLength(html) });
+    const html = fill(page);
+    res.writeHead(200, { ...headers, 'content-length': Buffer.byteLength(html) });
     res.end(html);
     return true;
   }

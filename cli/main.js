@@ -288,6 +288,21 @@ const live = (cb) => {
 const sent = document.getElementById('cluub-data');
 const preloaded = sent ? JSON.parse(sent.textContent) : null;
 sent?.remove();
+// Data that wasn't ready yet comes at the end of this page, answer by answer: the calls that need it wait for that.
+if (preloaded?.late) preloaded.more = (use) => {
+  let seen = null;
+  const read = () => {
+    const whole = document.readyState !== 'loading';
+    for (const el of document.querySelectorAll('script.cluub-late')) {
+      if (!whole && !el.nextElementSibling) return;
+      el.remove();
+      try { use(JSON.parse(el.textContent)); } catch { /* the connection broke off in it */ }
+    }
+    if (whole) { seen?.disconnect(); use(null); }
+  };
+  if (document.readyState === 'loading') { seen = new MutationObserver(read); seen.observe(document.body, { childList: true }); document.addEventListener('DOMContentLoaded', read, { once: true }); }
+  read();
+};
 const fe = bootClient(program, { root: document.getElementById('app'), request, live, preloaded, sourceMapUrl: new URL('./app.client.js.map', import.meta.url).href, pageModule: (name) => import(\`./pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Hot updates: the dev server reports each new build. A build it can apply in place comes with the new
 // client program: it is swapped in and the open page keeps its state; anything else reloads the page.

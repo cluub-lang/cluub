@@ -491,8 +491,18 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   // the answers of the get calls it made for that }. The page's own calls take those answers, and nothing is drawn
   // until they did, so the visitor never sees the page go back to its empty state.
   let answers = preloaded?.answers || [], adopting = !!preloaded?.html, holding = !!preloaded;
+  // Calls the server was still waiting for when it sent the page (preloaded.late): their answers come in the rest of the
+  // page (preloaded.more), each with the calls it waits for after that. One it no longer waits for is asked for as usual.
+  let late = (preloaded?.more && preloaded.late) || [], waits = [];
+  if (late.length) preloaded.more((m) => {
+    answers.push(...(m?.answers || [])); late = m?.late || [];
+    const now = waits; waits = [];
+    for (const w of now) w();
+    if (!late.length) setTimeout(() => { if (!holding) answers = []; }, 0);
+  });
   const ask = (method, url, ...more) => {
     const i = method === 'GET' ? answers.findIndex((a) => a[0] === url) : -1;
+    if (i < 0 && method === 'GET' && late.includes(url)) return new Promise((go) => { waits.push(() => go(ask(method, url, ...more))); });
     if (i < 0) return request(method, url, ...more);
     const [[, status, body]] = answers.splice(i, 1);
     return Promise.resolve({ status, body });
