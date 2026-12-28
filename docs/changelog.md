@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.10] - 2026-12-28
+
+Faster action calls and page requests, without changes to your code.
+
 ### Changed
 
 - Calls to actions that never wait (no store, client, AI or other waiting work, also in the actions they call) are now plain function calls. An action that calls itself many times runs [about 17 times faster](/guide/performance#action-calls), and nothing changes in your code.

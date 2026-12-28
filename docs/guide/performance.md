@@ -95,9 +95,9 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 
 ### Requests
 
-**Method:** `benchmarks/app` built with 0.1.0-beta.9 and with the version after it, one process each, in turns, 5 runs of 1.2 seconds with 32 connections, load generator on the same machine (Node 24.21, 2026-12-28). Medians.
+**Method:** `benchmarks/app` built with 0.1.0-beta.9 and with 0.1.0-beta.10, one process each, in turns, 5 runs of 1.2 seconds with 32 connections, load generator on the same machine (Node 24.21, 2026-12-28). Medians.
 
-| Request | 0.1.0-beta.9 | Now |
+| Request | 0.1.0-beta.9 | 0.1.0-beta.10 |
 |---|---|---|
 | a page with nothing to run | 18,315 req/s | 32,516 req/s |
 | a page with data | 14,142 req/s | 22,896 req/s |
@@ -116,7 +116,7 @@ An action that only calls itself, such as `fib` below, can go about 7,000 calls 
 
 **Measured** (Node 24.21, 2026-12-28, median of 5 runs after a warm-up), next to the same program written by hand in JavaScript and in Python 3.15:
 
-| Program | 0.1.0-beta.9 | Now | JavaScript | Python |
+| Program | 0.1.0-beta.9 | 0.1.0-beta.10 | JavaScript | Python |
 |---|---|---|---|---|
 | `fib(25)`: about 250,000 calls | 8.6 ms | 0.5 ms | 0.5 ms | 4.2 ms |
 | counting the primes below 300,000 | 18.9 ms | 16.7 ms | 15.7 ms | 314 ms |
