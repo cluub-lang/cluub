@@ -1,7 +1,7 @@
 // Every ```cluub example of the docs runs in the window beside it. This starts each of those programs the way the window
 // does, without a browser: it must compile, open its page and answer with no program error; the examples that are tests
 // must pass, and the examples of errors must still give the errors they show. See docs/contributing.md, "Live examples".
-import { compile } from '../compiler/index.js';
+import { compile, generateTests } from '../compiler/index.js';
 import '../runtime/node.js'; // requests that run at the same time keep to their own visitor, as on a server
 import { CluubRuntimeError } from '../runtime/core.js';
 import { textOf, findNode } from '../runtime/client.js';
@@ -14,13 +14,14 @@ import { standIn, PACKAGES, ENV } from '../docs/.vitepress/demos/stand-ins.js';
 const findAll = (tree, want) => { const out = []; findNode(tree, (n) => { if (want(n)) out.push(n); return false; }); return out; };
 const pause = () => new Promise((r) => setTimeout(r, 2));
 
-async function runPage(demo, say) {
-  const { server, client } = compileDemo(compile, demo, demo.code);
+async function runPage(demo, say, code = demo.code) {
+  const { server, client, ...built } = compileDemo(compile, demo, code);
+  if (!built.ok) { say('it does not compile'); return; }
   const app = await startDemo({ ...demo, server, client }, {
     fetchImpl: standIn(0),
     onError: (e) => { if (!(e instanceof CluubRuntimeError)) say(`program error: ${e.stack}`); }, // `fail ... status 502` is the program's own answer
   });
-  const fe = app.open({ headless: true, quiet: true, onNavigate() {}, leave() {} }).start(demo.open);
+  const fe = app.open({ headless: true, quiet: true, onNavigate() {}, leave() {} }).start(app.first(demo.open));
   const settle = async () => { await fe.settle(); await pause(); await fe.settle(); };
   await settle();
   if (fe.crash) say(`the page crashed: ${fe.crash.message}`);
@@ -55,7 +56,18 @@ export async function checkDemos({ ok, bad }) {
           const codes = [...new Set(compileDemo(compile, d, d.code).diagnostics.filter((x) => x.severity === 'error').map((x) => x.code))].sort().join(',');
           if (codes !== d.codes) say(`the window shows ${codes}, not ${d.codes}`);
         }
-        if (d.mode === 'app') await runPage(d, say);
+        if (d.mode === 'app') {
+          await runPage(d, say);
+          await runPage(d, (m) => say(`in the playground: ${m}`), d.source);
+          const { decls } = compile({ 'main.clb': d.source }), at = decls.filter((x) => x.kind === 'Page').map((x) => x.pathText);
+          if (new Set(at).size < at.length) say(`two pages have the same address: ${at.join(', ')}`);
+        }
+        // The Tests tab of the playground: the example's own tests and the ones Cluub writes for it.
+        if (d.source) {
+          const g = compile({ 'main.clb': d.source, ...generateTests(compile({ 'main.clb': d.source }).decls) });
+          const r = g.ok && await runTests({ serverCode: g.server, clientCode: g.client, npm: PACKAGES, env: ENV });
+          if (!r || r.failed) say(`the playground's tests fail: ${r ? r.results.filter((t) => !t.ok).map((t) => `${t.name}: ${t.error.message}`).join('\n') : 'they do not compile'}`);
+        }
         if (d.tests) {
           const c = compileDemo(compile, d, d.testCode || d.code), r = await runTests({ serverCode: c.server, clientCode: c.client, npm: PACKAGES, env: ENV });
           if (!r.results.length) say('no test ran');

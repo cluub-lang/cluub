@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, onMounted, watch, nextTick } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { compile, formatDiagnostic, generateTests, explain } from '../../../compiler/index.js';
-import { createBackendR, instantiate, createBackend, makeR, ctxFromHeaders } from '../../../runtime/core.js';
-import { createFrontend, h } from '../../../runtime/client.js';
 import { runTests } from '../../../runtime/testing.js';
 import themeCss from '../../../runtime/theme.css?raw';
+import { startDemo, NOBODY } from '../demos/demo-app.js';
+import { standInPictures, leaving, catchLinks } from '../demos/surroundings.js';
+import { standIn, PACKAGES, ENV } from '../demos/stand-ins.js';
 import { examples } from './examples.js';
 
 const names = Object.keys(examples);
@@ -18,7 +19,12 @@ const testing = ref(false);
 const frame = ref(null);
 const editor = ref(null);
 const path = ref('/');
-let timer = null;
+const note = ref('');
+const who = ref(NOBODY);
+// The docs example this program came from (`&demo=guide/data.md:3` in the address): how its window starts it.
+const demo = ref(null);
+let demoName = '', running = null, wanted = null, timer = null;
+const people = computed(() => (demo.value?.auth ? [[NOBODY, 'nobody'], ['user', 'Ada (user)'], ...demo.value.auth.roles.filter((r) => r !== 'user').map((r) => [r, `Ada (${r})`])] : []));
 
 const errors = computed(() => (result.value?.diagnostics || []).filter((d) => d.severity === 'error'));
 const others = computed(() => (result.value?.diagnostics || []).filter((d) => d.severity !== 'error'));
@@ -35,30 +41,45 @@ async function mount(r) {
   doc.open();
   doc.write(`<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}</style><style>${extraCss}</style></head><body><div id="app"></div></body></html>`);
   doc.close();
+  running?.stop();
+  running = null;
+  note.value = '';
   if (!r.ok) return;
-  const settings = {};
-  const R = createBackendR({ settings, fakeAI: true });
-  R.authSecret = `playground-${Math.random()}`; // sessions and link tokens work without a server
-  const prog = instantiate(r.server, R);
-  Object.assign(settings, prog.app.settings);
-  const backend = createBackend(prog, R, { dev: true, onError: (e) => console.warn(e) });
-  await backend.seedStores(); // `seed` blocks fill the empty stores, as on a real start
-  if (mine !== mountId) return;
-  // The signed-in user lives here (a real browser keeps it in a cookie).
-  const session = { user: null };
-  const request = async (m, u, b, hd) => {
-    const ctx = { ...ctxFromHeaders(hd), user: session.user };
-    const res = await backend.dispatch(m, u, b, ctx);
-    if (res.session !== undefined) session.user = ctx.user;
-    return res;
-  };
-  const clientProg = instantiate(r.client, makeR({ h }));
-  if (!clientProg.pages.length) {
-    doc.getElementById('app').innerHTML = '<main class="cluub-page"><p class="muted">This program has no pages. Add a <code>page Home at "/"</code> to see a preview.</p></main>';
+  // An example of the docs gets the same made-up answers from outside as in its window; other programs use the network.
+  const program = { server: r.server, client: r.client }, root = doc.getElementById('app');
+  const options = { onError: (e) => console.warn(e), onLog: (t) => console.log('[log]', t), fetchImpl: demo.value ? standIn(150) : undefined };
+  let app;
+  try {
+    // The example's sample items may not fit its stores any more once the code is edited: then it starts without them.
+    app = await startDemo({ ...demo.value, ...program }, options).catch((e) => { if (!demo.value) throw e; return startDemo({ ...demo.value, items: {}, old: null, ...program }, options); });
+  } catch (e) {
+    if (mine === mountId) root.textContent = `This program could not start: ${e.message}`;
     return;
   }
-  createFrontend(clientProg, { request, root: doc.getElementById('app'), doc, onNavigate: (p) => { path.value = p; }, live: (cb) => R.live.subscribe(cb) }).start('/');
+  if (mine !== mountId) return;
+  if (!app.pages.length) {
+    path.value = '';
+    root.innerHTML = '<main class="cluub-page"><p class="muted">This program has no pages. Add a <code>page Home at "/"</code> to see a preview.</p></main>';
+    return;
+  }
+  let fe = null;
+  const say = (text) => { note.value = text; };
+  const start = (to) => {
+    fe?.stop();
+    root.replaceChildren();
+    path.value = wanted = to;
+    fe = app.open({ root, doc, onNavigate: (p) => { path.value = wanted = p; say(''); }, leave: visit }).start(to);
+  };
+  const visit = leaving({ app: () => app, start, here: () => path.value, say });
+  catchLinks(doc, visit);
+  standInPictures(doc, () => app.R.files);
+  const show = (user) => { who.value = !user ? NOBODY : people.value.some(([x]) => x === user.role) ? user.role : 'user'; };
+  show(app.session.user);
+  app.onSession(show);
+  running = { stop: () => fe.stop(), go: (to) => fe.go(to), become(x) { app.become(x); start(app.first(path.value)); } };
+  start(app.first(wanted, demo.value?.open)); // editing the code keeps the open page
 }
+function goTo() { const to = path.value.trim(); running?.go(to.startsWith('/') ? to : `/${to}`); }
 
 function run() {
   const r = compile({ 'main.clb': code.value });
@@ -66,19 +87,21 @@ function run() {
   tests.value = null;
   if (!r.ok && tab.value === 'preview') tab.value = 'problems';
   nextTick(() => mount(r));
-  try { history.replaceState(null, '', '#code=' + btoa(unescape(encodeURIComponent(code.value)))); } catch { /* ignore */ }
+  if (tab.value === 'tests') runAllTests();
+  try { history.replaceState(null, '', '#code=' + btoa(unescape(encodeURIComponent(code.value))) + (demoName ? `&demo=${demoName}` : '')); } catch { /* ignore */ }
 }
 
 async function runAllTests() {
-  if (!result.value?.ok) return;
+  if (!result.value?.ok) { testing.value = false; return; }
+  const mine = result.value; // editing the code makes these results old
   testing.value = true;
   try {
-    const gen = generateTests(result.value.decls);
+    const gen = generateTests(mine.decls);
     const r = compile({ 'main.clb': code.value, ...gen });
     if (!r.ok) { tests.value = { error: r.diagnostics.filter((d) => d.severity === 'error').map((d) => formatDiagnostic(d, r.sources)).join('\n') }; return; }
-    const res = await runTests({ serverCode: r.server, clientCode: r.client });
-    tests.value = { ...res, generated: gen };
-  } finally { testing.value = false; }
+    const res = await runTests({ serverCode: r.server, clientCode: r.client, ...(demo.value ? { npm: PACKAGES, env: ENV } : {}) });
+    if (mine === result.value) tests.value = { ...res, generated: gen };
+  } finally { if (mine === result.value) testing.value = false; }
 }
 
 function jump(d) {
@@ -111,15 +134,34 @@ function onKey(e) {
 
 function syncScroll(e) { const g = e.target.previousElementSibling; if (g) g.scrollTop = e.target.scrollTop; }
 
-watch(example, (n) => { code.value = examples[n]; tab.value = 'preview'; });
+watch(example, (n) => { demo.value = wanted = null; demoName = ''; code.value = examples[n]; tab.value = 'preview'; });
 watch(code, () => { clearTimeout(timer); timer = setTimeout(run, 300); });
 watch(tab, (t) => { if (t === 'tests' && !tests.value) runAllTests(); if (t === 'preview') nextTick(() => mount(result.value)); });
 
-onMounted(() => {
-  const m = location.hash.match(/#code=(.+)/);
-  if (m) { try { code.value = decodeURIComponent(escape(atob(m[1]))); } catch { /* ignore */ } }
+// The program in the address: `#code=...`, from a shared link or from an example of the docs.
+let opening = 0;
+async function open() {
+  const mine = ++opening, m = location.hash.match(/#code=([^&]+)(?:&demo=([\w./-]+):(\d+))?/);
+  if (m) {
+    let text = code.value, from = null;
+    try { text = decodeURIComponent(escape(atob(m[1]))); } catch { /* ignore */ }
+    if (m[2]) try {
+      const { default: pages } = await import('virtual:cluub-demos');
+      from = (await pages[m[2]]()).default.demos[m[3]] || null;
+    } catch { /* the docs changed since: it starts like any program */ }
+    if (mine !== opening) return;
+    demo.value = from;
+    demoName = from ? `${m[2]}:${m[3]}` : '';
+    wanted = null;
+    code.value = text;
+    tab.value = from?.mode === 'tests' ? 'tests' : 'preview';
+    await nextTick();
+    clearTimeout(timer); // it starts right now
+  }
   run();
-});
+}
+onMounted(() => { open(); addEventListener('hashchange', open); });
+onBeforeUnmount(() => { removeEventListener('hashchange', open); clearTimeout(timer); mountId++; running?.stop(); });
 </script>
 
 <template>
@@ -145,8 +187,12 @@ onMounted(() => {
           <button v-for="t in [['preview', 'Preview'], ['problems', `Problems${result?.diagnostics.length ? ' (' + result.diagnostics.length + ')' : ''}`], ['tests', 'Tests'], ['explain', 'Explain'], ['js', 'JavaScript']]" :key="t[0]" :class="{ on: tab === t[0] }" role="tab" @click="tab = t[0]">{{ t[1] }}</button>
         </div>
         <div v-show="tab === 'preview'" class="pg-preview">
-          <div class="pg-url">{{ path }}</div>
+          <div class="pg-url">
+            <input v-model="path" type="text" spellcheck="false" autocapitalize="off" aria-label="Address of the page" @keydown.enter="goTo">
+            <label v-if="people.length">Signed in: <select :value="who" @change="running?.become($event.target.value)"><option v-for="[id, name] in people" :key="id" :value="id">{{ name }}</option></select></label>
+          </div>
           <iframe ref="frame" title="App preview"></iframe>
+          <p v-if="note" class="pg-note" role="status">{{ note }}</p>
         </div>
         <div v-if="tab === 'problems'" class="pg-panel">
           <p v-if="!result?.diagnostics.length" class="pg-ok">No problems. Nice.</p>
@@ -205,7 +251,10 @@ onMounted(() => {
 .pg-tabs button, .pg-roles button { padding: 8px 12px; font-size: 13px; color: var(--vp-c-text-2); border-bottom: 2px solid transparent; white-space: nowrap; }
 .pg-tabs button.on, .pg-roles button.on { color: var(--vp-c-brand-1); border-bottom-color: var(--vp-c-brand-1); font-weight: 600; }
 .pg-preview { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.pg-url { font: 12px var(--vp-font-family-mono); padding: 4px 10px; color: var(--vp-c-text-2); background: var(--vp-c-bg-soft); border-bottom: 1px solid var(--vp-c-divider); }
+.pg-note { margin: 0; padding: 6px 12px; font-size: 13px; border-top: 1px solid var(--vp-c-divider); background: var(--vp-c-bg-soft); }
+.pg-url input { flex: 1; min-width: 80px; font: inherit; color: inherit; background: transparent; padding: 2px 4px; }
+.pg-url label { white-space: nowrap; } .pg-url select { border: 1px solid var(--vp-c-divider); border-radius: 6px; padding: 1px 6px; background: var(--vp-c-bg); color: var(--vp-c-text-1); }
+.pg-url { display: flex; gap: 10px; align-items: center; font: 12px var(--vp-font-family-mono); padding: 4px 10px; color: var(--vp-c-text-2); background: var(--vp-c-bg-soft); border-bottom: 1px solid var(--vp-c-divider); }
 .pg-preview iframe { flex: 1 1 0; min-height: 0; width: 100%; border: 0; background: #fff; }
 .pg-panel { flex: 1 1 0; min-height: 0; overflow: auto; padding: 12px 14px; font-size: 14px; }
 .pg-panel pre { white-space: pre-wrap; font-size: 12px; background: var(--vp-c-bg-soft); padding: 10px; border-radius: 8px; overflow: auto; }

@@ -178,6 +178,8 @@ The docs build puts a window next to every ```` ```cluub ```` block, where the e
 * **An example without a page gets one**, written by `docs/.vitepress/demos/explorer.mjs`: a form for a model or a store, inputs and a **Run** button for each action of a service, a **Send** button for each api route. A block of tests shows its results.
 * **A demo has no network** and an origin of its own, so it can't reach the page around it. AI replies come from the fake AI; outside APIs, npm packages and `env` values are stand-ins from `stand-ins.js`. The window says what is simulated. Never put a real key or real personal data in an example.
 
+* **Edit in playground** opens the same program there. The link names the demo (`&demo=guide/data.md:3`), so the playground starts it at the same address, with the same sample items and the same person signed in. Without that name, a program starts at `/`, or at its first page if it has no `/`. The self-test starts every example this way too.
+
 When an example needs more, put an HTML comment right before the block. Readers don't see it:
 
 ```text

@@ -2,6 +2,7 @@
 // network (see frameHtml in window.js). The docs page sends it the compiled program; it runs the program and tells
 // the page how high it is. Bundled with the runtime by plugin.mjs.
 import { startDemo, NOBODY } from './demo-app.js';
+import { standInPictures, leaving, catchLinks } from './surroundings.js';
 import { PACKAGES, ENV } from './stand-ins.js';
 import { runTests } from '../../../runtime/testing.js';
 
@@ -61,19 +62,8 @@ function measure() {
 new ResizeObserver(measure).observe(document.body);
 new MutationObserver(measure).observe(root, { childList: true, subtree: true });
 
-// ---------- pictures and files ----------
-const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#56B4E9"/><circle cx="250" cy="48" r="22" fill="#E69F00"/><path d="M0 180l90-90 60 60 50-40 120 70z" fill="#009E73"/></svg>')}`;
 let files = null;
-async function realFile(url) {
-  const id = url.match(/\/_cluub\/files\/([^?/]+)/)?.[1], f = id && await files?.get(id);
-  return f ? URL.createObjectURL(new Blob([f.bytes], { type: f.meta.type })) : null;
-}
-document.addEventListener('error', async (e) => {
-  const img = e.target;
-  if (img.tagName !== 'IMG' || img.dataset.demo) return;
-  img.dataset.demo = 'stand-in';
-  img.src = (await realFile(img.getAttribute('src') || '')) || PICTURE;
-}, true);
+standInPictures(document, () => files);
 
 // ---------- the program ----------
 function field(name, control) { return el('label', {}, `${name}`, control); }
@@ -103,25 +93,8 @@ async function runApp(demo) {
     address.value = to;
     fe = app.open({ root, doc: document, onNavigate: (p) => { here = p; address.value = p; say(''); }, leave: visit }).start(to);
   };
-  // An address outside the pages: a sign-in route goes to the (made-up) provider and back, the rest is only named.
-  async function visit(to) {
-    const path = String(to);
-    if (/^\/(?!\/)/.test(path)) {
-      try { const next = await app.signIn(path.split('?')[0]); if (next) { const there = app.hasPage(next); start(there ? next : here); say(`The provider said yes: a made-up person signed in.${there ? '' : ` In a real app, ${next} opens now.`}`); return; } }
-      catch (e) { say(e.message); return; }
-    }
-    say(/^\/(?!\/)/.test(path) ? `This opens ${path}, which is not part of this example.` : `In a real app, this opens ${path}`);
-  }
-  document.addEventListener('click', (e) => {
-    const a = e.target.closest?.('a[href]');
-    if (!a || !root.contains(a)) return;
-    const to = a.getAttribute('href');
-    if (to.startsWith('#')) { e.preventDefault(); if (to.length > 1) document.getElementById(to.slice(1))?.scrollIntoView(); return; }
-    if (e.defaultPrevented) return; // the program went to one of its own pages
-    e.preventDefault();
-    visit(to);
-  });
-  document.addEventListener('submit', (e) => e.preventDefault());
+  const visit = leaving({ app: () => app, start, here: () => here, say });
+  catchLinks(document, visit);
 
   if (!demo.generated && (app.pages.length > 1 || demo.open !== '/')) {
     address.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const to = address.value.trim(); fe.go(to.startsWith('/') ? to : `/${to}`); } });
@@ -143,7 +116,7 @@ async function runApp(demo) {
     bottomBar.append(b);
   }
   showBars();
-  start(demo.open);
+  start(app.first(demo.open));
 }
 
 async function showTests({ server, client }) {

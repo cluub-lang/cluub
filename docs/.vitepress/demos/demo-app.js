@@ -12,7 +12,7 @@ export async function startDemo(demo, { onLog = () => {}, onError = () => {}, fe
   const settings = {};
   const R = createBackendR({ env: { ...ENV }, settings, fakeAI: true, fetchImpl });
   R.authSecret = `demo-${Math.random()}`;
-  R.npm = PACKAGES;
+  R.npm = PACKAGES; // see stand-ins.js
   R.log = (...a) => onLog(a.map((x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' '));
   const prog = instantiate(demo.server, R);
   Object.assign(settings, prog.app.settings);
@@ -45,6 +45,10 @@ export async function startDemo(demo, { onLog = () => {}, onError = () => {}, fe
   return {
     R, settings, session, request, schedules, pages: clientProg.pages, routes: backend.routes,
     open: (options) => createFrontend(clientProg, { request, live: (cb) => R.live.subscribe(cb), ...options }),
+    // Where to start: the address asked for if the program has a page there, else its front page, else its first page.
+    first(...wanted) {
+      return [...wanted, '/'].find((to) => to && this.hasPage(to)) || clientProg.pages[0]?.path.replace(/\{\w+\}/g, '1') || '/';
+    },
     hasPage: (to) => clientProg.pages.some((p) => new RegExp(`^${p.path.replace(/\{\w+\}/g, '[^/]+')}$`).test(to.split(/[?#]/)[0])),
     onSession: (f) => changed.add(f),
     become(who) { session.user = visitor(who); },

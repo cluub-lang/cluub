@@ -15,7 +15,9 @@ const heading = computed(() => (!demo.value ? 'Result' : demo.value.mode === 'er
 const notes = computed(() => (demo.value ? [...demo.value.simulated.map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`), ...(demo.value.note ? [demo.value.note] : [])] : []));
 const playground = computed(() => {
   const source = demo.value?.source || demo.value?.code;
-  return source ? `${withBase('/playground')}#code=${btoa(unescape(encodeURIComponent(source)))}` : '';
+  // A demo about the folder rules needs its file name, and the playground has one file. The rest say which demo they are,
+  // so that the playground starts them the same way: the address, the sample items and who is signed in.
+  return source && !demo.value.file ? `${withBase('/playground')}#code=${btoa(unescape(encodeURIComponent(source)))}&demo=${props.page}:${props.n}` : '';
 });
 const label = `Example ${props.n + 1}`;
 

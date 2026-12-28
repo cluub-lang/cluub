@@ -157,7 +157,8 @@ function complete(start, ctx, n, extra = [], from = '') {
   for (const name of extra) need(name, null, n);
   for (let i = 0; i < out.length; i++) for (const name of namesIn(out[i].code)) if (name !== out[i].name) need(name, out[i], out[i].from.n ?? n);
   // Pages and apis that are only named by their address. Pages come from the docs' own examples, not from the library.
-  const near = places(ctx, n, from).filter(addressOf);
+  const needsPages = start.some((d) => d.kind === 'page' || d.kind === 'test'); // else the example gets a page of its own
+  const near = places(ctx, n, from).filter((d) => addressOf(d) && (d.kind === 'api' || needsPages));
   for (let i = 0; i < out.length; i++) for (const to of ['page', 'test', 'layout', 'component'].includes(out[i].kind) ? addressesIn(out[i].code) : []) {
     if (out.some((d) => answers(d, to))) continue;
     const d = near.find((x) => answers(x, to) && (out[i].kind === 'test' || x.from.place !== 'library'));
