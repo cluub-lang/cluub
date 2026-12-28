@@ -207,7 +207,7 @@ No. It's a **beta (0.1.0-beta.12)**. The compiler, runtime and CLI work end to e
 * the language and runtime are young, so expect changes before 1.0,
 * type checking is partial (values are checked at runtime boundaries),
 * rate limits and live updates work within one server process (no clustering yet),
-* the server has no automatic restart, compression or HTTPS. Run it behind a proxy and a process manager ([Deployment](/guide/deployment)).
+* the server has no automatic restart or HTTPS, and doesn't compress pages and api answers. Run it behind a proxy and a process manager ([Deployment](/guide/deployment)).
 
 Use it for prototypes, internal tools and learning. If you deploy, follow the checklist in [Security](/guide/security#checklist-before-going-live).
 

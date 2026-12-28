@@ -3,7 +3,7 @@
 // browser never downloads.
 import { msg, describe } from './messages.js';
 import { ValidationError, Fail, CluubRuntimeError, toError } from './errors.js';
-import { suggest } from '../compiler/diagnostics.js';
+import { suggest } from '../compiler/suggest.js';
 
 export * from './errors.js';
 

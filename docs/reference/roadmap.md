@@ -26,4 +26,4 @@ Cluub's compiler sees the whole app (pages, apis, data and AI) at once, so it ca
 ## Known limits that stay by design
 
 * Component state is kept per position on the page and resets when the visitor leaves the page.
-* The server speaks plain HTTP and has no automatic restart or compression: run it behind a reverse proxy and a process manager ([Deployment](/guide/deployment)).
+* The server speaks plain HTTP and has no automatic restart, and compresses its files but not pages and api answers: run it behind a reverse proxy and a process manager ([Deployment](/guide/deployment)).

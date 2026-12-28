@@ -1,4 +1,7 @@
 // Tests for the speed features: automatic caching, preloading, server rendering, hydration, static pages.
+import http from 'node:http';
+import zlib from 'node:zlib';
+import { shrinkJs, shrinkCss } from '../cli/shrink.js';
 import { createObserver } from '../runtime/observe.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -607,6 +610,28 @@ function renderingTests(test, same) {
       return [left, root.textContent];
     };
     return same([await visit({ html: false, answers: [] }), await visit(null)], [[[['/other', false], ['/other', false]], 'busy0'], [[], 'other']]);
+  });
+  test('browser files: kept for good under the address of this build, compressed, and never kept for another build', async () => {
+    const app = await serve(NOTES);
+    try {
+      const raw = (p, headers = {}, method = 'GET') => new Promise((resolve, reject) => { const q = http.request(app.base + p, { method, headers }, (r) => { const b = []; r.on('data', (d) => b.push(d)); r.on('end', () => resolve({ status: r.statusCode, h: r.headers, body: Buffer.concat(b) })); }); q.on('error', reject); q.end(); });
+      const html = (await raw('/')).body.toString(), base = /"(\/_cluub\/v-\w{12})\/boot\.js"/.exec(html)[1], file = `${base}/runtime/client.js`;
+      const plain = await raw(file), br = await raw(file, { 'accept-encoding': 'gzip, br' }), gz = await raw(file, { 'accept-encoding': 'gzip, br;q=0' }), head = await raw(file, { 'accept-encoding': 'br' }, 'HEAD');
+      const other = await raw(file.replace(/v-\w+/, 'v-000000000000')), old = await raw('/_cluub/runtime/client.js');
+      const got = [html.includes('"/_cluub/runtime'), [plain, br, gz, head].map((r) => [r.status, r.h['content-encoding'] || '', r.h['cache-control'].includes('immutable'), r.h.vary, Number(r.h['content-length']) === r.body.length]),
+        zlib.brotliDecompressSync(br.body).equals(plain.body) && zlib.gunzipSync(gz.body).equals(plain.body), br.body.length < plain.body.length / 3,
+        [other, old].map((r) => [r.status, r.h['cache-control'], r.body.equals(plain.body)]), (await raw(file, { 'if-none-match': plain.h.etag })).status, (await raw(`${base}/../../../server.js`)).status, (await raw(`${base}/gone.js`)).status, plain.body.includes('// ')];
+      // A new build in the same place: the old address is not kept any more.
+      const index = path.join(app.dir, 'dist', 'public', 'index.html'); fs.writeFileSync(index, fs.readFileSync(index, 'utf8').replaceAll(base, '/_cluub/v-newnewnewnew')); fs.utimesSync(index, new Date(), new Date(Date.now() + 5000));
+      got.push((await raw(file)).h['cache-control']);
+      const v = 'accept-encoding';
+      return same(got, [false, [[200, '', true, v, true], [200, 'br', true, v, true], [200, 'gzip', true, v, true], [200, 'br', true, v, false]], true, true, [[200, 'no-cache', true], [200, 'no-cache', true]], 304, 404, 404, false, 'no-cache']);
+    } finally { await app.stop(); }
+  });
+  test('browser files: shrinking keeps strings, templates and regular expressions', () => {
+    const src = 'const a = "// no", b = \'/* no */\'; // yes\n/* yes\n yes */\nconst c = `x // ${ { k: `}  /* in */ ${a /* out */}` }.k }  y\n  // z`;\nconst d = /[/"\'`]\\/\\/ \\s/g.test("a//b"), e = 8 / 2 / 1, f = (8) / 2;\nexport default [a, b, c, d, e, f, (() => { return /`/.source })()];\n';
+    const run = (code) => new Function(code.replace('export default', 'return'))(), small = shrinkJs(src);
+    return same([run(small), /yes|out/.test(small), shrinkJs(small) === small, shrinkCss('/* a */\n.a::after { content: "/* } */  ;" ; margin : 0 1px }\n\n.b  .c, .d { x: y; }')], [run(src), false, true, '.a::after{content: "/* } */  ;";margin : 0 1px}.b .c,.d{x: y;}\n']);
   });
   test('live updates: a change between drawing and connecting is not missed', async () => {
     const { connect } = await import('node:net');

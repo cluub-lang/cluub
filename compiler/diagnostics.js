@@ -1,6 +1,8 @@
 // Diagnostics: every problem Cluub reports has a code, an exact location,
 // a plain-English message and (almost always) a hint telling you how to fix it.
 
+export { distance, suggest } from './suggest.js';
+
 export class CluubError extends Error {
   constructor(diag) {
     super(diag.message);
@@ -15,27 +17,6 @@ export class Reporter {
   hint(d) { this.items.push({ severity: 'hint', ...d }); }
   get errors() { return this.items.filter((d) => d.severity === 'error'); }
   get hasErrors() { return this.errors.length > 0; }
-}
-
-// Levenshtein distance, used for "did you mean ...?" suggestions.
-export function distance(a, b) {
-  const m = a.length, n = b.length;
-  const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
-  for (let j = 1; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1,
-        dp[i - 1][j - 1] + (a[i - 1].toLowerCase() === b[j - 1].toLowerCase() ? 0 : 1));
-  return dp[m][n];
-}
-
-export function suggest(name, candidates) {
-  let best = null, bestD = Infinity;
-  for (const c of candidates) {
-    const d = distance(name, c);
-    if (d < bestD) { bestD = d; best = c; }
-  }
-  return best && bestD <= Math.max(2, Math.floor(name.length / 3)) ? best : null;
 }
 
 const COLORS = { error: '\x1b[31m', warning: '\x1b[33m', hint: '\x1b[36m', dim: '\x1b[2m', bold: '\x1b[1m', reset: '\x1b[0m' };

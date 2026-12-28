@@ -14,7 +14,7 @@ dist/
 ├── client.mjs                     your pages, for drawing the first view on the server (+ .map)
 ├── runtime/                       node.js, client.js, render.js, base.js, core.js, ai.js, errors.js, messages.js, email.js,
 │                                  files.js, saml.js, postgres.js, mysql.js, mongo.js
-├── compiler/diagnostics.js        "did you mean" hints used by the runtime
+├── compiler/suggest.js            "did you mean" hints used by the runtime
 └── public/                        everything the browser can download
     ├── index.html                 page shell (no inline script)
     ├── assets/                    copy of your assets/ folder and theme.css (if present)
@@ -24,10 +24,12 @@ dist/
         ├── pages/                 one file per page, loaded when it is opened (+ .map)
         ├── theme.css, themes.css  the built-in theme and your `theme` declarations
         ├── runtime/               client.js, base.js, errors.js, messages.js
-        └── compiler/diagnostics.js
+        └── compiler/suggest.js
 ```
 
-The whole `dist/` folder is about 800 KB for the `showcase` template. An interactive page downloads about 94 KB of JavaScript (uncompressed, not minified or bundled); a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
+Next to each text file in `public/` lie smaller copies, `X.br` and `X.gz`, which the server sends to browsers that can read them.
+
+The whole `dist/` folder is about 900 KB for the `showcase` template. The first interactive page a visitor opens downloads [about 28 KB](/guide/performance#browser-files), styles included; a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
 
 **`dist/` is standalone.** It contains its own copy of the runtime, so a server only needs Node.js 18 or newer, not the Cluub toolchain:
 
@@ -209,7 +211,7 @@ Reference assets with absolute paths, for example `image "/assets/logo.png", alt
 
 The page's Content-Security-Policy only allows images from the app itself, `data:` URLs and `https:` URLs, and only styles and scripts from the app itself. Put fonts and stylesheets in `assets/` rather than loading them from a CDN.
 
-Static files (`index.html`, the client program, the runtime, `assets/`) are sent with `cache-control: no-cache` and an `ETag`, so browsers check them on each use (a `304` while unchanged) and pick up a deploy at once. A missing file under `/_cluub/`, or a missing address that ends in a file extension such as `.js`, `.css` or `.png`, is a `404`; any other unknown address gets `index.html`, so the app's own pages can show it. The server doesn't compress responses: put gzip in the proxy (in our test, nginx shrank `core.js` from 15,028 to 5,621 bytes).
+Pages ask for Cluub's own files under an address that names their content, `/_cluub/v-HASH/...`. Browsers and CDNs keep those (`immutable`) and ask for them again only after a build that changed something. An address of another build, such as an open tab after a deploy, gets the current file, which isn't kept. Your `assets/` are sent with `cache-control: no-cache` and an `ETag`, so browsers check them on each use (a `304` while unchanged) and pick up a deploy at once. A missing file under `/_cluub/`, or a missing address that ends in a file extension such as `.js`, `.css` or `.png`, is a `404`; any other unknown address gets `index.html`, so the app's own pages can show it. `cluub build` compresses the text files once, with Brotli and gzip, and the server sends the smaller copy. Pages and api answers are made for each visitor and aren't compressed: put gzip in the proxy if yours are large. Browsers accept Brotli only over HTTPS, and get gzip otherwise.
 
 ## Continuous integration
 
@@ -258,7 +260,7 @@ api HealthApi at "/api/health"
 
 ## Behind a reverse proxy (nginx)
 
-The Cluub server already sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and a strict Content-Security-Policy on HTML pages. It doesn't terminate HTTPS or compress responses, and its own [`rateLimit`](/reference/app#limits) counts per process. A reverse proxy covers those. We checked an earlier version of this configuration with `nginx -t` and ran it in `nginx:1.30-alpine` in front of the app: pages loaded, gzip worked, and the rate limit returned 503s after the burst.
+The Cluub server already sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and a strict Content-Security-Policy on HTML pages. It doesn't terminate HTTPS or compress pages and api answers, and its own [`rateLimit`](/reference/app#limits) counts per process. A reverse proxy covers those. We checked an earlier version of this configuration with `nginx -t` and ran it in `nginx:1.30-alpine` in front of the app: pages loaded, gzip worked, and the rate limit returned 503s after the burst.
 
 ```nginx
 # /etc/nginx/conf.d/cluub.conf
@@ -393,7 +395,8 @@ Counts are per server process, like the limits.
 | Body format | JSON only: a body without `Content-Type: application/json` gets `415` |
 | Instances | one process per data folder (in-memory file stores) |
 | Store size | the whole store is held in memory and rewritten on every write. Reads slow down as it grows: about 650 req/s for 2,100 records, see [Performance](/guide/performance) |
-| HTTPS, compression | not built in. Use a proxy |
+| HTTPS | not built in. Use a proxy |
+| Compression | the browser files are compressed by `cluub build`; pages and api answers aren't. Use a proxy for those |
 | CORS | `cors` in `app.clb` lists the other sites that may call the api |
 | Rate limiting | `rateLimit`, `aiLimit`, `aiBudget` in `app.clb` (per process); a proxy for several processes |
 | Authentication | passwords, sessions, Google / GitHub / Microsoft / Okta sign-in, SAML single sign-on and role guards. See [Sign-in and roles](/guide/auth) |

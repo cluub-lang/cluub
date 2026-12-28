@@ -248,6 +248,8 @@ export function loadEnv(root) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const CSP = "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const MAX_BODY = 1_000_000; // bytes
+// Does an Accept-Encoding header allow this one? (`br;q=0` refuses it.)
+const accepts = (header, encoding) => String(header || '').toLowerCase().split(',').some((x) => { const [name, ...rest] = x.trim().split(/\s*;\s*/); return name === encoding && !rest.some((p) => /^q=0(\.0*)?$/.test(p)); });
 const CSRF_PATH = '/_cluub/csrf';
 const BATCH_PATH = '/_cluub/batch';
 const MAX_SAML_BODY = 256 * 1024; // a posted SAMLResponse (form-encoded)
@@ -422,16 +424,25 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     return frontend;
   };
   // The empty page, and which pages have a file of their own. They are kept for a second, so that a new build is seen.
-  let shell = null, shellAt = -Infinity;
+  let shell = null, shellAt = -Infinity, version = null;
   const ownFile = new Map();
   const readShell = () => {
     const now = performance.now();
-    if (dev || now - shellAt > 1000) { shell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8'); shellAt = now; ownFile.clear(); }
+    if (dev || now - shellAt > 1000) { shell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8'); shellAt = now; ownFile.clear(); version = /"\/_cluub\/v-(\w+)\/boot\.js"/.exec(shell)?.[1] || null; }
     return shell;
   };
   const hasOwnFile = (n) => {
     if (!ownFile.has(n)) ownFile.set(n, fs.existsSync(path.join(publicDir, '_cluub', 'pages', `${n}.js`)));
     return ownFile.get(n);
+  };
+  // Is this the version of the files on disk right now? index.html, which names it, goes first in a new build and comes back last.
+  let named = null, namedAt = 0;
+  const isCurrent = (v) => {
+    try {
+      const file = path.join(publicDir, 'index.html'), at = fs.statSync(file).mtimeMs;
+      if (at !== namedAt) { named = /"\/_cluub\/v-(\w+)\/boot\.js"/.exec(fs.readFileSync(file, 'utf8'))?.[1]; namedAt = at; }
+      return named === v;
+    } catch { return false; }
   };
   // The page as HTML with the data it loaded, or null to send the empty page (the browser then draws it).
   async function servePage(req, res, url, secure) {
@@ -469,7 +480,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     // The page's own files, when the build put them apart: asked for at once, not after the scripts before them.
     const own = (page.parts || []).filter(hasOwnFile);
-    if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="/_cluub/pages/${n}.js">\n`).join('')}</head>`);
+    const base = version ? `/_cluub/v-${version}` : '/_cluub';
+    if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="${base}/pages/${n}.js">\n`).join('')}</head>`);
     put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
     // Made for this visitor, now: never kept by the browser or a proxy.
     res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP });
@@ -701,7 +713,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       req.on('close', () => reloadClients.delete(res));
       return;
     }
-    let file = path.normalize(path.join(publicDir, pathname));
+    // /_cluub/v-HASH/boot.js is /_cluub/boot.js. A browser may keep it while HASH is this build's; a page of another
+    // build (an open tab, or another server during a deploy) gets this build's file, which it asks about again.
+    const versioned = /^\/_cluub\/v-(\w+)\/(.*)$/.exec(pathname), keep = !dev && !!versioned && isCurrent(versioned[1]);
+    let file = path.normalize(path.join(publicDir, versioned ? `/_cluub/${versioned[2]}` : pathname));
     if (!file.startsWith(publicDir)) { res.writeHead(403); res.end(); return; }
     let stat = null;
     try { stat = fs.statSync(file, { throwIfNoEntry: false }); } catch { /* not a name a file can have */ }
@@ -719,15 +734,24 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         catch (e) { if (res.headersSent) { res.end(); return; } console.error(`${c('33')}! Drawing ${url.pathname} on the server failed, so the browser draws it: ${e?.message || e}${c('0')}`); }
       }
     }
-    // Every static file is checked again on each use (no-cache) and answered with 304 while it is the same
-    // file (ETag): after a redeploy, browsers get the new index.html, client program and runtime at once.
+    // Any other static file is checked again on each use (no-cache) and answered with 304 while it is the same
+    // file (ETag): after a redeploy, browsers get the new index.html and assets at once.
     if (!stat || stat.isDirectory()) stat = fs.statSync(file);
     const etag = `W/"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
-    const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : 'no-cache' };
+    const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : keep ? 'public, max-age=31536000, immutable' : 'no-cache' };
     if (!dev) headers.etag = etag;
     if (file.endsWith('.html')) headers['content-security-policy'] = CSP;
     if (!dev && String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim()).includes(etag)) { res.writeHead(304, headers); res.end(); return; }
+    // The smaller copies `cluub build` made. One that is older than its file is left alone.
+    if (!dev) for (const [encoding, ext] of [['br', '.br'], ['gzip', '.gz']]) {
+      const small = fs.statSync(file + ext, { throwIfNoEntry: false });
+      if (!small || small.mtimeMs < stat.mtimeMs) continue;
+      headers.vary = 'accept-encoding';
+      if (accepts(req.headers['accept-encoding'], encoding)) { headers['content-encoding'] = encoding; file += ext; stat = small; break; }
+    }
+    headers['content-length'] = stat.size;
     res.writeHead(200, headers);
+    if (req.method === 'HEAD') { res.end(); return; }
     fs.createReadStream(file).pipe(res);
   });
 

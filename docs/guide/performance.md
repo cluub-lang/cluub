@@ -237,6 +237,24 @@ A page arrives as ready HTML with its data in it. For each page address the serv
 
 The server does more work per page view; in return the browser no longer asks for the data in a second request.
 
+## Browser files
+
+`cluub build` makes Cluub's browser files small and lets browsers keep them:
+
+* Comments and indentation are taken out of the runtime, and every text file is compressed with Brotli and gzip once, so the server does no extra work per request.
+* The files' address names their content (`/_cluub/v-HASH/...`), so a browser keeps them until a build changes something. A later visit asks for none of them.
+
+**Method:** the sign-in page of the `showcase` template, built with 0.1.0-beta.12 and now, in headless Chrome on an Apple M3 (2026-12-28), 7 runs, medians. "Phone" is a link of 1.6 Mbit/s with 150 ms of latency and a CPU slowed down 4 times; "laptop" is 10 Mbit/s with 40 ms. A page is usable when its form reacts.
+
+| | 0.1.0-beta.12 | Now |
+|---|---|---|
+| first visit, downloaded | 113 KB | 28 KB |
+| first visit, usable (phone) | 962 ms | 588 ms |
+| first visit, usable (laptop) | 208 ms | 159 ms |
+| next visit, requests for files | 10 | 0 |
+| next visit, usable (phone) | 512 ms | 178 ms |
+| next visit, usable (laptop) | 156 ms | 63 ms |
+
 ## Pages without JavaScript
 
 A page with nothing to run is sent as plain HTML and CSS: no scripts and no data. The compiler decides this per page. It applies when the page, the pages it is `inside`, its layout and every component on it have
@@ -311,7 +329,7 @@ Knowing what happens on each request and each click explains these numbers.
 2. **Dispatch.** For each api request the dispatcher finds the matching route, validates every parameter against its declared type, gets the api's dependencies (created once and reused; file stores are loaded when the server starts), and calls the handler.
 3. **Memory and JSON stores hold everything in memory.** What you read from them are **copies**: each record is rebuilt as a new model instance, which re-runs validation, so callers can't change stored data by accident. `where()` and `list()` first pick the matching rows and copy only those, when the condition only compares fields (`x.field is value`, `<`, `has`, `one of`, joined with `and`, `or` and `not`) and `list` sorts by a plain field. Any other condition, and `all()`, copies every record.
 4. **File stores rewrite the whole file** on every `add`, `update`, `remove` and `clear`, with synchronous `writeFileSync` + `renameSync`.
-5. **Responses are `JSON.stringify`'d.** No compression. Only routes with `cache "..."` send an ETag (and answer 304). Static files are streamed from disk with `cache-control: no-cache` and an `ETag`: the browser asks again on each use and gets a short `304 Not Modified` while the file is unchanged.
+5. **Responses are `JSON.stringify`'d.** No compression for api answers and pages. Only routes with `cache "..."` send an ETag (and answer 304). The browser's own files are compressed at build time and [kept between visits](#browser-files); `assets/` are asked about again on each use (`ETag`, `304 Not Modified`).
 
 ### Frontend
 

@@ -6,6 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- [Browser files](/guide/performance#browser-files) are compressed at build time, a quarter smaller before that, and kept by browsers until the next build that changes something. The first visit downloads 28 KB instead of 113 KB, and later visits ask for no files.
 - CI tests the MySQL and MongoDB stores against real databases, as it did PostgreSQL, on Node, [Bun and Deno](/guide/deployment#what-cluub-build-produces). `bash tests/databases.sh start` starts the same databases for [local tests](/contributing).
 
 ## [0.1.0-beta.12] - 2026-12-28

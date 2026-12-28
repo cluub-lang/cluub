@@ -12,7 +12,8 @@ Cluub is small on purpose. The compiler is about 3,100 lines and the runtime abo
 | `compiler/codegen.js` | checked AST → two JavaScript programs: server and client |
 | `compiler/testgen.js` | checked AST → Cluub test source for `tests/generated/` |
 | `compiler/explain.js` | checked AST → Markdown for `cluub explain` |
-| `compiler/diagnostics.js` | `Reporter`, `CluubError`, "did you mean" suggestions, the code-frame formatter and the `CODES` catalogue |
+| `compiler/suggest.js` | "Did you mean" suggestions, also used in the browser |
+| `compiler/diagnostics.js` | `Reporter`, `CluubError`, the code-frame formatter and the `CODES` catalogue |
 | `compiler/index.js` | public API: `compile(files, opts)`, `formatAll`, `generateTests`, `explain` |
 | `runtime/base.js` | what the browser and the server share: helpers of the generated code, `B` (built-in functions), `Model`, `makeR` |
 | `runtime/core.js` | the server's part on top of `base.js`: `MemoryStore`, clients, jobs, the dependency container and the api dispatcher. Browser-safe, so the playground runs it, but built apps don't send it to browsers |

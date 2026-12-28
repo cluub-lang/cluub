@@ -1,9 +1,12 @@
 // The Cluub command line. Zero dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compile, createCompiler, formatAll, formatDiagnostic, generateTests, explain, CODES, sourceMap, migrate, format, fix } from '../compiler/index.js';
 import { createProject } from './new.js';
+import { shrinkJs, shrinkCss } from './shrink.js';
 
 const HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(fs.readFileSync(path.join(HOME, 'package.json'), 'utf8')).version;
@@ -204,13 +207,16 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
     }
   }
   // Browser runtime
-  for (const f of ['client.js', 'base.js', 'errors.js', 'messages.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(pub, '_cluub', 'runtime', f));
-  fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(pub, '_cluub', 'compiler', 'diagnostics.js'));
-  fs.copyFileSync(path.join(HOME, 'runtime', 'theme.css'), path.join(pub, '_cluub', 'theme.css'));
+  for (const f of ['runtime/client.js', 'runtime/base.js', 'runtime/errors.js', 'runtime/messages.js', 'compiler/suggest.js']) {
+    const text = fs.readFileSync(path.join(HOME, f), 'utf8');
+    fs.writeFileSync(path.join(pub, '_cluub', f), dev ? text : shrinkJs(text));
+  }
+  const css = fs.readFileSync(path.join(HOME, 'runtime', 'theme.css'), 'utf8');
+  fs.writeFileSync(path.join(pub, '_cluub', 'theme.css'), dev ? css : shrinkCss(css));
   fs.writeFileSync(path.join(pub, '_cluub', 'themes.css'), result.themes || '');
   // Server runtime, so `node dist/start.mjs` runs without Cluub installed
   for (const f of ['node.js', 'client.js', 'render.js', 'saml.js', 'postgres.js', 'mysql.js', 'mongo.js', 'email.js', 'files.js', 'observe.js', 'base.js', 'core.js', 'errors.js', 'messages.js', 'ai.js']) fs.copyFileSync(path.join(HOME, 'runtime', f), path.join(dist, 'runtime', f));
-  fs.copyFileSync(path.join(HOME, 'compiler', 'diagnostics.js'), path.join(dist, 'compiler', 'diagnostics.js'));
+  fs.copyFileSync(path.join(HOME, 'compiler', 'suggest.js'), path.join(dist, 'compiler', 'suggest.js'));
   fs.writeFileSync(path.join(dist, 'start.mjs'), `// Runs the built app with plain Node: node dist/start.mjs
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -224,8 +230,8 @@ if (!srv.worker) {
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => srv.shutdown().then(() => process.exit(0), () => process.exit(1)));
 }
 `);
-  fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from '/_cluub/runtime/client.js';
-import program from '/_cluub/app.client.js';
+  fs.writeFileSync(path.join(pub, '_cluub', 'boot.js'), `import { bootClient } from './runtime/client.js';
+import program from './app.client.js';
 // Requests that change something carry the CSRF token from the cluub_csrf cookie (the server checks it
 // for signed-in visitors). A first request without the cookie gets one with its 403, and is sent again.
 const csrf = () => /(?:^|;\\s*)cluub_csrf=([^;]+)/.exec(document.cookie)?.[1] || '';
@@ -282,7 +288,7 @@ const live = (cb) => {
 const sent = document.getElementById('cluub-data');
 const preloaded = sent ? JSON.parse(sent.textContent) : null;
 sent?.remove();
-const fe = bootClient(program, { root: document.getElementById('app'), request, live, preloaded, pageModule: (name) => import(\`/_cluub/pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
+const fe = bootClient(program, { root: document.getElementById('app'), request, live, preloaded, sourceMapUrl: new URL('./app.client.js.map', import.meta.url).href, pageModule: (name) => import(\`./pages/\${name}.js\`)${dev ? ', dev: true' : ''} }).start();
 ${dev ? `// Hot updates: the dev server reports each new build. A build it can apply in place comes with the new
 // client program: it is swapped in and the open page keeps its state; anything else reloads the page.
 // The page knows the build it was made from, so a page loaded during a rebuild still hears that it is behind.
@@ -312,6 +318,9 @@ new EventSource('/_cluub/reload?since=' + encodeURIComponent(build)).onmessage =
   } catch (err) { console.error(err); location.reload(); }
 };` : ''}
 `);
+  // A build's files are asked for under an address that names their content, /_cluub/v-HASH/..., so browsers keep them
+  // until the next build (runtime/node.js). On disk they stay in _cluub/.
+  const base = dev ? '/_cluub' : `/_cluub/v-${contentHash(path.join(pub, '_cluub'))}`;
   const userCss = path.join(root, 'theme.css');
   const assets = path.join(root, 'assets');
   if (fs.existsSync(assets)) fs.cpSync(assets, path.join(pub, 'assets'), { recursive: true });
@@ -324,18 +333,37 @@ new EventSource('/_cluub/reload?since=' + encodeURIComponent(build)).onmessage =
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<link rel="stylesheet" href="/_cluub/theme.css">
-<link rel="stylesheet" href="/_cluub/themes.css">${fs.existsSync(userCss) ? '\n<link rel="stylesheet" href="/assets/theme.css">' : ''}
-${['runtime/client.js', 'app.client.js', 'runtime/base.js', 'runtime/errors.js', 'runtime/messages.js', 'compiler/diagnostics.js'].map((f) => `<link rel="modulepreload" href="/_cluub/${f}">`).join('\n')}
+<link rel="stylesheet" href="${base}/theme.css">
+<link rel="stylesheet" href="${base}/themes.css">${fs.existsSync(userCss) ? '\n<link rel="stylesheet" href="/assets/theme.css">' : ''}
+${['runtime/client.js', 'app.client.js', 'runtime/base.js', 'runtime/errors.js', 'runtime/messages.js', 'compiler/suggest.js'].map((f) => `<link rel="modulepreload" href="${base}/${f}">`).join('\n')}
 </head>
 <body>
 <div id="app"></div>
-<script type="module" src="/_cluub/boot.js"></script>
+<script type="module" src="${base}/boot.js"></script>
 </body>
 </html>
 `);
   if (fs.existsSync(userCss)) { fs.mkdirSync(path.join(pub, 'assets'), { recursive: true }); fs.copyFileSync(userCss, path.join(pub, 'assets', 'theme.css')); }
+  if (!dev) compressFiles(pub);
   return dist;
+}
+
+const filesIn = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name)).sort();
+function contentHash(dir) {
+  const hash = crypto.createHash('sha256');
+  for (const f of filesIn(dir)) hash.update(path.relative(dir, f)).update('\0').update(fs.readFileSync(f)).update('\0');
+  return hash.digest('hex').slice(0, 12);
+}
+// X.br and X.gz next to each text file that gets smaller by it: the server sends them to browsers that can read them.
+function compressFiles(pub) {
+  for (const f of filesIn(pub)) {
+    if (!['.js', '.css', '.svg', '.json', '.txt', '.xml', '.webmanifest', '.wasm'].includes(path.extname(f).toLowerCase())) continue;
+    const data = fs.readFileSync(f);
+    if (data.length < 500) continue;
+    const quality = data.length > 1e6 ? 9 : 11;
+    const packed = { br: zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }), gz: zlib.gzipSync(data, { level: 9 }) };
+    for (const [ext, small] of Object.entries(packed)) if (small.length < data.length * 0.9) fs.writeFileSync(`${f}.${ext}`, small);
+  }
 }
 
 function summary(result) {
