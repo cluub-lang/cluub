@@ -688,7 +688,7 @@ export class MemoryStore {
     if (this.items.has(m.id)) throw new Fail(`${this.label()} "${m.id}" already exists`, 409);
     await this.checkUnique(m);
     this.next = Math.max(this.next, (Number(m.id) || 0)) + 1;
-    this.items.set(m.id, m);
+    this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
     await this.persist();
     this.changed?.();
     return this.copy(m);
@@ -699,7 +699,7 @@ export class MemoryStore {
     const patch = changes instanceof Model ? changes.toJSON() : (changes || {});
     const m = new this.M({ ...current.toJSON(), ...patch, id: current.id });
     await this.checkUnique(m, m.id);
-    this.items.set(m.id, m);
+    this.items.set(m.id, this.copy(m)); // shares nothing with the caller's values
     await this.persist();
     this.changed?.();
     return this.copy(m);

@@ -17,6 +17,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ### Fixed
 
 - `list(take:)` on a database store whose `allow read when` rule can't be turned into a query left rows out: the page came back too short, or empty. No row was ever shown to someone who may not read it.
+- A list or object put into an `any` field was still shared with the code that saved it: changing it later changed the stored row in memory and JSON stores.
 - On Bun and Deno, error messages name the `.clb` file and line, as on Node, and `cluub test --coverage` on Bun says that it needs Node or Deno.
 - E141: a call that waits in a default, a role guard, a state's starting value, a seed line, an upgrade step or a setting is now a compile error. Before, `cluub build` accepted it, and the app then failed to load, or answered 500 when the default or guard was used.
 

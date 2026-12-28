@@ -344,7 +344,7 @@ function afterName(frame, name) {
 }
 function filePath(url) {
   url = url.split('?')[0]; // `?v=...` of a built module
-  try { return decodeURI(url.slice(/^file:\/\/\/[A-Za-z]:/.test(url) ? 8 : 7)); } catch { return url; }
+  try { return decodeURIComponent(url.slice(/^file:\/\/\/[A-Za-z]:/.test(url) ? 8 : 7)); } catch { return url; }
 }
 // "services/order-service.clb:12" for an error thrown by generated code, or null.
 // Frames come in two forms: "cluub-program-3.js:41:12" (no source map applied: walk back to the

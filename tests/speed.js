@@ -626,16 +626,16 @@ function stillTests(test, same) {
   const LONG = 'A sentence that is long enough to make this card worth leaving out of the script of the page.';
   const card = (n, pad = '    ') => `${pad}card\n${pad}  subheading "Card ${n}"\n${pad}  text "${LONG}"\n${pad}  text "${LONG}"\n`;
   const PARTS = `page Home at "/"\n  state more = no\n  state n = 0\n  view\n    button "more"\n      on click\n        more = not more\n    if more\n      text "extra"\n${[1, 2, 3].map((n) => card(n)).join('')}    box\n      text "n{n}"\n${card(4, '      ')}    link "Other", to "/other"\n\npage Other at "/other"\n  state t = ""\n  view\n    input t\n    link "Home", to "/"\n`;
-  const splitVisit = async (drawn = true) => {
-    const r = build(PARTS), files = [];
-    const page = await renderPage(instantiate(r.client, makeR({ h })), { path: '/', ask: async () => ({ status: 200, body: null }) });
+  const splitVisit = async (drawn = true, { src = PARTS, path: at = '/', later = src, broken = false } = {}) => {
+    const r = build(src), files = [], left = [], next = build(later).pageParts;
+    const page = await renderPage(instantiate(r.client, makeR({ h })), { path: at, ask: async () => ({ status: 200, body: null }) });
     const R = makeR({ h }), prog = instantiate(r.clientShell, R), root = parseHtml(drawn ? page.html : '');
     const run = (code) => new Function('R', 'shared', code)(R, prog);
     const fe = createFrontend(prog, { root, doc: testDocument(), preloaded: { html: drawn, answers: [] }, onNavigate: () => {}, request: async () => ({ status: 200, body: null }),
-      loadPage: async (n) => { files.push(n); return run(r.pageModules[n]); }, loadParts: async (n) => { files.push(`${n}.still`); return run(r.pageParts[n]); } });
+      loadPage: async (n) => { files.push(n); return run(r.pageModules[n]); }, loadParts: async (n) => { files.push(`${n}.still`); if (broken) throw new Error('offline'); return run(next[n]); }, quiet: true, leave: (to) => left.push(to) });
     const before = root.all('div'), full = root.textContent;
-    fe.start('/'); await fe.settle(); await fe.settle(); // the page takes over one task after its code came
-    return { r, root, fe, files, before, full, go: async (n) => { root.all('a')[n].onclick({ preventDefault() {} }); await fe.settle(); } };
+    fe.start(at); await fe.settle(); await fe.settle(); // the page takes over one task after its code came
+    return { r, root, fe, files, left, before, full, go: async (n) => { root.all('a')[n].onclick({ preventDefault() {} }); await fe.settle(); } };
   };
   test('static parts: they come as HTML, their code stays away, and their elements stay when the page changes', async () => {
     const v = await splitVisit(), cards = () => v.root.all('div').filter((d) => d.className === 'card');
@@ -646,10 +646,28 @@ function stillTests(test, same) {
     press(v.root, 'more'); await v.fe.settle();
     return same([got, v.root.textContent === v.full, v.files], [[4, true, true, false, true, true, true, true], true, ['Home']]);
   });
-  test('static parts: their code is loaded when the page is opened from another page or drawn by the browser', async () => {
+  test('static parts: going away and back needs no code for them; a page drawn by the browser loads it', async () => {
     const v = await splitVisit(), w = await splitVisit(false), full = v.full;
     await v.go(0); const other = v.root.textContent; await v.go(0);
-    return same([other, v.root.textContent === full, v.files, w.root.textContent === full, w.files.sort()], ['Home', true, ['Home', 'Other', 'Home.still'], true, ['Home', 'Home.still']]);
+    return same([other, v.root.textContent === full, v.files, w.root.textContent === full, w.files.sort()], ['Home', true, ['Home', 'Other'], true, ['Home', 'Home.still']]);
+  });
+  test('static parts: a new query or a slot in a list keeps every element and loads nothing', async () => {
+    const cards = [1, 2, 3].map((n) => card(n)).join(''), other = '\npage Other at "/other"\n  view\n    text "o"\n';
+    const v = await splitVisit(true, { src: `page Home at "/"\n  state q = ""\n  view\n    input q\n    link "two", to "/?page=2"\n    text "page {query.page}"\n${cards}${other}` });
+    const input = v.root.all('input')[0], kept = v.root.all('div'); await v.go(0);
+    const got = [v.root.all('input')[0] === input, v.root.all('div').every((d, i) => d === kept[i]), v.root.textContent.includes('page 2'), v.files];
+    const w = await splitVisit(true, { path: '/in', broken: true, src: `page Outer at "/"\n  state rows = [{id: "a"}, {id: "b"}]\n  view\n    for r in rows\n      slot\n\npage In at "/in" inside Outer\n  state n = 0\n  view\n    button "inc"\n      on click\n        n = n + 1\n    text "n{n}"\n${cards}` });
+    const before = w.root.all('div'); press(w.root, 'inc'); await w.fe.settle(); const after = w.root.all('div');
+    return same([got, before.length, after.every((d, i) => d === before[i]), w.root.textContent.includes('n1'), w.files.includes('In.still')], [[true, true, true, ['Home']], 6, true, true, false]);
+  });
+  test('static parts: code of a newer build loads the page again, and code that does not arrive is reported', async () => {
+    const newer = await splitVisit(false, { later: PARTS.replace('Card 1', 'Card one') }), broken = await splitVisit(false, { broken: true });
+    return same([newer.left[0], newer.root.textContent.includes('Card one'), /offline/.test(broken.fe.toast?.message)], ['/', false, true]);
+  });
+  test('static parts: only nesting that browsers leave alone', () => {
+    const long = (n, pad) => `${pad}text "${LONG}"\n`.repeat(n), has = (view) => !!build(`page P at "/"\n  state n = 0\n  view\n    text "{n}"\n${view}\npage Q at "/q"\n  view\n    text "q"\n`).pageParts.P;
+    const list = '    list\n' + `      item "${LONG}"\n`.repeat(12);
+    return same([list, `    heading "a"\n      subheading "b"\n${long(12, '      ')}`, `    card\n      text "a"\n        list\n          item "b"\n${long(12, '      ')}`, `    text "{n}"\n      card\n${long(12, '        ')}`].map(has), [true, false, false, false]);
   });
   test('static parts: anything that can change or listen is not one', () => {
     const parts = (inner, before = '') => { const x = '  '.repeat(before.split('\n').length - 1); return !!build(`page P at "/"\n  state n = 0\n  action save()\n    n = 1\n  view\n    text "{n}"\n${before}    ${x}card\n${`      ${x}text "${LONG}"\n`.repeat(12)}      ${x}${inner}\n\npage Q at "/q"\n  view\n    text "q"\n`).pageParts.P; };
@@ -859,6 +877,10 @@ function storeTests(test, same) {
     raw.copy = function (x) { copies++; return copy.call(this, x); };
     got.push(await S.few(), copies);
     return same(got, [row, row, row, row, [6, row], 3, 3]);
+  });
+  test('stores: a stored row shares nothing with the values it was made from', async () => {
+    const { backend: be } = backendOf(`${ROWS()}  action keep() -> any\n    let d = {k: [1]}\n    Rows.add(Row(label: "a", extra: d, n: 1))\n    d.k.add(2)\n    let e = {k: [3]}\n    let first = Rows.get("1").extra\n    Rows.update("1", {extra: e})\n    e.k.add(4)\n    return [first, Rows.get("1").extra]\n`);
+    return same(await be.get('S').keep(), [{ k: [1] }, { k: [3] }]);
   });
   test('stores: a page of a store with a read rule no database can work out is full, in SQLite as in memory', async () => {
     const sqlite = await import('node:sqlite').catch(() => null);

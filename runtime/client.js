@@ -69,9 +69,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 function create(doc, v, svg = false) {
   if (v.text !== undefined) return doc.createTextNode(v.text);
   if (v.part) { // a copy of the one the server drew; else its code is needed: an empty element until it is here
-    if (v.el) return v.el.cloneNode(true);
+    const drawn = v.drawn[v.mark];
+    if (drawn) return drawn.cloneNode(true);
     const el = doc.createElement(v.tag);
-    v.part().then((n) => el.parentNode?.replaceChild(create(doc, n), el)).catch(() => {});
+    v.part().then((n) => { if (n) el.parentNode?.replaceChild(create(doc, n), el); }).catch(v.failed);
     return el;
   }
   const inSvg = svg || v.tag === 'svg';
@@ -152,6 +153,7 @@ function patchChildren(doc, el, oldK, newK) {
   for (let i = oldK.length - 1; i >= newK.length; i--) el.removeChild(el.childNodes[i]);
 }
 function patchNode(doc, parent, dom, o, v) {
+  if (o.mark && o.mark === v.mark) return; // a part that never changes
   if (o.text !== undefined && v.text !== undefined) { if (o.text !== v.text) dom.nodeValue = v.text; return; }
   if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag || o.part || v.part) { const made = create(doc, v, parent.namespaceURI === SVG_NS); parent.replaceChild(made, dom); return made; }
   setProps(dom, o.props, v.props);
@@ -194,7 +196,7 @@ function adoptChildren(doc, el, kids, typed) {
       if (dom?.nodeType !== 3 || v.text === '') { el.insertBefore(doc.createTextNode(v.text), dom); continue; }
       if (dom.nodeValue !== v.text) { if (dom.nodeValue.startsWith(v.text)) dom.splitText(v.text.length); else dom.nodeValue = v.text; }
     } else if (v.part && dom?.nodeType === 1 && dom.getAttribute('data-part') === v.mark) {
-      v.el = dom; // the server drew it: it stays as it is
+      v.drawn[v.mark] = dom; // the server drew it: it stays as it is
     } else if (!v.part && dom?.nodeType === 1 && dom.tagName.toLowerCase() === v.tag.toLowerCase()) adoptNode(doc, dom, v, typed);
     else {
       const made = create(doc, v, svg);
@@ -593,7 +595,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   }
 
   // The code of the parts of a page that never change (P.still.js).
-  const partsOf = (def) => (def.loadingParts ||= loadParts(def.lazy).then((l) => { l.forEach((n, i) => { n.key = `${def.name}.${i}`; }); return (def.partNodes = l); }, (e) => { def.loadingParts = null; throw e; }));
+  const partsOf = (def) => (def.loadingParts ||= loadParts(def.lazy).then((l) => { for (const n of l) n.key = n.mark = n.props['data-part']; return (def.partNodes = l); }).catch((e) => { def.loadingParts = null; throw e; }));
+  // The part with this mark. A newer build of the app has other parts: the page is loaded again, as a whole.
+  const partOf = (def, l, mark) => { const n = l.find((x) => x.mark === mark); if (!n && !headless) leave(path, true); return n; };
 
   function makeDollar(params, query = {}, def = null) {
     const parts = [];
@@ -629,7 +633,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       },
       // Part `i` of the page that never changes: always the same object, so it is never compared again. When the server
       // drew it, only its place is known here, and its element is left alone.
-      part: (i, tag, mark) => (parts[i] ||= def.partNodes?.[i] || { tag, mark, key: mark, props: {}, children: [], part: () => partsOf(def).then((l) => l[i]) }),
+      part: (i, tag, mark) => (parts[i] ||= (def.partNodes && partOf(def, def.partNodes, mark)) || { tag, mark, key: mark, props: {}, children: [], drawn: (def.drawn ||= {}), failed: showError, part: () => partsOf(def).then((l) => partOf(def, l, mark)) }),
       changing: (fn) => async (...x) => { changing++; try { return await fn(...x); } finally { changing--; epoch++; } },
       // One row of a list: by the item's id when it has one (store items do), so its elements and the state of the
       // components inside stay with the item when the list changes, else by position.
@@ -770,16 +774,14 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     const chain = outerPages(m.p);
     // Pages built into their own files (cluub build) are loaded on the first visit.
     // Parts of them that never change came as HTML when the server drew this page; else their code is needed too.
-    const drawn = adopting && visit === 1, needs = (d) => d.apart && !d.partNodes && !drawn;
+    const drawn = adopting && visit === 1, needs = (d) => d.apart && !d.partNodes && !drawn && Object.keys(d.drawn || {}).length < d.apart;
     const missing = [...chain, m.p].filter((d) => !d.create || needs(d));
     if (missing.length) {
       page = { checking: true, parents: page?.parents }; render(); // keep the outer pages for open()
       run(async () => {
         await Promise.all(missing.map(async (d) => {
           if (!loadPage || !d.lazy) throw new Error(`Page ${d.name} is not loaded.`);
-          const parts = needs(d) ? partsOf(d) : null;
-          if (!d.create) Object.assign(d, await loadPage(d.lazy));
-          await parts;
+          await Promise.all([needs(d) && partsOf(d), d.create || loadPage(d.lazy).then((code) => Object.assign(d, code))]);
         }));
         if (mine === visit) open(m, replace);
       });

@@ -545,7 +545,7 @@ class Gen {
     // what the router needs and loads the rest on the first visit.
     if (this.split) {
       this.pageModules[d.name] = out.replace(`pages.push({${meta},\n create($) {`, 'return {\n create($) {').replace(/\}\}\);\n$/, '}};\n');
-      return `pages.push({${meta}, lazy: ${S(d.name)}${this.parts?.length ? ', apart: true' : ''}});\n`;
+      return `pages.push({${meta}, lazy: ${S(d.name)}${this.parts?.length ? `, apart: ${this.parts.length}` : ''}});\n`;
     }
     return out;
   }
@@ -569,11 +569,12 @@ class Gen {
 
   vnode(n, cx, ind) {
     if (cx.part) {
-      if (n.kind !== 'El' || !fixedPart(n)) { if (n.kind !== 'El' || REDRAWN.has(n.tag)) cx = { ...cx, part: null }; }
+      if (n.kind !== 'El' || !fixedPart(n)) { if (n.kind !== 'El' || !BOXES.has(n.tag)) cx = { ...cx, part: null }; }
       else {
         const code = this.element(n, { ...cx, part: null }, ind);
         if (code.length < 200) return code;
-        const mark = `${cx.part}.${this.parts.length}`, marked = code.replace(/^h\(("[^"]+"), \{(\}?)/, (_, tag, end) => `h(${tag}, {"data-part": ${S(mark)}${end || ', '}`);
+        // The mark names the content too, so parts of another build of the page are never taken for these.
+        const mark = `${cx.part}.${this.parts.length}.${shortHash(code)}`, marked = code.replace(/^h\(("[^"]+"), \{(\}?)/, (_, tag, end) => `h(${tag}, {"data-part": ${S(mark)}${end || ', '}`);
         this.parts.push(marked);
         return this.split ? `$.part(${this.parts.length - 1}, ${/^h\(("[^"]+")/.exec(code)[1]}, ${S(mark)})` : marked;
       }
@@ -784,9 +785,14 @@ export function generate(decls, app) {
 
 // Whether an element and all in it always look the same and do nothing: fixed values, no events, no inputs, and no
 // links (a click on one is handled by the page).
+// Only boxes and lists may hold other elements: a browser moves, for example, a card inside a `text` out of it.
+const BOXES = new Set(['card', 'box', 'row', 'column', 'grid']);
+function shortHash(text) { let n = 5381; for (let i = 0; i < text.length; i++) n = (Math.imul(n, 33) ^ text.charCodeAt(i)) >>> 0; return n.toString(36); }
 function fixedPart(n) {
+  const kids = n.children || [], inside = (tag, own) => (BOXES.has(tag) ? !['item'].includes(own) : tag === 'list' ? own === 'item' : tag === 'item' && own !== 'item');
+  if (!kids.every((c) => inside(n.tag, c.tag))) return false;
   const fixed = (e) => !e || ['Num', 'Bool', 'Nothing'].includes(e.kind) || (e.kind === 'Str' && e.parts.every((p) => p.text !== undefined));
-  return n.kind === 'El' && n.tag !== 'link' && !REDRAWN.has(n.tag) && fixed(n.arg) && n.props.every((p) => p.name !== 'on' && fixed(p.value)) && (n.children || []).every(fixedPart);
+  return n.kind === 'El' && n.tag !== 'link' && !REDRAWN.has(n.tag) && fixed(n.arg) && n.props.every((p) => p.name !== 'on' && fixed(p.value)) && kids.every(fixedPart);
 }
 // Whether a page needs no script in the browser: it, its outer pages, its layout and its components have no
 // state, actions or loading, and its view has no event, input or UI kit element. Such a page ships as plain HTML.
