@@ -6,7 +6,8 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compile } from '../../compiler/index.js';
-import { createBackendR, instantiate, createBackend } from '../../runtime/core.js';
+import { createBackendR, instantiate, createBackend, useNumbers } from '../../runtime/core.js';
+import { numberServices } from '../../compiler/numbers.js';
 import * as js from './programs.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), CLI = path.join(HERE, '..', '..', 'cli', 'cluub.js');
@@ -27,7 +28,9 @@ async function programs() {
   const add = (lang, name, ms, answer) => { (table[name] ||= {})[lang] = `${Number(ms) < 10 ? Number(ms).toFixed(2) : Number(ms).toFixed(1)} ms`; (answers[name] ||= new Set()).add(String(answer)); };
   const time = async (lang, name, f) => { await f(); const l = []; let v; for (let i = 0; i < 5; i++) { const t = performance.now(); v = await f(); l.push(performance.now() - t); } add(lang, name, median(l), v); };
   const r = compile({ 'programs.clb': fs.readFileSync(path.join(HERE, 'programs.clb'), 'utf8') });
-  const R = createBackendR({ env: {} }), S = createBackend(instantiate(r.server, R), R).get('Programs');
+  const R = createBackendR({ env: {} }), prog = instantiate(r.server, R);
+  useNumbers(prog.services, numberServices(r.decls)); // as in an app made by `cluub build`
+  const S = createBackend(prog, R).get('Programs');
   for (const [name, n] of Object.entries(N)) { await time('Cluub', name, () => S[name](n)); await time('JavaScript', name, () => js[name](n)); }
   sh('go', 'build', '-o', bin('go'), 'programs.go'); sh('rustc', '--edition', '2021', '-O', '-o', bin('rs'), 'programs.rs');
   const args = Object.values(N).map(String);

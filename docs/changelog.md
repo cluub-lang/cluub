@@ -6,6 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
+- Service actions that [only calculate](/guide/performance#actions-that-only-calculate) run as WebAssembly in a built app, with the same results: recursive ones about twice as fast, loops with `%` about 20% faster.
 - Pages with slow data [arrive in pieces](/guide/performance#server-rendering-and-preloading): the page goes out after 0.05 seconds as it looks then, and the answers follow in the same response. A page whose data takes 0.45 seconds is on the screen after 128 ms instead of 576, and usable after 185 ms instead of 636.
 - Lists with `sortBy` from memory and JSON stores [no longer sort everything each time](/guide/performance#reading-stores): the store keeps the order up to date. The first 20 of a group from 5,000 rows, over HTTP and without automatic caching, went from 7,200 to 32,100 requests a second.
 - The server answers small requests [about 30% faster](/guide/performance#requests): answers go out in one write with their length, and request logs are written together.

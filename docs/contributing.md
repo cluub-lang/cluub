@@ -12,6 +12,7 @@ Cluub is small on purpose. The compiler is about 3,100 lines and the runtime abo
 | `compiler/codegen.js` | checked AST → two JavaScript programs: server and client |
 | `compiler/testgen.js` | checked AST → Cluub test source for `tests/generated/` |
 | `compiler/explain.js` | checked AST → Markdown for `cluub explain` |
+| `compiler/numbers.js` | Service actions that only calculate, as WebAssembly (`cluub build`) |
 | `compiler/suggest.js` | "Did you mean" suggestions, also used in the browser |
 | `compiler/diagnostics.js` | `Reporter`, `CluubError`, the code-frame formatter and the `CODES` catalogue |
 | `compiler/index.js` | public API: `compile(files, opts)`, `formatAll`, `generateTests`, `explain` |
@@ -25,6 +26,7 @@ Cluub is small on purpose. The compiler is about 3,100 lines and the runtime abo
 | `runtime/errors.js`, `runtime/messages.js` | runtime error classes and shared message templates |
 | `runtime/theme.css` | the built-in theme |
 | `cli/cluub.js` | the `cluub` command |
+| `cli/shrink.js` | takes comments and indentation out of the browser runtime (`cluub build`) |
 | `templates/` | `app`, `ai-chat`, `blank` and `showcase` starters (`_gitignore` and `_env.example` are renamed on copy, and `{{AppName}}` is replaced) |
 | `editors/cluub.tmLanguage.json` | TextMate grammar, also used for highlighting in these docs |
 | `docs/` | this VitePress site and the playground (`docs/.vitepress/theme/`) |

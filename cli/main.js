@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { compile, createCompiler, formatAll, formatDiagnostic, generateTests, explain, CODES, sourceMap, migrate, format, fix } from '../compiler/index.js';
 import { createProject } from './new.js';
 import { shrinkJs, shrinkCss } from './shrink.js';
+import { numberServices } from '../compiler/numbers.js';
 
 const HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(fs.readFileSync(path.join(HOME, 'package.json'), 'utf8')).version;
@@ -201,8 +202,10 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
   if (dev) fs.writeFileSync(path.join(dist, 'client.js'), result.client);
   else {
     // Both programs as modules, so that a built app makes no code from text (see programModule in runtime/node.js).
+    // Actions that only calculate also come as WebAssembly (compiler/numbers.js); the server uses that when it can.
+    const numbers = numberServices(result.decls), extra = { server: Object.keys(numbers).length ? `export const numbers = ${JSON.stringify(numbers)};\n` : '', client: '' };
     for (const [name, code] of [['server', result.server], ['client', result.client]]) {
-      fs.writeFileSync(path.join(dist, `${name}.mjs`), `// Made by cluub build.\nexport default function (R) {\n${code}}\n//# sourceMappingURL=${name}.mjs.map\n`);
+      fs.writeFileSync(path.join(dist, `${name}.mjs`), `// Made by cluub build.\nexport default function (R) {\n${code}}\n${extra[name]}//# sourceMappingURL=${name}.mjs.map\n`);
       fs.writeFileSync(path.join(dist, `${name}.mjs.map`), JSON.stringify(sourceMap(code, { file: `${name}.mjs`, lineOffset: 2, sources: result.sources, sourceRoot: '../' })));
     }
   }

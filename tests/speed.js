@@ -9,7 +9,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compile, formatAll } from '../compiler/index.js';
-import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp } from '../runtime/core.js';
+import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp, useNumbers } from '../runtime/core.js';
+import { numberServices } from '../compiler/numbers.js';
 import { startServer } from '../runtime/node.js';
 import { createFrontend, makeR, h } from '../runtime/client.js';
 import { renderPage, serverSide, toHtml } from '../runtime/render.js';
@@ -184,6 +185,38 @@ function cachingTests(test, same) {
   test('caching: models that hold each other are followed all the way (one has `now()` as a default)', () => {
     const { prog } = backendOf('model A\n  b: B?\n  at: date = now()\n\nmodel B\n  a: A\n\nmodel Note\n  t: text\n\nstore Notes holds Note\n\nservice S\n  uses Notes\n  action one() -> any\n    let n = Notes.all().count\n    return A(b: nothing)\n  action two() -> any\n    let n = Notes.all().count\n    return B(a: {})\n');
     return same(prog.services.S.cached || null, null);
+  });
+  // Every action of src twice: as JavaScript, and with the ones that only calculate as WebAssembly.
+  const both = (src) => {
+    const r = compile({ 'services/s.clb': src });
+    if (!r.ok) throw new Error(r.diagnostics.map((d) => d.message).join('\n'));
+    const make = () => instantiate(r.server, createBackendR({ env: {} })).services, js = make(), fast = make(), numbers = numberServices(r.decls);
+    useNumbers(fast, numbers);
+    return { actions: numbers.S?.actions || {}, js: new js.S({}), fast: new fast.S({}) };
+  };
+  test('actions that only calculate: WebAssembly gives the same results as JavaScript, to the last bit', () => {
+    let seed = 11; const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n, pick = (l) => l[rnd(l.length)];
+    const num = (vars, d) => (d <= 0 || !rnd(4) ? pick([...vars, ...vars, '0', '1', '2', '3', '7', '0.5', '1000003']) : !rnd(6) ? `(-${num(vars, d - 1)})` : !rnd(6) ? `other(${num(vars, d - 1)}, ${num(vars, d - 1)})` : `(${num(vars, d - 1)} ${pick(['+', '-', '*', '/', '%', '%'])} ${num(vars, d - 1)})`);
+    const yes = (vars, d) => (d <= 0 || rnd(3) ? `${num(vars, d - 1)} ${pick(['<', '>', '<=', '>=', 'is', 'is not'])} ${num(vars, d - 1)}` : !rnd(3) ? `not (${yes(vars, d - 1)})` : `(${yes(vars, d - 1)}) ${pick(['and', 'or'])} (${yes(vars, d - 1)})`);
+    const inputs = [0, -0, 1, -1, 2, 3, 7.5, -7.5, 1e9, 2147483647, 2147483648, -2147483648, 4294967297, 9007199254740991, 1e300, 5e-324, NaN, Infinity, -Infinity], wrong = []; let runs = 0;
+    for (let i = 0; i < 60; i++) {
+      const src = `service S\n  action other(a: number, b: number) -> number\n    if a > b\n      return a - b\n    else\n      return b % 5\n  action calc(a: number, b: number) -> number\n    let n = 0\n    let s = ${num(['a', 'b'], 3)}\n    let odd = ${yes(['a', 'b', 's'], 1)}\n    while n < ${1 + rnd(5)} and (${pick(['yes', 'not odd or n < 2', yes(['s', 'n'], 1)])})\n      let w = n * ${1 + rnd(9)} - 3\n      w = w ${pick(['+', '-', '*', '%'])} (${num(['n', 'w'], 2)})\n      let t = ${num(['a', 'b', 's', 'n', 'w'], 3)} + ${num(['n', 'w'], 1)} % ${num(['n', 'w'], 1)}\n      if ${yes(['a', 't', 's'], 2)}\n        s = ${num(['s', 't', 'b'], 2)}\n        odd = ${yes(['s', 't'], 1)}\n      else if odd\n        let t2 = s\n        s = t2 + n\n      n = n + 1\n    return s\n  action test(a: number, b: number) -> bool\n    while a > 1000\n      a = a / 1000\n      if a is a + 1\n        return no\n    return ${yes(['a', 'b'], 2)}\n`;
+      let p; try { p = both(src); } catch (e) { return `${e.message}\n${src}`; }
+      if (Object.keys(p.actions).join() !== 'calc,test') return `not both: ${Object.keys(p.actions)}\n${src}`;
+      for (const name of ['calc', 'test']) for (let k = 0; k < 60; k++) { const a = pick(inputs), b = pick(inputs), x = p.js[`${name}$now`](a, b), y = p.fast[`${name}$now`](a, b); runs++; if (!Object.is(x, y)) wrong.push([name, String(a), String(b), String(x), String(y), src]); }
+    }
+    return wrong.length ? `${wrong.length} of ${runs}: ${wrong[0].join('\n')}` : true;
+  });
+  test('actions that only calculate: which ones count, calls with other values, and deep calls', async () => {
+    const p = both('service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n: n - 2)\n  action even(n: number) -> bool\n    if n is 0\n      return yes\n    return odd(n - 1)\n  action odd(n: number) -> bool\n    if n is 0\n      return no\n    return even(n - 1)\n'
+      + '  action small(n: number) -> number\n    return n + 1\n  action words(n: number) -> number\n    let t = ""\n    while t.count < n\n      t = t + "x"\n    return t.count\n  action viaWords(n: number) -> number\n    while n > 10\n      n = n - words(3)\n    return n\n  action fails(n: number) -> number\n    while n > 10\n      n = n - 1\n    if n is 10\n      fail "ten"\n    return n\n  action maybe(n: number, by: number = 2) -> number\n    while n > 10\n      n = n - by\n    return n\n');
+    let deep; try { p.fast.fib$now(1e9); deep = 'came back'; } catch (e) { deep = e instanceof RangeError; }
+    const odd = [null, '7', [3]].map((v) => [p.js.fib$now(v), p.fast.fib$now(v)]).every(([a, b]) => Object.is(a, b));
+    const app = await serve({ 'app.clb': 'app N\n', 'services/s.clb': 'service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n - 2)\n', 'api/a.clb': 'api A at "/api"\n  uses S\n  get fib at "/fib" with n: number\n    return S.fib(n)\n' });
+    try {
+      const built = fs.readFileSync(path.join(app.dir, 'dist', 'server.mjs'), 'utf8');
+      return same([Object.keys(p.actions), p.fast.fib$now(20), p.fast.even$now(7), await p.fast.fib(10), deep, odd, built.includes('export const numbers'), await (await fetch(`${app.base}/api/fib?n=22`)).json()], [['fib', 'even', 'odd'], 6765, false, 55, true, true, true, 17711]);
+    } finally { await app.stop(); }
   });
   test('action calls: an action that never waits is called directly; one that waits, or calls one that does, is awaited', async () => {
     const src = `model Item

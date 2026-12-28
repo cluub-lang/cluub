@@ -1119,6 +1119,22 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
   return { get, dispatch, routes, runOAuth, seedStores, runSchedule, clearCache: () => { cache.clear(); keptValues.clear(); keptTexts.clear(); } };
 }
 
+// The actions `cluub build` also made as WebAssembly (compiler/numbers.js) take the place of their plain form. They get
+// numbers only: a call with anything else, and a server that can't run them, uses the JavaScript version.
+export function useNumbers(services, numbers) {
+  for (const [name, m] of Object.entries(numbers || {})) {
+    let fast;
+    try { fast = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(m.code), (c) => c.charCodeAt(0))), { m: { mod: (a, b) => a % b } }).exports; } catch { continue; }
+    const proto = services[name].prototype;
+    for (const [action, [count, yes]] of Object.entries(m.actions)) {
+      const plain = proto[`${action}$now`], run = fast[action];
+      if (!plain) continue;
+      proto[`${action}$now`] = count === 1 && !yes ? function (a) { return typeof a === 'number' ? run(a) : plain.apply(this, arguments); }
+        : function (...args) { return args.length === count && args.every((x) => typeof x === 'number') ? (yes ? run(...args) === 1 : run(...args)) : plain.apply(this, args); };
+    }
+  }
+}
+
 // A 200 answer with its JSON text (`json`, sent as it is); `body` is the parsed value, made when it is read.
 function jsonAnswer(json) {
   let body;

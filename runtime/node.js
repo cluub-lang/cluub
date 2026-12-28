@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, startModule, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
+import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -282,12 +282,17 @@ async function programModule(file) {
   let at;
   try { at = fs.statSync(file).mtimeMs; } catch { return null; }
   const name = `${pathToFileURL(file).href}?v=${at}`;
-  return { make: (await import(name)).default, name, code: fs.readFileSync(file, 'utf8') };
+  const mod = await import(name);
+  return { make: mod.default, numbers: mod.numbers, name, code: fs.readFileSync(file, 'utf8') };
 }
 export async function loadServerProgram(dist, R) {
   enableSourceMaps();
   const mod = await programModule(path.join(dist, 'server.mjs'));
-  if (mod) return { code: mod.code, prog: startModule(mod.make, R, mod) };
+  if (mod) {
+    const prog = startModule(mod.make, R, mod);
+    useNumbers(prog.services, mod.numbers);
+    return { code: mod.code, prog };
+  }
   const file = path.join(dist, 'server.js');
   const code = fs.readFileSync(file, 'utf8');
   let map = null;

@@ -142,26 +142,26 @@ The same small programs and the same two api routes in each language. The code i
 
 | Program | Cluub | JavaScript | Go | Rust | Python |
 |---|---|---|---|---|---|
-| counting the primes below 300,000 | 16.3 ms | 15.8 ms | 8.4 ms | 11.9 ms | 317 ms |
-| `fib(32)`: about 7 million calls | 14.2 ms | 14.2 ms | 6.4 ms | 5.4 ms | 123 ms |
-| making, filtering and mapping 200,000 objects | 5.3 ms | 4.4 ms | 7.1 ms | 6.0 ms | 38 ms |
+| counting the primes below 300,000 | 13.0 ms | 15.6 ms | 8.1 ms | 12.2 ms | 314 ms |
+| `fib(32)`: about 7 million calls | 6.6 ms | 15.0 ms | 6.2 ms | 5.4 ms | 125 ms |
+| making, filtering and mapping 200,000 objects | 6.4 ms | 5.0 ms | 7.0 ms | 6.2 ms | 39 ms |
 
-Cluub becomes JavaScript, so it is as fast as JavaScript: many times faster than Python, about half as fast as Go and Rust at pure computing, and level with them when a program mostly makes objects.
+Cluub becomes JavaScript, and actions that only calculate become [WebAssembly](#actions-that-only-calculate). So these programs run many times faster than in Python. Calls are about as fast as in Go, the primes take about as long as in Rust and 1.6 times as long as in Go, and making objects is level with both.
 
 | Server (64 connections) | `{"message": "hello"}` | top 20 of a group, from 5,000 rows |
 |---|---|---|
-| Cluub, 1 worker | 55,665 req/s | 55,264 req/s |
-| Cluub, 1 worker, `autoCache "off"` | 55,537 req/s | 7,098 req/s |
-| Go (`net/http`), one core | 133,132 req/s | 7,192 req/s |
-| Cluub, 4 workers | 134,308 req/s | 138,670 req/s |
-| Cluub, 4 workers, `autoCache "off"` | 134,068 req/s | 20,950 req/s |
-| Go (`net/http`), all cores | 160,661 req/s | 15,952 req/s |
-| Rust (standard library only), all cores | 175,048 req/s | 115,217 req/s |
+| Cluub, 1 worker | 72,007 req/s | 71,415 req/s |
+| Cluub, 1 worker, `autoCache "off"` | 72,047 req/s | 32,218 req/s |
+| Go (`net/http`), one core | 133,512 req/s | 7,202 req/s |
+| Cluub, 4 workers | 149,321 req/s | 145,994 req/s |
+| Cluub, 4 workers, `autoCache "off"` | 144,072 req/s | 79,801 req/s |
+| Go (`net/http`), all cores | 159,998 req/s | 15,717 req/s |
+| Rust (standard library only), all cores | 174,391 req/s | 114,494 req/s |
 
 How to read this:
 
-* For an answer that takes no work, Go does more than twice as much per core. Cluub also checks cookies, limits and headers on every request, which the Go and Rust programs here don't.
-* When the answer takes work, Cluub does it about as fast as Go, and then [keeps it](#automatic-caching) until the data changes. That is why its first row is far ahead. The Go and Rust programs work it out every time; one that kept answers would be fast too, but you would write that yourself.
+* For an answer that takes no work, Go does almost twice as much per core. Cluub also checks cookies, limits and headers on every request, which the Go and Rust programs here don't.
+* When the answer takes work, Cluub [keeps it](#automatic-caching) until the data changes. With that off it still [keeps the rows sorted](#reading-stores). That is why it is ahead of Go. The Go and Rust programs sort every time; one that kept answers or sorted rows would be fast too, but you would write that yourself.
 * Rust is the fastest at the work itself. Its server is a bare minimum without a web framework, because Rust's standard library has none.
 * The top numbers are near what this laptop can send and receive at all (about 175,000 req/s).
 
@@ -183,6 +183,24 @@ An action that only calls itself, such as `fib` below, can go about 7,000 calls 
 | making, filtering and mapping 200,000 objects | 7.1 ms | 5.1 ms | 6.5 ms | 38 ms |
 
 Only the first row changed because of this; the differences in the others are noise. These are small programs that only compute. An app that mostly waits for a database will not get faster by this much.
+
+## Actions that only calculate
+
+`cluub build` also makes WebAssembly of service actions that do nothing but calculate, and the server runs that instead of the JavaScript. There is nothing to write. An action counts when
+
+* all its parameters are `number`, without default values, and it returns `number` or `bool`,
+* it has a `while` loop or calls itself, and
+* it uses only `let`, `=`, `if`, `while`, `return`, numbers, `yes` and `no`, arithmetic, comparisons, `and`, `or`, `not`, and other such actions of the same service.
+
+```cluub
+service Sums
+  action fib(n: number) -> number
+    if n < 2
+      return n
+    return fib(n - 1) + fib(n - 2)
+```
+
+The results are the same to the last bit; the tests compare thousands of answers of generated programs with those of the JavaScript version. `fib(32)` takes 6.4 ms instead of 14.2, and counting the primes below 300,000 takes 12.6 ms instead of 15.7 (Apple M3, Node 24.21, 2026-12-28). Everything else stays JavaScript, as do `cluub dev`, `cluub test` and code in pages.
 
 ## Automatic caching
 
