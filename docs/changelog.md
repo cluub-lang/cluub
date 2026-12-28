@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.14] - 2026-12-28
+
+Update if your app uses `transaction` with a PostgreSQL or MySQL store: a lost connection could leave a transaction half saved.
+
 ### Changed
 
 - PostgreSQL stores [answer more queries](/guide/performance#postgresql): SQL is prepared once per connection, and queries no longer wait for each other's answers. With 64 at once, finding a row by id is 5 times as fast and changing one 3.4 times; one at a time, both are about 10% faster.

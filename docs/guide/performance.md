@@ -138,7 +138,7 @@ Since 0.1.0-beta.13, memory and JSON stores also keep the sort orders that lists
 
 ### PostgreSQL
 
-After 0.1.0-beta.13, the PostgreSQL driver has the database read the SQL of a query once per connection (a prepared statement, from the second use on), and sends the next queries of a connection without waiting for the answers to those before. **Measured** on an Apple M3 with PostgreSQL 18 in Docker on the same machine (Node 24.21, 2026-12-28): the driver alone, 5,000 rows, the usual 5 connections, medians of five runs that took turns:
+Since 0.1.0-beta.14, the PostgreSQL driver has the database read the SQL of a query once per connection (a prepared statement, from the second use on), and sends the next queries of a connection without waiting for the answers to those before. **Measured** on an Apple M3 with PostgreSQL 18 in Docker on the same machine (Node 24.21, 2026-12-28): the driver alone, 5,000 rows, the usual 5 connections, medians of five runs that took turns:
 
 | Queries per second | 1 at a time | 10 at once | 64 at once |
 |---|---|---|---|
