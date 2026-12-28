@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- CI tests the MySQL and MongoDB stores against real databases, as it did PostgreSQL, on Node, [Bun and Deno](/guide/deployment#what-cluub-build-produces). `bash tests/databases.sh start` starts the same databases for [local tests](/contributing).
+
 ## [0.1.0-beta.12] - 2026-12-28
 
 Arguments that Cluub used to ignore are now compile errors. This can stop an app from compiling until the calls are corrected; `cluub check` shows each one.

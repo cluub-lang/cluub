@@ -4407,9 +4407,10 @@ if (!srv.worker) { console.log('PORT ' + srv.port); process.once('SIGTERM', () =
     const V1 = 'model Todo\n  title: text, required\n\nmodel Doc\n  title: text, required\n  ownerId: text\n\nstore Todos holds Todo\nstore Docs holds Doc\n';
     const V2 = `model Todo\n  title: text, required\n  done: bool = false\n  note: text\n  rank: number = 0\n\nmodel Doc\n  title: text, required\n  ownerId: text\n  visibility: text = "private"\n\nmodel Tag\n  name: text\n
 store Todos holds Todo\nstore Docs holds Doc\n  allow read when item.ownerId is user.id or not (item.visibility is "private")\nstore Tags holds Tag\n  unique on name\n
-service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return Todos.where(t => t.done is false)\n  action blank() -> list of Todo\n    return Todos.where(t => t.note is "")
+service S\n  uses Todos, Docs, Tags, Rules\n  action open() -> list of Todo\n    return Todos.where(t => t.done is false)\n  action blank() -> list of Todo\n    return Todos.where(t => t.note is "")
   action zero() -> list of Todo\n    return Todos.where(t => t.rank is 0)\n  action firstByRank() -> list of Todo\n    return Todos.list(sortBy: t => t.rank, take: 1)
-  action search(q: text) -> list of Todo\n    return Todos.where(t => t.title has q)\n  action page() -> list of Doc\n    return Docs.list(take: 10)\n  action tags(q: text) -> list of Tag\n    return Tags.list(where: t => t.name is q)\n`;
+  action search(q: text) -> list of Todo\n    return Todos.where(t => t.title has q)\n  action page() -> list of Doc\n    return Docs.list(take: 10)\n  action tags(q: text) -> list of Tag\n    return Tags.list(where: t => t.name is q)
+  action ruled() -> list of Ruled\n    return Rules.list(where: r => r.label is not "r5", sortBy: r => r.n, take: 2)\n\nmodel Ruled\n  label: text\n  n: number\n  tags: list of text\n\nstore Rules holds Ruled\n  allow read when item.tags.count + item.n > 4\n`;
     const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'cluub-hunt-store-'));
     const T = `CluubH${Date.now().toString(36)}`;
     const engines = [['json', (t, M, ups) => new FileStore(t, M, `${t}.json`, dir, ups)]];
@@ -4432,7 +4433,7 @@ service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return
         await a.get('Todos').add({ title: 'Old one' });
         await a.get('Docs').add({ title: 'Alice salary review', ownerId: 'alice' });
         const b = open(V2, engine, make);
-        for (const n of ['Todos', 'Docs', 'Tags']) { made.push(b.get(n)); await b.get(n).ready; }
+        for (const n of ['Todos', 'Docs', 'Tags', 'Rules']) { made.push(b.get(n)); await b.get(n).ready; }
         const todos = b.get('Todos'), S = b.get('S');
         await todos.add({ title: 'Été new', rank: 5 });
         await todos.add({ title: 'a ', done: true, rank: 1 });
@@ -4447,6 +4448,9 @@ service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return
         await tags.add({ name: 'a ' });
         let added = 'added'; try { await tags.add({ name: 'a' }); } catch (e) { added = e.message; }
         out.push(JSON.stringify((await S.tags('a')).map((x) => x.name)), added, String(await tags.find('1 ')));
+        // A read rule no database can work out: the page is still full.
+        for (let i = 0; i < 9; i++) await b.get('Rules').add({ label: `r${i}`, n: i, tags: [] });
+        out.push((await runInContext({ user: { id: 'bob', role: 'user' } }, () => S.ruled())).map((r) => r.label).join('|'));
         res[engine] = out.join(' / ');
       } catch (e) { res[engine] = `error: ${e.message}`; }
     }
@@ -4460,9 +4464,9 @@ service S\n  uses Todos, Docs, Tags\n  action open() -> list of Todo\n    return
     }
     await pg?.closePostgres(); await my?.closeMysql(); await mg?.closeMongo();
     fsm.rmSync(dir, { recursive: true, force: true });
-    const want = 'Old one|Été new / Old one|Été new|a  / Old one / Old one / Été new / [] / 4 / 1 / ["a"] / added / null';
-    Object.values(res).every((v) => v === want) ? ok(`database stores: old rows get new fields' defaults, list keeps allow read, ids never reused, has and padding (${Object.keys(res).join(', ')})`)
-      : bad('database stores: old rows get new fields\' defaults, list keeps allow read, ids never reused, has and padding', `want ${want}\n${JSON.stringify(res, null, 1)}`);
+    const want = 'Old one|Été new / Old one|Été new|a  / Old one / Old one / Été new / [] / 4 / 1 / ["a"] / added / null / r6|r7';
+    Object.values(res).every((v) => v === want) ? ok(`database stores: old rows get new fields' defaults, list keeps allow read, ids never reused, full pages, has and padding (${Object.keys(res).join(', ')})`)
+      : bad('database stores: old rows get new fields\' defaults, list keeps allow read, ids never reused, full pages, has and padding', `want ${want}\n${JSON.stringify(res, null, 1)}`);
     // list() under `allow read` checks the rule again on what the store returns.
     const prog = instantiate(compile({ 'main.clb': 'model Doc\n  ownerId: text\n\nstore Docs holds Doc\n  allow read when item.ownerId is user.id\n' }).server, createBackendR({}));
     const leaky = new MemoryStore('Docs', prog.models.Doc);

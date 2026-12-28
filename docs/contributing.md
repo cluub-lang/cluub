@@ -73,12 +73,15 @@ It runs, in order:
 
 It exits with code 1 if anything fails. Run it before every pull request.
 
-The PostgreSQL store tests need a database and are skipped without one. CI starts one; locally:
+The PostgreSQL, MySQL and MongoDB store tests need a database and are skipped without one. CI starts all three; locally, with Docker:
 
 ```bash
-docker run -d --rm --name cluub-pg -e POSTGRES_USER=cluub -e POSTGRES_PASSWORD=cluub -p 55432:5432 postgres:18-alpine
-CLUUB_TEST_POSTGRES_URL=postgres://cluub:cluub@localhost:55432/cluub npm test
+bash tests/databases.sh start > /tmp/cluub-databases
+env $(cat /tmp/cluub-databases) npm test
+bash tests/databases.sh stop
 ```
+
+The script starts its own containers (`cluub-test-postgres`, `cluub-test-mysql`, `cluub-test-mongo`), and `stop` removes them with their data.
 
 For a quick manual check of a change, create a scratch project **outside** the repository:
 
