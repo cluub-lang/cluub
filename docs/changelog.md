@@ -4,6 +4,15 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Parts that a page, component, layout, service, api or app can have only once are now a compile error ([E115](/reference/errors#e115)) when they are there twice: `when loaded`, `view`, `title`, `layout`, `about`, `css`, a state and an app setting. Before, only the last one counted, without a word.
+- Creating a value in a block that already used an outer value of the same name (`let x = x + 1`), and `for x in x`, are compile errors ([E111](/reference/errors#e111)). Before, they failed when the app ran.
+
+### Fixed
+
+- PostgreSQL, MySQL and MongoDB: a server that accepts the connection but never answers no longer makes requests wait forever; they fail after 10 seconds ([`connect_timeout`](/reference/store#postgresql-stores) changes it). A MongoDB host like that no longer keeps the other hosts of a replica set from being tried.
+
 ## [0.1.0-beta.14] - 2026-12-28
 
 Update if your app uses `transaction` with a PostgreSQL or MySQL store: a lost connection could leave a transaction half saved.

@@ -5,7 +5,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
 import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
-import { PgPool } from './postgres.js';
+import { PgPool, connectLimit, inTime, open } from './postgres.js';
 import { msg as messages } from './messages.js';
 
 export class MyError extends Error {
@@ -65,14 +65,16 @@ export class MyClient {
       user: decodeURIComponent(u.username || 'root'), password: decodeURIComponent(u.password || ''),
       database: decodeURIComponent(u.pathname.slice(1) || ''),
       ssl: u.searchParams.get('ssl-mode') || u.searchParams.get('sslmode') || 'disable',
+      limit: connectLimit(u.searchParams.get('connect_timeout')),
     };
     this.queue = Promise.resolve();
     this.sock = null;
   }
   run(fn) {
     this.pending = (this.pending || 0) + 1;
+    const asked = performance.now();
     const next = this.queue.then(async () => {
-      if (!this.sock) await this.connect();
+      if (!this.sock) await open(this, asked);
       try { return await fn(); } catch (e) { if (!(e instanceof MyError)) this.drop(); throw e; }
     });
     this.queue = next.catch(() => {});
@@ -84,8 +86,9 @@ export class MyClient {
   // ----- reading and writing packets -----
   attach(sock) {
     this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
+    sock.setKeepAlive(true, 30000); // notices a database that went away without a word
     sock.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); const w = this.wake; this.wake = null; w?.(); });
-    const fail = (e) => { this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
+    const fail = (e) => { if (this.sock && this.sock !== sock) return; this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
     sock.on('error', (e) => fail(e));
     sock.on('close', () => fail(new Error('The MySQL connection closed.')));
   }
@@ -122,10 +125,11 @@ export class MyClient {
   }
 
   // ----- connecting -----
-  async connect() {
+  connect() { return inTime(this, `MySQL at ${this.opts.host}:${this.opts.port}`, () => this.signIn()); }
+  async signIn() {
     const o = this.opts;
     let sock = await new Promise((resolve, reject) => {
-      const s = net.connect(o.port, o.host, () => resolve(s));
+      const s = this.opening = net.connect(o.port, o.host, () => resolve(s));
       s.once('error', (e) => reject(new Error(`Could not reach MySQL at ${o.host}:${o.port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
     });
     this.attach(sock);

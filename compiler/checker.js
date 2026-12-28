@@ -601,7 +601,15 @@ class Checker {
     for (const s of stmts) this.stmt(s, ctx, scopes);
   }
 
-  lookupLocal(name, scopes) { for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(name)) return scopes[i].get(name); return null; }
+  // Blocks in between note the use: a later `let` of the same name in one of them would make it mean two things.
+  lookupLocal(name, scopes) {
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      if (!scopes[i].has(name)) continue;
+      for (const inner of scopes.slice(i + 1)) (inner.fromOutside ||= new Set()).add(name);
+      return scopes[i].get(name);
+    }
+    return null;
+  }
 
   stmt(s, ctx, scopes) {
     const sub = (body, extra = new Map()) => { const sc = [...scopes, extra]; for (const x of body) this.stmt(x, ctx, sc); };
@@ -612,6 +620,7 @@ class Checker {
         this.camelName(s.name, 'value', s.nameAt);
         if (top.has(s.name)) this.err('E111', `"${s.name}" was already created in this block.`, `Use \`${s.name} = ...\` to change it.`, s.nameAt, s.name.length);
         this.expr(s.value, ctx, scopes);
+        if (top.fromOutside?.has(s.name)) this.err('E111', `"${s.name}" is already used in this block, for the value created outside it.`, `Use \`${s.name} = ...\` to change that value, or give the new one another name.`, s.nameAt, s.name.length);
         top.set(s.name, { kind: 'local' });
         break;
       }
@@ -648,7 +657,13 @@ class Checker {
         if (s.value) this.expr(s.value, ctx, scopes);
         break;
       case 'If': this.expr(s.cond, ctx, scopes); sub(s.then); if (s.else) sub(s.else); break;
-      case 'For': this.expr(s.iter, ctx, scopes); sub(s.body, new Map([[s.var, { kind: 'local' }]])); break;
+      case 'For': {
+        const list = new Map();
+        this.expr(s.iter, ctx, [...scopes, list]);
+        if (list.fromOutside?.has(s.var)) this.err('E111', `"${s.var}" is the list, so its items need another name.`, `Write \`for item in ${s.var}\`, for example.`, s, 3);
+        sub(s.body, new Map([[s.var, { kind: 'local' }]]));
+        break;
+      }
       case 'While': this.expr(s.cond, ctx, scopes); sub(s.body); break;
       case 'Try': sub(s.body); sub(s.handler, new Map([[s.errName, { kind: 'local' }]])); break;
       case 'RunLater': {
@@ -786,6 +801,7 @@ class Checker {
   // A state's starting value may only use the states declared above it (they are set up in order).
   stateInits(d, ctx) {
     d.states.forEach((s, i) => {
+      if (d.states.findIndex((x) => x.name === s.name) < i) this.err('E115', `State "${s.name}" is defined twice in ${d.name}.`, undefined, s);
       this.camelName(s.name, 'state', s); this.checkType(s.type);
       ctx.laterStates = new Set(d.states.slice(i).map((x) => x.name));
       this.fixed(s.init, ctx, [], 'the starting value of a state', 'Start with an empty value and set it in `when loaded` or in an action.');

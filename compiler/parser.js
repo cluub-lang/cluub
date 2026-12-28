@@ -32,6 +32,8 @@ function skipLine(p) {
   }
 }
 
+// Members that a page, component, layout and so on can have only once.
+const ONCE = new Set(['about', 'title', 'layout', 'view', 'css']);
 class Parser {
   constructor(tokens, file) { this.t = tokens; this.p = 0; this.file = file; this.errors = []; this.failed = []; }
 
@@ -133,8 +135,10 @@ class Parser {
   }
 
   members(kind, handlers) {
+    const once = new Set();
     return this.block(() => {
       const t = this.peek();
+      if (ONCE.has(t.value) && t.type === 'name' && handlers[t.value]) { if (once.has(t.value)) this.twice(t, t.value, kind); once.add(t.value); }
       if (t.type === 'name' && handlers[t.value]) return handlers[t.value](this.next());
       if (t.type === 'name' && t.value === 'import' && this.isName('from', 2)) return this.strayImport(this.next(), kind);
       if (handlers.$default) return handlers.$default(t);
@@ -143,6 +147,11 @@ class Parser {
       this.fail(`\`${t.value ?? this.describe(t)}\` is not allowed inside ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}.`,
         s ? `Did you mean \`${s}\`?` : `${/^[aeiou]/.test(kind) ? 'An' : 'A'} ${kind} can contain: ${keys.join(', ')}.`, t, 'E012');
     }, `the body of the ${kind}`);
+  }
+
+  // Only the last one would count, without a word.
+  twice(t, what, kind) {
+    this.errors.push({ severity: 'error', code: 'E115', message: `This ${kind} already has \`${what}\`.`, hint: 'Keep one, and put everything in it.', file: this.file, line: t.line, col: t.col, length: t.len || 1 });
   }
 
   // `import name from npm "package"`
@@ -178,6 +187,7 @@ class Parser {
     if (this.hasBlock()) this.block(() => {
       const k = this.peek();
       const key = this.name('a setting');
+      if (Object.hasOwn(d.settings, key)) this.twice(k, key, 'app');
       d.settings[key] = this.expr();
       d.settings[key].key = k;
       this.endLine();
@@ -432,7 +442,7 @@ class Parser {
           (d.onChange ||= []).push({ channel: name.parts.map((p) => p.text).join(''), body: this.statements(), line: wt.line, col: wt.col, file: this.file });
           return;
         }
-        this.word('loaded', 'Use `when loaded` to run code when the page opens, or `when "Orders" changes`.'); d.onLoad = this.statements();
+        this.word('loaded', 'Use `when loaded` to run code when the page opens, or `when "Orders" changes`.'); if (d.onLoad) this.twice(wt, 'when loaded', 'page'); d.onLoad = this.statements();
       },
       action: (a) => { d.actions.push(this.action(a)); },
       view: () => { d.view = this.view(); },

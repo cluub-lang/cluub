@@ -44,6 +44,7 @@ let label = "Total: {price}"
 
 * The name must be camelCase (E103).
 * Creating the same name twice **in the same block** is E111. An inner block (inside `if`, `for`, ...) may create a name that already exists outside it; the inner one hides the outer one until the block ends.
+* A block that already used the outer value can't create one with the same name after that, not even as `let x = x + 1`: that is E111 too. Write `x = x + 1` to change the outer value, or use another name.
 * A name exists from its `let` line to the end of its block.
 
 ## Assignment

@@ -65,7 +65,7 @@ Members can appear in any order.
 | `layout Name` | Wraps the page in a [layout](/reference/layout). | No | no layout |
 | `uses Api1, Api2` | Apis this page calls. | No | none |
 | `state name = value` | A piece of page state with a starting value. States are set up in the order written, so a starting value can use earlier states (`state total = price * 2`). An optional type (`state user: User = nothing`) documents it. | No | none |
-| `when loaded` | Statements run every time the page opens. | No | none |
+| `when loaded` | Statements run every time the page opens. A page has one (a second is **E115**). | No | none |
 | `when "Orders" changes` | Statements run while the page is open whenever that store changes, or a service runs `notify "Orders"`. See [Live updates](#live-updates). | No | none |
 | `action name(...)` | An async function the view's events call. Same syntax as service actions. | No | none |
 | `view` | The elements on screen. See [View elements](/reference/view-elements) and [Properties & events](/reference/properties-events). | No, but W106 without it | blank page |

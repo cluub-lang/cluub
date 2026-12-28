@@ -3,6 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { PgClient, PgPool, PgStore } from '../runtime/postgres.js';
 import { MyClient, MyStore } from '../runtime/mysql.js';
+import { MongoClient } from '../runtime/mongo.js';
 import zlib from 'node:zlib';
 import { shrinkJs, shrinkCss } from '../cli/shrink.js';
 import { createObserver } from '../runtime/observe.js';
@@ -212,7 +213,7 @@ function cachingTests(test, same) {
   });
   test('actions that only calculate: which ones count, calls with other values, and deep calls', async () => {
     const p = both('service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n: n - 2)\n  action even(n: number) -> bool\n    if n is 0\n      return yes\n    return odd(n - 1)\n  action odd(n: number) -> bool\n    if n is 0\n      return no\n    return even(n - 1)\n'
-      + '  action again(n: number) -> number\n    let x = 1\n    while n > 0\n      let x = x + 1\n      n = n - x\n    return n\n  action small(n: number) -> number\n    return n + 1\n  action words(n: number) -> number\n    let t = ""\n    while t.count < n\n      t = t + "x"\n    return t.count\n  action viaWords(n: number) -> number\n    while n > 10\n      n = n - words(3)\n    return n\n  action fails(n: number) -> number\n    while n > 10\n      n = n - 1\n    if n is 10\n      fail "ten"\n    return n\n  action maybe(n: number, by: number = 2) -> number\n    while n > 10\n      n = n - by\n    return n\n');
+      + '  action small(n: number) -> number\n    return n + 1\n  action words(n: number) -> number\n    let t = ""\n    while t.count < n\n      t = t + "x"\n    return t.count\n  action viaWords(n: number) -> number\n    while n > 10\n      n = n - words(3)\n    return n\n  action fails(n: number) -> number\n    while n > 10\n      n = n - 1\n    if n is 10\n      fail "ten"\n    return n\n  action maybe(n: number, by: number = 2) -> number\n    while n > 10\n      n = n - by\n    return n\n');
     let deep; try { p.fast.fib$now(1e9); deep = 'came back'; } catch (e) { deep = e instanceof RangeError; }
     const odd = [null, '7', [3]].map((v) => [p.js.fib$now(v), p.fast.fib$now(v)]).every(([a, b]) => Object.is(a, b));
     const app = await serve({ 'app.clb': 'app N\n', 'services/s.clb': 'service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n - 2)\n', 'api/a.clb': 'api A at "/api"\n  uses S\n  get fib at "/fib" with n: number\n    return S.fib(n)\n' });
@@ -1113,6 +1114,36 @@ function storeTests(test, same) {
       try { got.push(await lose(Store, real, `INSERT INTO ${t} VALUES (1)`, `INSERT INTO ${t} VALUES (2)`), (await real.query(`SELECT id FROM ${t}`)).rows.length); } finally { await real.query(`DROP TABLE ${t}`); await real.close(); }
     }
     return same(got, [want, false, 'next', ...(process.env.CLUUB_TEST_POSTGRES_URL ? [want, 0] : []), ...(process.env.CLUUB_TEST_MYSQL_URL ? [want, 0] : [])]);
+  });
+  test('names and parts that would silently count twice or fail at run time are compile errors', () => {
+    const codes = (src) => compile({ 'main.clb': src }).diagnostics.filter((d) => /^E/.test(d.code)).map((d) => `${d.code} ${d.line}:${d.col}`).join();
+    const page = (b, view = '  view\n    text "v"\n') => codes(`page P at "/"\n  about "x"\n${b}${view}`), act = (b) => codes(`service S\n  action a(n: number) -> number\n    let x = [1]\n    let y = 1\n${b}    return y\n`);
+    return same([
+      page('  state a = 0\n  when loaded\n    a = 1\n  when loaded\n    a = 2\n', '  view\n    text "{a}"\n'), page('  title "a"\n  title "b"\n'), page('  view\n    text "a"\n'), page('  about "y"\n'),
+      page('  state a = 0\n  state a = 1\n', '  view\n    text "{a}"\n'), codes('app X\n  name "a"\n  name "b"\n'), codes('component C\n  view\n    text "a"\n  view\n    text "b"\n'),
+      act('    if n > 0\n      let y = y + 1\n      return y\n'), act('    if n > 0\n      let z = y\n      let y = z\n      return y\n'), act('    if n > 0\n      for i in x\n        y = i\n      let y = 2\n      return y\n'), act('    for x in x\n      y = x\n'),
+      act('    if n > 0\n      let y = 2\n      return y\n'), act('    if n > 0\n      y = 2\n    if n > 1\n      let y = 3\n      return y\n'), page('  state a = 0\n  when "A" changes\n    a = 1\n  when "A" changes\n    let a = a + 1\n    log "{a}"\n', '  view\n    text "{a}"\n'),
+    ], ['E115 6:3', 'E115 4:3', 'E115 5:3', 'E115 3:3', 'E115 4:9', 'E115 3:3', 'E115 4:3', 'E111 6:11', 'E111 7:11', 'E111 8:11', 'E111 5:5', '', '', '']);
+  });
+  test('database drivers: a server that accepts the connection and never answers is given up on, for all that wait, and tried again later', async () => {
+    const open = new Set(); let seen = 0;
+    const silent = net.createServer((c) => { seen++; open.add(c); c.resume(); c.on('error', () => {}); c.on('close', () => open.delete(c)); });
+    await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+    const at = `127.0.0.1:${silent.address().port}`, got = [];
+    try {
+      for (const c of [new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.15`), new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.15&sslmode=require`), new MyClient(`mysql://u:p@${at}/db?connect_timeout=0.15`), new MongoClient(`mongodb://${at}/db?connectTimeoutMS=150`)]) {
+        const t = performance.now(), ask = () => c.query(c instanceof MongoClient ? { ping: 1 } : 'SELECT 1').then(() => 'answered', (e) => /did not answer within 0.15 seconds/.test(e.message));
+        seen = 0;
+        got.push(await Promise.all([ask(), ask(), ask()]), performance.now() - t < 400, seen, await ask(), seen, c.pending);
+        await new Promise((r) => setTimeout(r, 20)); got.push(open.size); await c.close();
+      }
+      // The connection works again once the server answers, and a MongoDB host that is silent doesn't hide the next.
+      const db = await fakePostgres(), c = new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.1`);
+      got.push(await c.query('echo $1', ['a']).then(() => 'answered', () => 'late')); c.opts.port = Number(new URL(db.url).port);
+      got.push((await c.query('echo $1', ['b'])).rows[0].v); db.close();
+      const m = new MongoClient(`mongodb://${at},127.0.0.1:9/db?connectTimeoutMS=100`); got.push(await m.query({ ping: 1 }).catch((e) => /127.0.0.1:9/.test(e.message)));
+      return same(got, [...Array(4).fill([[true, true, true], true, 1, true, 2, 0, 0]).flat(1), 'late', 'b', true]);
+    } finally { for (const c of open) c.destroy(); silent.close(); }
   });
   test('PostgreSQL driver: behind a pooler that switches connections, every query gets its own answer once', async () => {
     const db = await fakePostgres({ pooler: true }), a = new PgClient(db.url), b = new PgClient(db.url);

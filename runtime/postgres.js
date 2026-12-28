@@ -33,6 +33,29 @@ export class PgError extends Error {
   constructor(fields) { super(fields.M || 'PostgreSQL error'); this.code = fields.C; this.detail = fields.D; }
 }
 
+// ---------- connecting, for all three database drivers ----------
+// How long one step of connecting may take, in milliseconds: 10 seconds, or what the address says.
+export const connectLimit = (value, unit = 1000) => { const n = Number(value) * unit; return n > 0 && n <= 600000 ? n : 10000; };
+// A step of connecting that must not wait forever: something may accept the connection and never answer.
+export async function inTime(client, where, step) {
+  const ms = client.opts.limit;
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      try { client.opening?.destroy(); } catch { /* already gone */ }
+      reject(Object.assign(new Error(`${where} did not answer within ${ms / 1000} seconds. Is it running, and is the address right?`), { late: true }));
+    }, ms);
+  });
+  try { return await Promise.race([step(), late]); } catch (e) { client.drop(); throw e; } finally { clearTimeout(timer); }
+}
+// Connects for a call asked at `asked`. Calls that were already waiting when the time ran out fail with it, instead
+// of each waiting that long again.
+export async function open(client, asked) {
+  if (client.down && asked <= client.down.at) throw client.down.error;
+  try { await client.connect(); client.down = null; }
+  catch (e) { client.drop(); if (e.late) client.down = { at: performance.now(), error: e }; throw e; }
+}
+
 // One connection; queries run one after another. Connects (and reconnects after a failure) on demand.
 export class PgClient {
   constructor(url) {
@@ -43,6 +66,7 @@ export class PgClient {
       user: decodeURIComponent(u.username || 'postgres'), password: decodeURIComponent(u.password || ''),
       database: decodeURIComponent(u.pathname.slice(1) || u.username || 'postgres'),
       ssl: u.searchParams.get('sslmode') || 'disable',
+      limit: connectLimit(u.searchParams.get('connect_timeout')),
     };
     this.queue = Promise.resolve();
     this.sock = null;
@@ -58,11 +82,12 @@ export class PgClient {
   }
   // Calls are answered in order. `pending` counts calls queued or running.
   enqueue(call) {
+    const asked = performance.now();
     this.backlog.push(call);
     this.flush();
     const next = this.queue.then(async () => {
       try {
-        if (!call.sock) { if (this.ready !== this.sock || !this.sock) await this.connect(); this.flush(); }
+        if (!call.sock) { if (this.ready !== this.sock || !this.sock) await open(this, asked); this.flush(); }
         if (call.alone) return await call.alone();
         if (this.sock !== call.sock) throw this.closed || new Error('The PostgreSQL connection closed.');
         return await this.collect(call.statement);
@@ -109,6 +134,7 @@ export class PgClient {
     });
   }
   attach(sock) {
+    sock.setKeepAlive(true, 30000); // notices a database that went away without a word
     sock.setNoDelay(true); // don't hold queries back until the ones before are acknowledged (Linux does)
     this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
     this.statements = new Map(); // SQL -> { name, cols, uses }: what this connection has prepared
@@ -126,10 +152,11 @@ export class PgClient {
   }
 
   // ----- connecting -----
-  async connect() {
+  connect() { return inTime(this, `PostgreSQL at ${this.opts.host}:${this.opts.port}`, () => this.signIn()); }
+  async signIn() {
     const o = this.opts;
     let sock = await new Promise((resolve, reject) => {
-      const s = net.connect(o.port, o.host, () => resolve(s));
+      const s = this.opening = net.connect(o.port, o.host, () => resolve(s));
       // Several addresses may be tried (IPv6 and IPv4); say what went wrong even when Node's message is empty.
       s.once('error', (e) => reject(new Error(`Could not reach PostgreSQL at ${o.host}:${o.port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
     });

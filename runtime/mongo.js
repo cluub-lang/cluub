@@ -5,7 +5,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
 import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, fieldKind, listCount, listInApp, requestContext } from './core.js';
-import { PgPool, scramProof } from './postgres.js';
+import { PgPool, scramProof, connectLimit, inTime, open } from './postgres.js';
 import { msg as messages } from './messages.js';
 
 export class MongoError extends Error {
@@ -86,6 +86,7 @@ export class MongoClient {
       hosts: srv ? [] : hosts.length ? hosts : [{ host: 'localhost', port: 27017 }],
       host: hosts[0]?.host || 'localhost', port: hosts[0]?.port || 27017,
       user: decodeURIComponent(u.username || ''), password: decodeURIComponent(u.password || ''),
+      limit: connectLimit(u.searchParams.get('connectTimeoutMS'), 1),
       db, authSource: u.searchParams.get('authSource') || decodeURIComponent(u.pathname.slice(1) || '') || 'admin',
       tls: srv ? tlsParam !== 'false' : tlsParam === 'true',
       authSourceSet: u.searchParams.has('authSource'),
@@ -98,8 +99,9 @@ export class MongoClient {
   }
   run(fn) {
     this.pending = (this.pending || 0) + 1;
+    const asked = performance.now();
     const next = this.queue.then(async () => {
-      if (!this.sock) await this.connect();
+      if (!this.sock) await open(this, asked);
       try { return await fn(); } catch (e) { if (!(e instanceof MongoError)) this.drop(); throw e; }
     });
     this.queue = next.catch(() => {});
@@ -109,8 +111,9 @@ export class MongoClient {
   close() { return this.queue.then(() => { if (this.sock) { this.sock.end(); this.sock = null; } }); }
   attach(sock) {
     this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
+    sock.setKeepAlive(true, 30000); // notices a database that went away without a word
     sock.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); const w = this.wake; this.wake = null; w?.(); });
-    const fail = (e) => { this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
+    const fail = (e) => { if (this.sock && this.sock !== sock) return; this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
     sock.on('error', (e) => fail(e));
     sock.on('close', () => fail(new Error('The MongoDB connection closed.')));
   }
@@ -162,10 +165,11 @@ export class MongoClient {
   }
   async connect() {
     const o = this.opts;
-    if (this.srv && !o.hosts.length) await this.resolveSrv();
-    const open = async ({ host, port }) => {
+    if (this.srv && !o.hosts.length) await inTime(this, `The DNS server asked about ${this.srv}`, () => this.resolveSrv());
+    // Each host gets its own time, so one that doesn't answer doesn't keep the next from being tried.
+    const reach = async ({ host, port }) => {
       let sock = await new Promise((resolve, reject) => {
-        const s = net.connect(port, host, () => resolve(s));
+        const s = this.opening = net.connect(port, host, () => resolve(s));
         s.once('error', (e) => reject(new Error(`Could not reach MongoDB at ${host}:${port}: ${e.message || e.code || (e.errors || []).map((x) => x.code || x.message).join(', ') || 'connection failed'}. Is the database running?`)));
       });
       if (o.tls) {
@@ -186,14 +190,17 @@ export class MongoClient {
       const key = `${h.host}:${h.port}`;
       if (tried.has(key)) continue;
       tried.add(key);
-      try { hello = await open(h); } catch (e) { lastError = e; this.drop(); continue; }
+      try { hello = await inTime(this, `MongoDB at ${key}`, () => reach(h)); } catch (e) { lastError = e; this.drop(); continue; }
       if (hello.isWritablePrimary || hello.ismaster || o.hosts.length === 1 && !hello.setName) break;
       if (hello.primary) { const [host, port] = hello.primary.split(':'); if (!tried.has(hello.primary)) queue.unshift({ host, port: Number(port || 27017) }); }
       if (!queue.length) break; // no primary found: keep the last connection (reads still work)
       this.drop(); hello = null;
     }
     if (!hello) throw lastError || new Error('Could not reach MongoDB.');
-    if (!o.user) return;
+    if (o.user) await inTime(this, `MongoDB at ${o.host}:${o.port}`, () => this.signIn());
+  }
+  async signIn() {
+    const o = this.opts;
     // SCRAM-SHA-256 (RFC 7677), the same exchange as PostgreSQL's.
     const nonce = crypto.randomBytes(24).toString('base64');
     const clientFirstBare = `n=${o.user.replace(/=/g, '=3D').replace(/,/g, '=2C')},r=${nonce}`;
