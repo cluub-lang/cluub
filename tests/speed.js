@@ -269,7 +269,7 @@ api ShopApi at "/shop"
     const r = [];
     for (const u of ['/api/s/a', '/api/s/b']) r.push((await backend.dispatch('GET', u, null, {})).body);
     const view = 'component C\n  takes x: number = round(3.4)\n  view\n    text "x{x}"\n\npage P at "/"\n  view\n    C\n';
-    const page = await renderPage(instantiate(build(view).client, makeR({ h })), { path: '/', ask: async () => null });
+    const page = await renderPage(instantiate(build(view).client, makeR({ h })), { path: '/', ask: async () => null, limit: PATIENT });
     const still = (d) => /still:true/.test(build(view.replace('number = round(3.4)', d)).client);
     return same([r, page.html.includes('x3'), still('number = round(3.4)'), still('bool = hasAiKey()')], [[2, 3], true, true, false]);
   });
@@ -426,11 +426,14 @@ function visitor(base) {
 }
 const dataOf = (html) => JSON.parse(/<script type="application\/json" id="cluub-data">([^<]*)<\/script>/.exec(html)?.[1] || 'null');
 
+// All cases start at once, so on a slow machine a page can wait over a second for its turn: more than the server's own limit.
+const PATIENT = 30000;
+
 // Draws src's page on "the server", then lets the browser code take the page over in the test document.
 // change(root) plays the visitor before the scripts run. api(url) answers the calls of both sides.
 async function takeOver(src, { api = () => null, change = () => {}, path: at = '/' } = {}) {
   const r = build(src), prog = () => instantiate(r.client, makeR({ h })), asked = [];
-  const page = await renderPage(prog(), { path: at, ask: async (u) => api(u) });
+  const page = await renderPage(prog(), { path: at, ask: async (u) => api(u), limit: PATIENT });
   const root = parseHtml(page.html || ''), before = root.all('*'), doc = testDocument();
   change(root);
   const seen = [];
@@ -506,7 +509,7 @@ function renderingTests(test, same) {
     const said = [], sleeps = [];
     const R = makeR({ h, ...serverSide({ ...makeR().B, sleep: () => sleeps.push(1) }) }), log = console.log;
     console.log = (...x) => (/private|again/.test(x.join(' ')) && !/✓|✗/.test(x[0]) ? said.push(x) : log(...x)); // other tests print meanwhile
-    try { const p = await renderPage(instantiate(r.client, R), { path: '/', ask: async () => null }); await new Promise((f) => setTimeout(f, 30)); return same([p.html.includes('n0'), said, sleeps], [true, [], []]); } finally { console.log = log; }
+    try { const p = await renderPage(instantiate(r.client, R), { path: '/', ask: async () => null, limit: PATIENT }); await new Promise((f) => setTimeout(f, 30)); return same([p.html.includes('n0'), said, sleeps], [true, [], []]); } finally { console.log = log; }
   });
   test('a built app makes no code from text: pages, api and .clb lines of errors work with that forbidden', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-module-')), CLI = fileURLToPath(new URL('../cli/cluub.js', import.meta.url));
@@ -629,7 +632,7 @@ function stillTests(test, same) {
   const answer = async (...x) => ({ status: 200, body: x.some((u) => String(u).endsWith('/me')) ? { user: { id: '1', role: 'user' } } : null });
   const splitVisit = async (drawn = true, { src = PARTS, path: at = '/', later = src, broken = false } = {}) => {
     const r = build(src), files = [], left = [], next = build(later).pageParts;
-    const page = await renderPage(instantiate(r.client, makeR({ h })), { path: at, ask: answer });
+    const page = await renderPage(instantiate(r.client, makeR({ h })), { path: at, ask: answer, limit: PATIENT });
     const R = makeR({ h }), prog = instantiate(r.clientShell, R), root = parseHtml(drawn ? page.html : '');
     const run = (code) => new Function('R', 'shared', code)(R, prog);
     const fe = createFrontend(prog, { root, doc: testDocument(), preloaded: { html: drawn, answers: [] }, onNavigate: () => {}, request: answer,
