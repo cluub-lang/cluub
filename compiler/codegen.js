@@ -203,6 +203,7 @@ class Gen {
         const q = this.queryOf(e.resolved.filled[0]?.value, cx);
         if (q) vals.push(q);
       }
+      if (this.direct(e.callee, cx)) return `${callee}$now(${vals.join(', ')})`;
       return `(await ${callee}(${vals.join(', ')}))`;
     }
     const args = e.args.map((a) => this.expr(a.value, cx)).join(', ');
@@ -216,6 +217,13 @@ class Gen {
     const callee = this.expr(c, cx);
     const isAsync = c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ASYNC_BUILTINS.includes(c.name)));
     return isAsync ? `(await ${callee}(${args}))` : `${callee}(${args})`;
+  }
+
+  // A call from a service or an api route to an action that never waits: it goes to the action's plain form, `name$now`.
+  direct(c, cx) {
+    if (cx.action && this.effects.deep(cx.service, cx.action)) return false;
+    if (c.kind === 'Name') return cx.mode === 'service' && c.ref?.kind === 'action' && this.effects.neverWaits(cx.service, c.name);
+    return ['service', 'api'].includes(cx.mode) && c.kind === 'Member' && c.obj.kind === 'Name' && c.obj.ref?.kind === 'dep' && this.effects.neverWaits(c.obj.name, c.prop);
   }
 
   // `allow read when ...` lines: allow: {op: (item) => condition | true}, plus the read condition as a query
@@ -405,10 +413,13 @@ class Gen {
   }
 
   service(d) {
-    const cx = { mode: 'service' };
+    const cx = { mode: 'service', service: d.name };
     let out = `services.${d.name} = class {\n  constructor(d) { this.$d = d; }\n`;
     for (const a of d.actions) {
-      out += `  async ${a.name}(${a.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) {\n${this.block(a.body, cx, 2)}  }\n`;
+      const cx = { mode: 'service', service: d.name, action: a.name };
+      const code = `(${a.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) {\n${this.block(a.body, cx, 2)}  }\n`;
+      const names = a.params.map((p) => id(p.name)).join(', ');
+      out += this.effects.neverWaits(d.name, a.name) ? `  async ${a.name}(${names}) { return this.${a.name}$now(${names}); }\n  ${a.name}$now${code}` : `  async ${a.name}${code}`;
     }
     (d.schedules || []).forEach((sc, i) => { if (sc.body) out += `  async __every${i}() {\n${this.block(sc.body, cx, 2)}  }\n`; });
     out += `};\nservices.${d.name}.uses = ${S(d.uses.map((u) => u.name))};`;

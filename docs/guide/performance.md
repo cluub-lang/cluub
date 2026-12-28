@@ -93,6 +93,25 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 * Writes stay fast up to a few thousand records even though each write rewrites the whole JSON file. The writes are synchronous, though, so a large file blocks every other request while it's written.
 * Reads scale with store size: returning 2,100 records is roughly 10× slower than returning 100, because of the copying described below.
 
+## Action calls
+
+Most actions wait for something: a store, a `client`, the AI. The compiler finds the ones that never do, also through the actions they call, and other actions and api routes then call them as plain functions. There is nothing to write. Two kinds of action stay as they were:
+
+* **Actions that call themselves and also call others**: waiting lets them go tens of thousands of calls deep, which a plain function can't.
+* **Actions with parameters, in an app with an `extern` that returns something else than texts, numbers, dates or yes/no** (or lists of them): an npm package may hand out values that still have to be waited for.
+
+An action that only calls itself, such as `fib` below, can go about 7,000 calls deep before it fails with `Maximum call stack size exceeded`.
+
+**Measured** (Node 24.21, 2026-12-28, median of 5 runs after a warm-up), next to the same program written by hand in JavaScript and in Python 3.15:
+
+| Program | 0.1.0-beta.9 | Now | JavaScript | Python |
+|---|---|---|---|---|
+| `fib(25)`: about 250,000 calls | 8.6 ms | 0.5 ms | 0.5 ms | 4.2 ms |
+| counting the primes below 300,000 | 18.9 ms | 16.7 ms | 15.7 ms | 314 ms |
+| making, filtering and mapping 200,000 objects | 7.1 ms | 5.1 ms | 6.5 ms | 38 ms |
+
+Only the first row changed because of this; the differences in the others are noise. These are small programs that only compute. An app that mostly waits for a database will not get faster by this much.
+
 ## Automatic caching
 
 The compiler works out, for every service action and every `get` route, what its answer depends on. When that is only the arguments and what some stores hold, the server keeps the answer and gives it again until one of those stores changes. There is nothing to write:

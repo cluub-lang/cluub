@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Calls to actions that never wait (no store, client, AI or other waiting work, also in the actions they call) are now plain function calls. An action that calls itself many times runs [about 17 times faster](/guide/performance#action-calls), and nothing changes in your code.
+
 ## [0.1.0-beta.9] - 2026-12-27
 
 Built apps run as real modules, and are checked on Bun and Deno.

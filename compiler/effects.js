@@ -20,6 +20,7 @@ const STATEMENTS = new Set(['About', 'Let', 'Assign', 'Return', 'Require', 'Fail
 const EXPRESSIONS = new Set(['Num', 'Bool', 'Nothing', 'Str', 'List', 'Obj', 'Name', 'Member', 'Index', 'Binary', 'Unary', 'IsEmpty', 'Lambda', 'Call']);
 // Elements with a value of their own or drawn by the runtime: they are put back to the state on every draw.
 export const REDRAWN = new Set(['input', 'checkbox', 'select', 'upload', 'form', 'aikey', 'table', 'chart', 'date', 'autocomplete', 'combobox', 'field', 'fields', 'modal', 'drawer', 'tabs', 'tab', 'menu']);
+const PLAIN_TYPES = new Set(['text', 'id', 'email', 'url', 'date', 'number', 'bool']);
 const SKIP = new Set(['ref', 'decl', 'resolved', 'owner', 'type', 'types']);
 
 export function createEffects(decls) {
@@ -74,6 +75,55 @@ export function createEffects(decls) {
       return;
     }
     out.safe = out.pure = false; // a store, client or service on its own, or a name this file doesn't know
+  }
+
+  // Whether an action never waits: no store, client, AI or async built-in, also in the actions it calls. Such an
+  // action also gets a form that is not async (codegen.js), which other actions and api routes call directly.
+  // Actions may call each other in a circle, so all are looked at first; then waiting spreads from callee to caller.
+  let waiting = null, circular = null;
+  function neverWaits(service, name) {
+    if (!waiting) {
+      waiting = new Set(); circular = new Set();
+      const callers = new Map(), todo = [];
+      // A value of an npm package may be (or hold) a promise, which only an async action resolves on its way out. It
+      // can reach any parameter, also one with a type, so then only actions without parameters count.
+      const plain = (t) => PLAIN_TYPES.has(t?.name) || (t?.name === 'list' && PLAIN_TYPES.has(t.of?.name));
+      const npm = decls.some((d) => d.kind === 'Client' && d.routes.some((r) => r.method === 'EXTERN' && !plain(r.returns)));
+      const callees = new Map();
+      for (const d of decls) if (d.kind === 'Service') for (const a of d.actions) {
+        const key = `${d.name}.${a.name}`;
+        const calls = (s, n) => { const k = `${s}.${n}`; if (!callers.has(k)) callers.set(k, []); callers.get(k).push(key); callees.get(key).add(k); return false; };
+        callees.set(key, new Set());
+        if ((npm && a.params.length) || waits([a.params.map((p) => p.default), a.body], d.name, calls)) { waiting.add(key); todo.push(key); }
+      }
+      // An action that calls itself, also through others, and calls something else too: each `await` of that other call
+      // empties the stack, so it can go much deeper than a plain function. It stays async, and awaits all its calls.
+      const reach = (from) => { const seen = new Set(), next = [from]; while (next.length) for (const k of callees.get(next.pop()) || []) if (!seen.has(k)) { seen.add(k); next.push(k); } return seen; };
+      for (const [key, own] of callees) {
+        if (!own.size || !reach(key).has(key)) continue;
+        circular.add(key);
+        if (!waiting.has(key) && [...own].some((k) => !reach(k).has(key))) { waiting.add(key); todo.push(key); }
+      }
+      while (todo.length) for (const k of callers.get(todo.pop()) || []) if (!waiting.has(k)) { waiting.add(k); todo.push(k); }
+    }
+    return !!byName('Service', service)?.actions.some((a) => a.name === name) && !waiting.has(`${service}.${name}`);
+  }
+  // An async action that calls itself, also through others.
+  const deep = (service, name) => !neverWaits(service, name) && circular.has(`${service}.${name}`);
+  function waits(n, svc, calls) {
+    if (!n || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.map((x) => waits(x, svc, calls)).some(Boolean); // all of them: `calls` hears of every call
+    if (n.kind && !STATEMENTS.has(n.kind) && !EXPRESSIONS.has(n.kind)) { waits(Object.entries(n).filter(([k]) => !SKIP.has(k)).map(([, v]) => v), svc, calls); return true; }
+    if (n.kind === 'Name') return !(['local', 'param', 'model'].includes(n.ref?.kind) || (n.ref?.kind === 'builtin' && SAFE_BUILTINS.includes(n.name) && !ASYNC_BUILTINS.includes(n.name)));
+    if (n.kind === 'Call') {
+      const c = n.callee, args = waits(n.args.map((a) => a.value), svc, calls);
+      if (n.isModel) return args;
+      if (c.kind === 'Name') return (c.ref?.kind === 'action' ? calls(svc, c.name) : c.ref?.kind !== 'builtin' || waits(c, svc, calls)) || args;
+      if (c.kind !== 'Member') { waits(c, svc, calls); return true; }
+      if (c.obj.kind === 'Name' && c.obj.ref?.kind === 'dep') return byName('Service', c.obj.name) ? calls(c.obj.name, c.prop) || args : true;
+      return waits(c.obj, svc, calls) || !METHODS.has(c.prop) || args;
+    }
+    return Object.entries(n).filter(([k]) => !SKIP.has(k)).map(([, v]) => waits(v, svc, calls)).some(Boolean);
   }
 
   // True when the callee was dealt with here: only the arguments are left to read.
@@ -203,7 +253,7 @@ export function createEffects(decls) {
 
   const result = (o) => ({ safe: o.safe, lists: o.lists, reads: o.pure && o.safe && o.reads.size ? [...o.reads].sort() : null });
   return {
-    changesInPlace, shows,
+    changesInPlace, shows, neverWaits, deep,
     viewChanges: (d) => changesInPlace([drawn(d.view), d.title, (d.takes || []).map((t) => t.default), d.kind === 'Component' ? d.states.map((x) => x.init) : null]),
     action: (service, name) => result(action(service, name)),
     route(r) {

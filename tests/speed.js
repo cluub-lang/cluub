@@ -179,6 +179,74 @@ function cachingTests(test, same) {
     const { prog } = backendOf('model A\n  b: B?\n  at: date = now()\n\nmodel B\n  a: A\n\nmodel Note\n  t: text\n\nstore Notes holds Note\n\nservice S\n  uses Notes\n  action one() -> any\n    let n = Notes.all().count\n    return A(b: nothing)\n  action two() -> any\n    let n = Notes.all().count\n    return B(a: {})\n');
     return same(prog.services.S.cached || null, null);
   });
+  test('action calls: an action that never waits is called directly; one that waits, or calls one that does, is awaited', async () => {
+    const src = `model Item
+  n: number
+
+store Items holds Item
+
+service Maths
+  action fib(n: number) -> number
+    if n < 2
+      return n
+    return fib(n - 1) + fib(n - 2)
+  action even(n: number) -> bool
+    return n is 0 or odd(n - 1)
+  action odd(n: number) -> bool
+    return n is not 0 and even(n - 1)
+  action half(n: number, by: number = 2) -> number
+    require n > 0, "n must be positive"
+    return n / by
+  action nap(n: number) -> number
+    sleep(1)
+    return n
+
+service Shop
+  uses Items, Maths
+  action total(n: number) -> number
+    return Maths.half(n: n) + Maths.fib(10) + Items.all().count
+  action viaNap() -> number
+    return deeper() + 1
+  action deeper() -> number
+    return Maths.nap(1)
+  action caught() -> text
+    try
+      let x = Maths.half(0)
+    catch err
+      return err.message
+    return "no error"
+
+api ShopApi at "/shop"
+  uses Shop, Maths
+  get total at "/total"
+    return Shop.total(8)
+  get even at "/even"
+    return Maths.even(10)
+  get nap at "/nap"
+    return Shop.viaNap()
+  get caught at "/caught"
+    return Shop.caught()
+  get bad at "/bad"
+    return Maths.half(0)
+`;
+    const { prog, backend } = backendOf(src), direct = (s) => Object.getOwnPropertyNames(prog.services[s].prototype).filter((n) => n.endsWith('$now')).sort();
+    const got = [];
+    for (const p of ['total', 'even', 'nap', 'caught', 'bad']) { const a = await backend.dispatch('GET', `/shop/${p}`, null, {}); got.push(a.status === 200 ? a.body : [a.status, a.body.error.message]); }
+    const outside = backend.get('Maths').fib(5); // jobs, tests and AI tools still get a promise
+    return same([direct('Maths'), direct('Shop'), got, outside instanceof Promise, await outside],
+      [['even$now', 'fib$now', 'half$now', 'odd$now'], ['caught$now'], [59, true, 2, 'n must be positive', [400, 'n must be positive']], true, 5]);
+  });
+  test('action calls: with npm packages, only actions without parameters are called directly (others may be handed a promise)', () => {
+    const src = 'client Lib\n  import slug from npm "slug"\n  extern slug(x: text) -> any\n\nservice S\n  uses Lib\n  action name(x: any) -> any\n    return x.name\n  action twice(n: number) -> number\n    return n * 2\n  action two() -> number\n    return 2\n  action go() -> any\n    return name(Lib.slug("a"))\n';
+    const code = build(src).server;
+    const typed = build(src.replace('-> any\n\nservice', '-> text\n\nservice')).server; // checked on its way in, so never a promise
+    return same([/ (name|twice)\$now\(/.test(code), / two\$now\(/.test(code), code.includes('(await this.name('), / twice\$now\(/.test(typed)], [false, true, true, true]);
+  });
+  test('action calls: an action that calls itself and others can still go very deep', async () => {
+    const { prog, backend } = backendOf('service S\n  action one() -> number\n    return 1\n  action sum(n: number) -> number\n    if n is 0\n      return 0\n    let d = one()\n    return d + sum(n - 1)\n  action a(n: number) -> number\n    return n + b(n)\n  action b(n: number) -> number\n    if n is 0\n      return one()\n    return a(n - 1)\n');
+    const names = Object.getOwnPropertyNames(prog.services.S.prototype).filter((n) => n.endsWith('$now'));
+    return same([names, await backend.get('S').sum(20000), await backend.get('S').a(3)], [['one$now'], 20000, 7]);
+  });
   test('defaults of parameters and properties may use built-in functions', async () => {
     const { backend } = backendOf('service S\n  action a(d: any = round(1.6)) -> any\n    return d\n\napi SApi at "/api/s"\n  uses S\n  get b at "/b" with d: any = round(2.6)\n    return d\n  get a at "/a"\n    return S.a()\n');
     const r = [];
