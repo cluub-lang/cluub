@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.13] - 2026-12-28
+
+A release about speed: pages load faster, the server does less work per request, and calculations run faster. Your code stays as it is; run `cluub build` again to get all of it.
+
 ### Changed
 
 - Service actions that [only calculate](/guide/performance#actions-that-only-calculate) run as WebAssembly in a built app, with the same results: recursive ones about twice as fast, loops with `%` about 20% faster.

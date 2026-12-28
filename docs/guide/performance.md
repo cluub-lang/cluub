@@ -105,7 +105,7 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 
 Since then the server reads the empty page from disk at most once a second, looks up fewer files, and makes the ids of a request's trace only when something uses them.
 
-After 0.1.0-beta.12, answers go out in one write with their length, log lines of requests answered together are written together, and the routes at an address are looked up once. **Measured** with a faster load generator (`benchmarks/languages/load.go`, 32 connections, one process, request logs on, sent to `/dev/null`): `{"message": "hello"}` went from 56,800 to 74,000 req/s.
+Since 0.1.0-beta.13, answers go out in one write with their length, log lines of requests answered together are written together, and the routes at an address are looked up once. **Measured** with a faster load generator (`benchmarks/languages/load.go`, 32 connections, one process, request logs on, sent to `/dev/null`): `{"message": "hello"}` went from 56,800 to 74,000 req/s.
 
 ### Several workers
 
@@ -134,7 +134,7 @@ Two workers do twice the work. Four are held back by the laptop, not by Cluub: f
 
 Before, every read made a deep copy of every row.
 
-After 0.1.0-beta.12, memory and JSON stores also keep the sort orders that lists ask for. The first list sorted by a field sorts the store; after that each write puts its item in the right place, and "the first 20" reads from the top instead of sorting everything. The api route for the sorted list of the first 20, over HTTP with automatic caching off, went from 7,200 to 32,100 req/s (one process, 32 connections). An order that is written to 200 times without being read is dropped. Stores of fewer than 50 items, and fields that hold lists or mixed values, are sorted each time.
+Since 0.1.0-beta.13, memory and JSON stores also keep the sort orders that lists ask for. The first list sorted by a field sorts the store; after that each write puts its item in the right place, and "the first 20" reads from the top instead of sorting everything. The api route for the sorted list of the first 20, over HTTP with automatic caching off, went from 7,200 to 32,100 req/s (one process, 32 connections). An order that is written to 200 times without being read is dropped. Stores of fewer than 50 items, and fields that hold lists or mixed values, are sorted each time.
 
 ## Next to Go and Rust
 
@@ -262,7 +262,7 @@ The server does more work per page view; in return the browser no longer asks fo
 
 A page with slow data, **measured** the same way (one call of 1 ms, then one of 250 ms, then one of 200 ms, 2026-12-28, median of 5):
 
-| | 0.1.0-beta.12 | Now |
+| | 0.1.0-beta.12 | 0.1.0-beta.13 |
 |---|---|---|
 | first content on the screen | 576 ms | 128 ms |
 | usable | 636 ms | 185 ms |
@@ -275,9 +275,9 @@ A page with slow data, **measured** the same way (one call of 1 ms, then one of 
 * Comments and indentation are taken out of the runtime, and every text file is compressed with Brotli and gzip once, so the server does no extra work per request.
 * The files' address names their content (`/_cluub/v-HASH/...`), so a browser keeps them until a build changes something. A later visit asks for none of them.
 
-**Method:** the sign-in page of the `showcase` template, built with 0.1.0-beta.12 and now, in headless Chrome on an Apple M3 (2026-12-28), 7 runs, medians. "Phone" is a link of 1.6 Mbit/s with 150 ms of latency and a CPU slowed down 4 times; "laptop" is 10 Mbit/s with 40 ms. A page is usable when its form reacts.
+**Method:** the sign-in page of the `showcase` template, built with 0.1.0-beta.12 and 0.1.0-beta.13, in headless Chrome on an Apple M3 (2026-12-28), 7 runs, medians. "Phone" is a link of 1.6 Mbit/s with 150 ms of latency and a CPU slowed down 4 times; "laptop" is 10 Mbit/s with 40 ms. A page is usable when its form reacts.
 
-| | 0.1.0-beta.12 | Now |
+| | 0.1.0-beta.12 | 0.1.0-beta.13 |
 |---|---|---|
 | first visit, downloaded | 113 KB | 28 KB |
 | first visit, usable (phone) | 962 ms | 588 ms |
