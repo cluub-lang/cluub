@@ -338,7 +338,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   // CLUUB_TRUST_PROXY: 1 (or true) for one proxy in front of the app, or the number of proxies (see clientIp).
   const trustProxy = /^(true|[1-9]\d?)$/i.test(String(env.CLUUB_TRUST_PROXY || '').trim()) ? (Number(env.CLUUB_TRUST_PROXY) || 1) : 0;
   // Logs, metrics and traces (runtime/observe.js). In JSON log mode the coloured lines below are not printed.
-  const obs = createObserver({ env, app: prog.app.name });
+  const obs = createObserver({ env, app: prog.app.name, write: logLine });
   const pretty = !quiet && !obs.json;
   // Background jobs (`run ... later`): a failed try is retried after CLUUB_JOB_RETRY_MS (1 second), then
   // twice that, and so on, 3 times; the last failure is logged like a request error.
@@ -380,10 +380,10 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 503, timedOut: true, body: { error: { code: 'timeout', message: 'The server took too long to answer. Please try again.' } } }), timeout); timer.unref?.(); });
     return Promise.race([work, late]).finally(() => clearTimeout(timer));
   };
-  const isApiPath = (p) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || p === BATCH_PATH || backend.routes.some((r) => r.re.test(p));
+  const routesAt = (p) => backend.routes.filter((r) => r.re.test(p));
+  const isApiPath = (p, found) => p === ME_PATH || p === UPLOAD_PATH || p === CSRF_PATH || p === BATCH_PATH || found.length > 0;
   // The route a request matched, as a pattern, so metrics and traces never hold ids or other values.
-  const routeOf = (p, method) => backend.routes.find((r) => r.method === method && r.re.test(p))?.path
-    || backend.routes.find((r) => r.re.test(p))?.path
+  const routeOf = (p, method, found) => (found.find((r) => r.method === method) || found[0])?.path
     || ([ME_PATH, UPLOAD_PATH, CSRF_PATH, '/health', '/ready', '/metrics'].includes(p) ? p : p.startsWith(FILES_PATH) ? `${FILES_PATH}{id}` : p.startsWith('/_cluub/') ? '/_cluub/*' : 'page');
   // Readiness (/ready): every saved store answers a lookup within 2 seconds, and the server is not shutting down.
   let draining = false;
@@ -474,7 +474,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     // A page without anything to run is only HTML: no scripts, no data. (`cluub dev` keeps them for hot updates.)
     if (page.still && !dev) {
       html = html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '').replace(/<script type="module"[^>]*><\/script>\n?/, '');
-      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP }); // no-store: Back asks again, after a sign-out or with another theme
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP, 'content-length': Buffer.byteLength(html) }); // no-store: Back asks again, after a sign-out or with another theme
       res.end(html);
       return true;
     }
@@ -484,7 +484,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="${base}/pages/${n}.js">\n`).join('')}</head>`);
     put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
     // Made for this visitor, now: never kept by the browser or a proxy.
-    res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP });
+    res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': CSP, 'content-length': Buffer.byteLength(html) });
     res.end(html);
     return true;
   }
@@ -492,22 +492,22 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
     const trace = obs.start(req.headers);
+    let url, pathname, cleanPath = '/', found = []; // found: the api routes at this address, looked up once
     inFlight++;
     res.on('close', () => {
       inFlight--;
-      const p = (() => { try { return new URL(req.url, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return '/'; } })();
-      obs.finish(trace, { method: req.method, route: routeOf(p, req.method), status: res.statusCode });
+      obs.finish(trace, { method: req.method, route: routeOf(cleanPath, req.method, found), status: res.statusCode });
     });
     if (workerHeader) res.setHeader('x-cluub-worker', String(process.pid));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    let url, pathname;
     try { url = new URL(req.url, 'http://localhost'); pathname = decodeURIComponent(url.pathname); }
     catch { send(res, 400, { error: { code: 'bad_url', message: 'The request address is not valid.' } }); return; }
-    const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
+    cleanPath = url.pathname.replace(/\/+$/, '') || '/';
+    found = routesAt(cleanPath);
     const secure = req.socket.encrypted || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
-    const api = isApiPath(cleanPath);
+    const api = isApiPath(cleanPath, found);
 
     // CORS (app setting cors): only the listed origins may call the api from their pages.
     if (api && cors) {
@@ -536,14 +536,14 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (cleanPath === CSRF_PATH && req.method === 'GET') { res.setHeader('cache-control', 'no-store'); send(res, 200, { token: csrfToken }); return; }
     // The identity provider's SAML post can't carry the header; the signed response, InResponseTo and the
     // request cookie prove it instead (runtime/saml.js).
-    const samlCallback = req.method === 'POST' && backend.routes.some((r) => r.oauth === 'callback' && r.provider === 'saml' && r.re.test(cleanPath));
+    const samlCallback = req.method === 'POST' && found.some((r) => r.oauth === 'callback' && r.provider === 'saml');
     if (api && !samlCallback && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && /(?:^|;\s*)cluub_session=/.test(cookie)) {
       const sent = String(req.headers['x-cluub-csrf'] || '');
       const fresh = !/(?:^|;\s*)cluub_csrf=([A-Za-z0-9_-]{16,128})(?:;|$)/.test(cookie); // none, or a broken one: a new one was just set
       if (!sent || sent !== csrfToken) {
         if (fresh) res.setHeader('x-cluub-csrf', 'retry'); // the browser now has the cookie: try once more
         send(res, 403, { error: { code: 'csrf', message: 'This request is missing its security token. Reload the page and try again.' } });
-        if (pretty) console.log(`${color(403)}${req.method} ${url.pathname} 403 (CSRF token)${c('0')}`);
+        if (pretty) logLine(`${color(403)}${req.method} ${url.pathname} 403 (CSRF token)${c('0')}`);
         return;
       }
     }
@@ -572,7 +572,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
         if (wait) return { status: 429, body: { error: tooMany('Too many requests', wait).toJSON() } };
         const r = await dispatch('GET', u, null, { ...ctx0, ip, host: req.headers.host, proto });
         if (r.stream || r.redirect || r.session !== undefined || r.cookies?.length) return { again: true };
-        if (pretty) console.log(`${color(r.status)}GET ${p} ${r.status}${c('0')} ${c('2')}(batch)${c('0')}`);
+        if (pretty) logLine(`${color(r.status)}GET ${p} ${r.status}${c('0')} ${c('2')}(batch)${c('0')}`);
         return r.json !== undefined ? { status: r.status, json: r.json } : { status: r.status, body: r.body };
       }));
       res.setHeader('cache-control', 'no-store');
@@ -590,7 +590,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const upload = { name, type: req.headers['content-type'], bytes: new Uint8Array(bytes) };
       const r = await dispatch('POST', UPLOAD_PATH, upload, { ...ctxFromHeaders(req.headers), ip: clientIp(req, trustProxy) });
       send(res, r.status, r.body);
-      if (pretty) console.log(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
+      if (pretty) logLine(`${color(r.status)}POST ${UPLOAD_PATH} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
     // Uploaded files. Only common image types are shown in the page; everything else downloads, so an
@@ -617,21 +617,21 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       res.end(req.method === 'HEAD' ? undefined : f.bytes);
       return;
     }
-    if (cleanPath === ME_PATH || backend.routes.some((r) => r.re.test(cleanPath))) {
+    if (cleanPath === ME_PATH || found.length) {
       const ip = clientIp(req, trustProxy);
       // rateLimit: api requests per visitor address. loginLimit: sign-in routes, counted on their own.
-      const login = backend.routes.some((r) => (r.login || r.oauth === 'start') && r.method === req.method && r.re.test(cleanPath));
+      const login = found.some((r) => (r.login || r.oauth === 'start') && r.method === req.method);
       const wait = (rateLimit ? await requestLimits.take(ip, rateLimit) : 0) || (login ? await requestLimits.take(`login:${ip}`, loginLimit) : 0);
       if (wait) {
         res.setHeader('retry-after', String(wait));
         send(res, 429, { error: tooMany(login ? 'Too many sign-in attempts' : 'Too many requests', wait).toJSON() });
-        if (pretty) console.log(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
+        if (pretty) logLine(`${color(429)}${req.method} ${url.pathname} 429${c('0')}`);
         return;
       }
       let body = null;
       // The one exception to JSON-only bodies: the identity provider posts a SAML reply as a form
       // (HTTP-POST binding). The signed response, bound to this browser's request cookie, is the proof.
-      const samlReply = req.method === 'POST' && backend.routes.some((r) => r.oauth === 'callback' && r.provider === 'saml' && r.re.test(cleanPath));
+      const samlReply = req.method === 'POST' && found.some((r) => r.oauth === 'callback' && r.provider === 'saml');
       if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) {
         const buf = await readBody(req, samlReply ? MAX_SAML_BODY : MAX_BODY);
         if (!buf) { tooLarge(req, res, `Request body is larger than ${samlReply ? '256 KB' : '1 MB'}.`); return; }
@@ -659,7 +659,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       }
       if (cookies.length) res.setHeader('set-cookie', cookies);
       if (r.redirect) {
-        if (r.error && pretty) console.log(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
+        if (r.error && pretty) logLine(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
         res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
       } else if (r.text !== undefined) {
         res.writeHead(r.status, { 'content-type': r.contentType || 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(r.text);
@@ -671,7 +671,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       } else if (r.stream) await sendStream(res, r.stream, (e) => console.error(`${c('31')}✗ ${req.method} ${url.pathname} stream: ${e.message}${c('0')}`));
       else if (r.json !== undefined) send(res, r.status, null, r.json);
       else send(res, r.status, r.body);
-      if (pretty) console.log(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
+      if (pretty) logLine(`${color(r.status)}${req.method} ${url.pathname} ${r.status}${c('0')} ${c('2')}${Date.now() - t0}ms${c('0')}`);
       return;
     }
     // Health check for Docker, Kubernetes and load balancers. An api route at /health wins.
@@ -1081,10 +1081,23 @@ function tooLarge(req, res, message) {
   if (!req.complete) { const t = setTimeout(() => req.destroy(), 30000); t.unref(); req.on('end', () => clearTimeout(t)); }
 }
 
+// Request logs: the lines of one turn of the event loop go out together, since a write to a terminal, file or pipe
+// makes the server wait. Lines still waiting when the process ends are written then.
+let logLines = null;
+const flushLog = () => { const l = logLines; logLines = null; if (l) console.log(l.join('\n')); };
+let flushAtExit = false;
+function logLine(line) {
+  if (logLines) { logLines.push(line); return; }
+  logLines = [line];
+  setImmediate(flushLog);
+  if (!flushAtExit) { flushAtExit = true; process.on('exit', flushLog); }
+}
+
 // json: the body as JSON text already, when there is one.
 function send(res, status, body, json = JSON.stringify(body)) {
   if (status === 204) { res.writeHead(204); res.end(); return; }
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  // With its length, headers and body go out in one write; without it Node sends the body in chunks.
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(json) });
   res.end(json);
 }
 // Terminal colours, off when NO_COLOR is set or output is not a terminal.

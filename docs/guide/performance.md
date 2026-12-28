@@ -103,7 +103,9 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 | a page with data | 14,142 req/s | 22,896 req/s |
 | an api answer that is kept | 44,106 req/s | 53,304 req/s |
 
-The server now reads the empty page from disk at most once a second, looks up fewer files, and makes the ids of a request's trace only when something uses them.
+Since then the server reads the empty page from disk at most once a second, looks up fewer files, and makes the ids of a request's trace only when something uses them.
+
+After 0.1.0-beta.12, answers go out in one write with their length, log lines of requests answered together are written together, and the routes at an address are looked up once. **Measured** with a faster load generator (`benchmarks/languages/load.go`, 32 connections, one process, request logs on, sent to `/dev/null`): `{"message": "hello"}` went from 56,800 to 74,000 req/s.
 
 ### Several workers
 

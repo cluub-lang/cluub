@@ -628,6 +628,17 @@ function renderingTests(test, same) {
       return same(got, [false, [[200, '', true, v, true], [200, 'br', true, v, true], [200, 'gzip', true, v, true], [200, 'br', true, v, false]], true, true, [[200, 'no-cache', true], [200, 'no-cache', true]], 304, 404, 404, false, 'no-cache']);
     } finally { await app.stop(); }
   });
+  test('requests: every answer says its length, and log lines are printed even when the server ends at once', async () => {
+    const app = await serve(NOTES);
+    try {
+      const lengths = [];
+      for (const p of ['/', '/api/notes', '/_cluub/me', '/nowhere/at/all']) { const r = await fetch(app.base + p); lengths.push([r.headers.get('transfer-encoding'), Number(r.headers.get('content-length')) === (await r.arrayBuffer()).byteLength]); }
+      const code = `const { startServer } = await import(${JSON.stringify(new URL('../runtime/node.js', import.meta.url).href)}); const s = await startServer({ root: ${JSON.stringify(app.dir)}, dist: ${JSON.stringify(path.join(app.dir, 'dist'))}, port: 0 }); for (let i = 0; i < 3; i++) await (await fetch('http://127.0.0.1:' + s.port + '/_cluub/me?' + i)).text(); process.exit(0);`;
+      const file = path.join(app.dir, 'ask.mjs'); fs.writeFileSync(file, code);
+      const out = await new Promise((resolve, reject) => execFile(process.execPath, [file], { cwd: app.dir }, (e, o, err) => (e ? reject(new Error(o + err)) : resolve(o))));
+      return same([lengths, out.match(/GET .*\/me 200/g)?.length], [Array(4).fill([null, true]), 3]);
+    } finally { await app.stop(); }
+  });
   test('browser files: shrinking keeps strings, templates and regular expressions', () => {
     const src = 'const a = "// no", b = \'/* no */\'; // yes\n/* yes\n yes */\nconst c = `x // ${ { k: `}  /* in */ ${a /* out */}` }.k }  y\n  // z`;\nconst d = /[/"\'`]\\/\\/ \\s/g.test("a//b"), e = 8 / 2 / 1, f = (8) / 2;\nexport default [a, b, c, d, e, f, (() => { return /`/.source })()];\n';
     const run = (code) => new Function(code.replace('export default', 'return'))(), small = shrinkJs(src);
