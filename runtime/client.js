@@ -142,16 +142,27 @@ function longestRun(list) {
   for (let i = ends.length ? ends[ends.length - 1] : -1; i >= 0; i = before[i]) run.add(i);
   return run;
 }
-function patchChildren(doc, el, oldK, newK) {
+export function patchChildren(doc, el, oldK, newK) {
   if (oldK.some(hasKey) && newK.some(hasKey) && patchKeyed(doc, el, oldK, newK)) return;
-  const n = Math.max(oldK.length, newK.length);
-  for (let i = 0; i < n; i++) {
-    const o = oldK[i], v = newK[i];
-    if (!o) el.appendChild(create(doc, v, el.namespaceURI === SVG_NS));
-    else if (v && o !== v) patchNode(doc, el, el.childNodes[i], o, v);
+  // Something came or went: what looks alike at the start and at the end stays, so that a line that appears above an
+  // input doesn't take the input's place (and its focus). What is left between is matched by position.
+  let from = 0, end = 0;
+  const short = Math.min(oldK.length, newK.length);
+  if (oldK.length !== newK.length) {
+    while (from < short && alike(oldK[from], newK[from])) from++;
+    while (end < short - from && alike(oldK[oldK.length - 1 - end], newK[newK.length - 1 - end])) end++;
+  } else from = short;
+  const nodes = [...el.childNodes], svg = el.namespaceURI === SVG_NS, oldEnd = oldK.length - end, newEnd = newK.length - end;
+  const patch = (i, j) => { if (oldK[i] !== newK[j]) patchNode(doc, el, nodes[i], oldK[i], newK[j]); };
+  for (let i = 0; i < from; i++) patch(i, i);
+  for (let i = from; i < Math.max(oldEnd, newEnd); i++) {
+    if (i >= newEnd) el.removeChild(nodes[i]);
+    else if (i >= oldEnd) { const made = create(doc, newK[i], svg), next = nodes[oldEnd]; if (next) el.insertBefore(made, next); else el.appendChild(made); }
+    else patch(i, i);
   }
-  for (let i = oldK.length - 1; i >= newK.length; i--) el.removeChild(el.childNodes[i]);
+  for (let i = 0; i < end; i++) patch(oldEnd + i, newEnd + i);
 }
+const alike = (o, v) => o === v || (o.text !== undefined ? v.text !== undefined : o.tag === v.tag && o.mark === v.mark && ['type', 'placeholder', 'name', 'class', 'id'].every((k) => (o.props[k] ?? null) === (v.props[k] ?? null)));
 function patchNode(doc, parent, dom, o, v) {
   if (o.mark && o.mark === v.mark) return; // a part that never changes
   if (o.text !== undefined && v.text !== undefined) { if (o.text !== v.text) dom.nodeValue = v.text; return; }
@@ -494,12 +505,12 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
   // Calls the server was still waiting for when it sent the page (preloaded.late): their answers come in the rest of the
   // page (preloaded.more), each with the calls it waits for after that. One it no longer waits for is asked for as usual.
   let late = (preloaded?.more && preloaded.late) || [], waits = [];
-  if (late.length) preloaded.more((m) => {
+  const listen = () => { if (late.length) preloaded.more((m) => {
     answers.push(...(m?.answers || [])); late = m?.late || [];
     const now = waits; waits = [];
     for (const w of now) w();
     if (!late.length) setTimeout(() => { if (!holding) answers = []; }, 0);
-  });
+  }); };
   const ask = (method, url, ...more) => {
     const i = method === 'GET' ? answers.findIndex((a) => a[0] === url) : -1;
     if (i < 0 && method === 'GET' && late.includes(url)) return new Promise((go) => { waits.push(() => go(ask(method, url, ...more))); });
@@ -508,7 +519,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     return Promise.resolve({ status, body });
   };
   // The page is open: its loads have started and used the sent answers before the next task runs.
-  const release = () => { if (holding) setTimeout(() => { if (!holding) return; holding = false; answers = []; render(); }, 0); };
+  const release = () => { if (holding) setTimeout(() => { if (!holding) return; holding = false; answers = []; render(); listen(); }, 0); }; // the first draw is the one the server sent, so late answers come after it
   let ids = 0, stopped = false; // stopped: the server is done with this page
   // Lists that are kept between draws ($.memo): `epoch` grows with every change in place, which no state notices;
   // while code that makes such changes runs, nothing is kept.

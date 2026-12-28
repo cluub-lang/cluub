@@ -27,7 +27,7 @@ dist/
         └── compiler/suggest.js
 ```
 
-Next to each text file in `public/` lie smaller copies, `X.br` and `X.gz`, which the server sends to browsers that can read them.
+Next to each text file in `public/` lie smaller copies, `X.cluub-br` and `X.cluub-gz`, which the server sends to browsers that can read them.
 
 The whole `dist/` folder is about 900 KB for the `showcase` template. The first interactive page a visitor opens downloads [about 28 KB](/guide/performance#browser-files), styles included; a [page without anything to run](/guide/performance#pages-without-javascript) downloads none.
 

@@ -47,12 +47,18 @@ export async function renderPage(prog, { path, ask, theme = null, limit = 1000, 
   const never = new Promise(() => {}), pause = () => new Promise((r) => tick(r));
   let flying = 0, calls = 0, visits = 0, redirect = null, over = false, gaveUp = false, awake = Date.now(), wake = () => {};
   const giveUp = () => { gaveUp = over = true; fe.stop(); wake(); };
+  // Two parts of a page that ask for the same thing at once get one answer, so the browser can tell whose it is.
+  const asking = new Map();
+  const shared = (url) => {
+    if (!asking.has(url)) asking.set(url, Promise.resolve().then(() => ask(url)).catch(() => null).then((a) => { asking.delete(url); return a; }));
+    return asking.get(url);
+  };
   const request = (method, url) => {
     if (method !== 'GET' || over) return never;
     if (++calls > maxCalls) { giveUp(); return never; }
     flying++; waiting.push(url);
     // The pause lets the server answer others (and the time limit work) between two calls of a page that loops.
-    return Promise.resolve().then(() => ask(url)).catch(() => null).then(async (a) => {
+    return shared(url).then(async (a) => {
       await pause();
       awake = Date.now();
       flying--; waiting.splice(waiting.indexOf(url), 1);
@@ -74,12 +80,13 @@ export async function renderPage(prog, { path, ask, theme = null, limit = 1000, 
     fe.draw();
     const html = fe.crash ? '' : toHtml(fe.tree);
     if (!html || over) return;
-    sent = answers.length;
+    const count = answers.length;
     early({ html, title: fe.title, answers: answers.slice(), waiting: waiting.slice(), still: false, parts: fe.parts });
+    sent = count;
   };
   try {
     fe.start(path);
-    if (early) earlyTimer = setTimeout(() => { try { sendEarly(); } catch (e) { if (sent >= 0) throw e; } }, earlyAfter);
+    if (early) earlyTimer = setTimeout(() => { try { sendEarly(); } catch { /* not sent: the page goes out when it is done */ } }, earlyAfter);
     const late = new Promise((r) => { timer = setTimeout(() => { if (sent < 0) r(true); else timer = setTimeout(() => r(true), lateLimit); }, limit); });
     // Done when no answer is awaited and the page asked for nothing more after the last one.
     const done = (async () => { do { if (flying && !over) await new Promise((r) => { wake = r; }); await pause(); } while (flying && !over); return false; })();

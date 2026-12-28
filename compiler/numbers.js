@@ -113,7 +113,8 @@ function compileWith(a, actions, mixed) {
     switch (s.kind) {
       case 'About': return false;
       case 'Let': {
-        if (scope.has(s.name) || typeof s.name !== 'string') throw new No();
+        // A name of an outer block again: the JavaScript version can't read the outer one in this block.
+        for (let o = scope; o; o = o.outer) if (o.has(s.name)) throw new No();
         const t = expr(s.value), i = add(t === NUM ? F64 : I32), key = `${s.line}:${i}`;
         if (!whole) mixed.add(key);
         emit(...set(i)); scope.set(s.name, { i, t, key, whole: !mixed.has(key) }); return false;

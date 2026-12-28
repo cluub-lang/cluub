@@ -13,6 +13,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 - [Browser files](/guide/performance#browser-files) are compressed at build time, a quarter smaller before that, and kept by browsers until the next build that changes something. The first visit downloads 28 KB instead of 113 KB, and later visits ask for no files.
 - CI tests the MySQL and MongoDB stores against real databases, as it did PostgreSQL, on Node, [Bun and Deno](/guide/deployment#what-cluub-build-produces). `bash tests/databases.sh start` starts the same databases for [local tests](/contributing).
 
+### Fixed
+
+- When a line or an element without a key appears above an input, the input keeps its place, its text and the focus.
+- A page asked for while `cluub build` replaces the files no longer stops the server.
+
 ## [0.1.0-beta.12] - 2026-12-28
 
 Arguments that Cluub used to ignore are now compile errors. This can stop an app from compiling until the calls are corrected; `cluub check` shows each one.

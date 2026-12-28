@@ -12,7 +12,7 @@ import { compile, formatAll } from '../compiler/index.js';
 import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp, useNumbers } from '../runtime/core.js';
 import { numberServices } from '../compiler/numbers.js';
 import { startServer } from '../runtime/node.js';
-import { createFrontend, makeR, h } from '../runtime/client.js';
+import { createFrontend, makeR, h, patchChildren } from '../runtime/client.js';
 import { renderPage, serverSide, toHtml } from '../runtime/render.js';
 import { parseHtml, testDocument } from './dom.js';
 
@@ -209,7 +209,7 @@ function cachingTests(test, same) {
   });
   test('actions that only calculate: which ones count, calls with other values, and deep calls', async () => {
     const p = both('service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n: n - 2)\n  action even(n: number) -> bool\n    if n is 0\n      return yes\n    return odd(n - 1)\n  action odd(n: number) -> bool\n    if n is 0\n      return no\n    return even(n - 1)\n'
-      + '  action small(n: number) -> number\n    return n + 1\n  action words(n: number) -> number\n    let t = ""\n    while t.count < n\n      t = t + "x"\n    return t.count\n  action viaWords(n: number) -> number\n    while n > 10\n      n = n - words(3)\n    return n\n  action fails(n: number) -> number\n    while n > 10\n      n = n - 1\n    if n is 10\n      fail "ten"\n    return n\n  action maybe(n: number, by: number = 2) -> number\n    while n > 10\n      n = n - by\n    return n\n');
+      + '  action again(n: number) -> number\n    let x = 1\n    while n > 0\n      let x = x + 1\n      n = n - x\n    return n\n  action small(n: number) -> number\n    return n + 1\n  action words(n: number) -> number\n    let t = ""\n    while t.count < n\n      t = t + "x"\n    return t.count\n  action viaWords(n: number) -> number\n    while n > 10\n      n = n - words(3)\n    return n\n  action fails(n: number) -> number\n    while n > 10\n      n = n - 1\n    if n is 10\n      fail "ten"\n    return n\n  action maybe(n: number, by: number = 2) -> number\n    while n > 10\n      n = n - by\n    return n\n');
     let deep; try { p.fast.fib$now(1e9); deep = 'came back'; } catch (e) { deep = e instanceof RangeError; }
     const odd = [null, '7', [3]].map((v) => [p.js.fib$now(v), p.fast.fib$now(v)]).every(([a, b]) => Object.is(a, b));
     const app = await serve({ 'app.clb': 'app N\n', 'services/s.clb': 'service S\n  action fib(n: number) -> number\n    if n < 2\n      return n\n    return fib(n - 1) + fib(n - 2)\n', 'api/a.clb': 'api A at "/api"\n  uses S\n  get fib at "/fib" with n: number\n    return S.fib(n)\n' });
@@ -481,6 +481,8 @@ async function takeOver(src, { api = () => null, change = () => {}, path: at = '
   return { page, root, before, after: root.all('*'), fe, asked, seen };
 }
 
+const shape = (n) => (n.tagName ? `<${n.tagName} ${n.getAttributeNames().filter((k) => n.getAttribute(k) !== '').sort().map((k) => `${k}=${n.getAttribute(k)}`)}>` : n.nodeValue ?? '') + (n.childNodes || []).map(shape).join('') + (n.tagName ? '/' : '');
+
 function renderingTests(test, same) {
   test('server rendering: a page arrives with its data, title and theme, and nobody sees data of others', async () => {
     const app = await serve(NOTES);
@@ -647,6 +649,39 @@ function renderingTests(test, same) {
       [true, false, true, 1, 1, [[['slow <b>'], 1], [['after slow <b> <b>'], 0], [[], 0]], false, true, 'no-store', false, true, false, '', false, [1, 0]]);
     } finally { await app.stop(); }
   });
+  test('pages in pieces: a build that is being written, and two parts that ask for the same thing', async () => {
+    const app = await serve(SLOW, { edit: (js) => js.replace(/\{method:"GET", name:"(wait|mine)",/g, '$& safe:true,') });
+    try {
+      const index = path.join(app.dir, 'dist', 'public', 'index.html'), away = `${index}.away`;
+      await (await fetch(`${app.base}/`)).text(); await new Promise((f) => setTimeout(f, 1050)); // the kept page is old now
+      const slow = fetch(`${app.base}/`); await new Promise((f) => setTimeout(f, 15)); fs.renameSync(index, away);
+      const during = [(await (await slow).text()).includes('cluub-late'), (await fetch(`${app.base}/boot-gone`)).status];
+      fs.renameSync(away, index);
+      let asks = 0;
+      const twice = await renderPage(instantiate(build('page Out at "/o"\n  state a = ""\n  when loaded\n    a = A.x()\n  view\n    text "[{a}]"\n    slot\n\npage In at "/o/i" inside Out\n  state b = ""\n  when loaded\n    b = A.x()\n  view\n    text "[{b}]"\n'.replace(/page (\w+) at ([^\n]+)\n/g, 'page $1 at $2\n  uses A\n') + '\napi A at "/api"\n  get x at "/x"\n    return "v"\n').client, makeR({ h })), { path: '/o/i', ask: async () => { asks++; await new Promise((f) => setTimeout(f, 5)); return { status: 200, body: 'v' }; }, limit: PATIENT });
+      return same([during, (await fetch(`${app.base}/`)).status, asks, twice.answers.length], [[true, 200], 200, 1, 2]);
+    } finally { await app.stop(); }
+  });
+  test('pages in pieces: what was typed stays, in the same box, when late data draws rows above it', async () => {
+    const got = [];
+    for (const rows of ['    for i in items\n      text i\n', '    for i in items\n      input i, placeholder "row"\n', '    if items.count > 0\n      text "have items"\n']) for (const first of ['answers', 'scripts']) {
+      const r = build(`api A at "/api"\n  get all at "/items"\n    return ["one", "two"]\npage P at "/"\n  uses A\n  state items = []\n  state draft = ""\n  state loads = 0\n  when loaded\n    loads = loads + 1\n    items = A.all()\n  view\n${rows}    input draft, placeholder "draft"\n    text "[{draft}] {loads} {items.count}"\n`);
+      const prog = () => instantiate(r.client, makeR({ h })), blocks = [], asked = []; let page, use;
+      await renderPage(prog(), { path: '/', earlyAfter: 5, ask: async () => { await new Promise((f) => setTimeout(f, 60)); return { status: 200, body: ['one', 'two'] }; }, early: (p) => { page = p; }, more: (m) => blocks.push(m) });
+      const root = parseHtml(page.html), box = root.all('input').at(-1), give = () => { for (const m of [...blocks, null]) use(m); }; box.value = 'typed early';
+      const fe = createFrontend(prog(), { root, doc: testDocument(), onNavigate: () => {}, request: async (m, u) => { asked.push(u); return { status: 200, body: [] }; }, preloaded: { html: true, answers: page.answers, late: page.waiting, more: (f) => { use = f; if (first === 'answers') give(); } } });
+      fe.start('/'); await fe.settle(); await new Promise((f) => setTimeout(f, 5)); if (first === 'scripts') { give(); await fe.settle(); }
+      got.push([root.all('input').at(-1) === box, box.value, root.textContent.includes('[typed early] 1 2'), asked.length].join());
+    }
+    return same(got, Array(6).fill('true,typed early,true,0'));
+  });
+  test('updates: whatever comes, goes or moves, the page ends up as if it were drawn anew', () => {
+    let seed = 5; const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const tree = (d) => Array.from({ length: rnd(6) }, () => (rnd(3) ? h(['p', 'div', 'span'][rnd(3)], rnd(2) ? { class: `c${rnd(3)}` } : {}, d ? tree(d - 1) : [`t${rnd(4)}`]) : h('input', { type: 'text', placeholder: `p${rnd(3)}` }, [])));
+    const show = (nodes) => { const root = parseHtml(''); patchChildren(testDocument(), root, [], nodes); return root; };
+    for (let i = 0; i < 1500; i++) { const a = tree(2), b = tree(2), root = show(a); patchChildren(testDocument(), root, a, b); if (shape(root) !== shape(show(b))) return `${JSON.stringify(a)}\n${JSON.stringify(b)}\n${shape(root)}`; }
+    return true;
+  });
   test('themes: a name this app does not have (a cookie of another app on the host) is not used', async () => {
     const app = await serve({ 'app.clb': 'app A\n  theme "Brand"\n', 'ui/themes/b.clb': 'theme Brand\n  primary "#123456"\n', 'ui/themes/d.clb': 'theme Dark\n  primary "#654321"\n', 'ui/pages/p.clb': 'page P at "/"\n  view\n    text "{currentTheme}"\n' });
     try {
@@ -694,6 +729,10 @@ function renderingTests(test, same) {
       const out = await new Promise((resolve, reject) => execFile(process.execPath, [file], { cwd: app.dir }, (e, o, err) => (e ? reject(new Error(o + err)) : resolve(o))));
       return same([lengths, out.match(/GET .*\/me 200/g)?.length], [Array(4).fill([null, true]), 3]);
     } finally { await app.stop(); }
+  });
+  test('browser files: files of your own whose names look like compressed copies are left alone', async () => {
+    const text = JSON.stringify(Array(400).fill('text')), app = await serve({ ...NOTES, 'assets/a.json': text, 'assets/a.json.gz': 'mine', 'assets/b.json': '{"b":1}', 'assets/b.json.gz': 'other', 'assets/b.json.br': 'other' });
+    try { const get = async (p) => (await fetch(`${app.base}/assets/${p}`, { headers: { 'accept-encoding': 'gzip, br' } })).text(); return same([await get('a.json') === text, await get('a.json.gz'), await get('b.json')], [true, 'mine', '{"b":1}']); } finally { await app.stop(); }
   });
   test('browser files: shrinking keeps strings, templates and regular expressions', () => {
     const src = 'const a = "// no", b = \'/* no */\'; // yes\n/* yes\n yes */\nconst c = `x // ${ { k: `}  /* in */ ${a /* out */}` }.k }  y\n  // z`;\nconst d = /[/"\'`]\\/\\/ \\s/g.test("a//b"), e = 8 / 2 / 1, f = (8) / 2;\nexport default [a, b, c, d, e, f, (() => { return /`/.source })()];\n';

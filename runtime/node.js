@@ -433,7 +433,11 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
   const ownFile = new Map();
   const readShell = () => {
     const now = performance.now();
-    if (dev || now - shellAt > 1000) { shell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8'); shellAt = now; ownFile.clear(); version = /"\/_cluub\/v-(\w+)\/boot\.js"/.exec(shell)?.[1] || null; }
+    if (dev || now - shellAt > 1000) {
+      // Missing for a moment while a new build is written: the last one is used until then.
+      try { shell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8'); } catch (e) { if (shell === null) throw e; return shell; }
+      shellAt = now; ownFile.clear(); version = /"\/_cluub\/v-(\w+)\/boot\.js"/.exec(shell)?.[1] || null;
+    }
     return shell;
   };
   const hasOwnFile = (n) => {
@@ -751,14 +755,15 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     // Any other static file is checked again on each use (no-cache) and answered with 304 while it is the same
     // file (ETag): after a redeploy, browsers get the new index.html and assets at once.
-    if (!stat || stat.isDirectory()) stat = fs.statSync(file);
+    if (!stat || stat.isDirectory()) stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) { send(res, 503, { error: { code: 'not_ready', message: 'The app is being built. Please try again.' } }); return; }
     const etag = `W/"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
     const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : keep ? 'public, max-age=31536000, immutable' : 'no-cache' };
     if (!dev) headers.etag = etag;
     if (file.endsWith('.html')) headers['content-security-policy'] = CSP;
     if (!dev && String(req.headers['if-none-match'] || '').split(',').map((x) => x.trim()).includes(etag)) { res.writeHead(304, headers); res.end(); return; }
     // The smaller copies `cluub build` made. One that is older than its file is left alone.
-    if (!dev) for (const [encoding, ext] of [['br', '.br'], ['gzip', '.gz']]) {
+    if (!dev) for (const [encoding, ext] of [['br', '.cluub-br'], ['gzip', '.cluub-gz']]) {
       const small = fs.statSync(file + ext, { throwIfNoEntry: false });
       if (!small || small.mtimeMs < stat.mtimeMs) continue;
       headers.vary = 'accept-encoding';
@@ -767,7 +772,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     headers['content-length'] = stat.size;
     res.writeHead(200, headers);
     if (req.method === 'HEAD') { res.end(); return; }
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res); // gone just now: a new build
   });
 
   // Live updates: browsers connect to /_cluub/live with a WebSocket and hear {"changed": "Orders"}.

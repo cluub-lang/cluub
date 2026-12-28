@@ -372,7 +372,7 @@ function contentHash(dir) {
   for (const f of filesIn(dir)) hash.update(path.relative(dir, f)).update('\0').update(fs.readFileSync(f)).update('\0');
   return hash.digest('hex').slice(0, 12);
 }
-// X.br and X.gz next to each text file that gets smaller by it: the server sends them to browsers that can read them.
+// X.cluub-br and X.cluub-gz (names of our own: assets/ may hold an X.gz that is something else) next to each text file that gets smaller by it: the server sends them to browsers that can read them.
 function compressFiles(pub) {
   for (const f of filesIn(pub)) {
     if (!['.js', '.css', '.svg', '.json', '.txt', '.xml', '.webmanifest', '.wasm'].includes(path.extname(f).toLowerCase())) continue;
@@ -380,7 +380,7 @@ function compressFiles(pub) {
     if (data.length < 500) continue;
     const quality = data.length > 1e6 ? 9 : 11;
     const packed = { br: zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }), gz: zlib.gzipSync(data, { level: 9 }) };
-    for (const [ext, small] of Object.entries(packed)) if (small.length < data.length * 0.9) fs.writeFileSync(`${f}.${ext}`, small);
+    for (const [ext, small] of Object.entries(packed)) if (small.length < data.length * 0.9) fs.writeFileSync(`${f}.cluub-${ext}`, small);
   }
 }
 
