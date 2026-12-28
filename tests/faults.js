@@ -334,9 +334,9 @@ service S
     const { store, call } = await open(BANK, engine, '', `${URLS[engine]}${URLS[engine].includes('?') ? '&' : '?'}pool=3`); // connections of its own
     const x = await store.add({ name: 'x', n: 100 });
     await store.count(); // connected
-    const paying = call('spend', x.id);
-    for (let i = 0; i < 200 && !store.db.conns.some((c) => c.held); i++) await sleep(1);
-    const held = store.db.conns.find((c) => c.held);
+    let held = null; const { acquire } = store.db;
+    const begun = new Promise((r) => { store.db.acquire = async function take() { held = await acquire.call(this); r(); return held; }; });
+    const paying = call('spend', x.id); await begun;
     await store.db.close();
     const paid = await paying;
     for (let i = 0; i < 100 && held?.sock; i++) await sleep(20);

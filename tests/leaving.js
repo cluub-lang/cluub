@@ -72,7 +72,7 @@ export function leavingTests(test, same) {
     const loop = '    let i = 0\n    while i < 2\n      i = i + 1\n      A.save("n{i}")\n    A.save("last")\n';
     for (const first of ['    A.save("first")\n', '    go to "/other"\n']) {
       const x = page(`  action save()\n${first}${loop}${away}`); await wait(); click(x, 0); await wait(2); if (/first/.test(first)) click(x, 1);
-      await wait(90); got.push(calls.splice(0).join());
+      await until(() => calls.includes('last'), 5000); got.push(calls.splice(0).join());
     }
     // An endless loop ends without a `catch` hearing of it.
     const poll = page(`  state x = []\n  when loaded\n    try\n      while yes\n        x = A.rows()\n        sleep(2)\n    catch e\n      A.save("caught {e.message}")\n  action save()\n    log "x"\n${away}`);
