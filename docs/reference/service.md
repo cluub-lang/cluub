@@ -37,7 +37,7 @@ service Name
 | `uses A, B` | Declares dependencies: stores, clients and other services. The line can repeat. | No | no dependencies |
 | `action name(...)` | Declares an action. Parentheses can be left out when there are no parameters. | No, but a service without actions does nothing | none |
 | parameter `p: type` | A typed parameter. The type is optional (`p` alone means `any`). | No | none |
-| parameter `= default` | Value used when the caller leaves the parameter out. | No | none |
+| parameter `= default` | Value used when the caller leaves the parameter out. It can't call an action, a store or the AI ([E141](/reference/errors#e141)). | No | none |
 | `-> type` | Declares what the action returns. | No | none |
 | `about` as the first statement | Describes the action (used by `cluub explain`). | No | none |
 | `every "1 hour" run name` | Runs the action `name` of this service on a schedule. See [Scheduled tasks](#scheduled-tasks-every). | No | none |

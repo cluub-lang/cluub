@@ -43,7 +43,7 @@ api Name at "/base/path"
 | `uses S1, S2` | Services this api calls. | No | none |
 | route `get name at "/path"` | Declares a route. The full path is the base joined with the route path (`"/api/orders"` + `"/{id}"` = `/api/orders/{id}`; `"/"` means the base itself). | No | none |
 | `with p: type` | Extra parameters, read from the query string (`get`, `delete`) or the JSON body (`post`, `put`, `patch`). | No | none |
-| `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. | No | required |
+| `= default` / `type?` | Makes a parameter optional. With a default, the default is used when the value is missing; with `?`, `nothing` is used. A default can't call a service ([E141](/reference/errors#e141)). | No | required |
 | `-> type` | Documents the response type. | No | none |
 | `cache "30 seconds"` | `get` routes: keeps the answer for that long, per address and signed-in user, until any store changes. See [Caching answers](#caching-answers-cache). | No | not cached |
 | route body | Statements that run for each request. `return value` sets the response. | No | empty body (204) |

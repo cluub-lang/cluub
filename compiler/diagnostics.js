@@ -111,6 +111,7 @@ export const CODES = {
   E138: '`cache` on a route that is not an api `get`',
   E139: '`run ... later` does not call a service action',
   E140: 'List, model or file parameter on a `get` or `delete` route',
+  E141: 'Call in a default, a role guard, a starting value or a setting',
   E201: 'Layer rule violated',
   E202: 'Circular dependency between services',
   E203: 'Components and layouts cannot use dependencies',

@@ -49,6 +49,7 @@ export const FOLDERS = {
   Page: 'ui/pages', Component: 'ui/components', Layout: 'ui/layouts', Theme: 'ui/themes', Test: 'tests',
 };
 const UI = ['Page', 'Component', 'Layout'];
+const PARAM_DEFAULT = ['the default of a parameter', 'Make the parameter optional (`n: number?`) and work the value out in the body when it is empty.'];
 // Built-ins the generated code awaits (codegen.js uses the same list).
 export const ASYNC_BUILTINS = ['sleep', 'hashPassword', 'checkPassword', 'makeToken', 'checkToken', 'sampleFile'];
 const SECRET = /(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/;
@@ -187,7 +188,7 @@ class Checker {
       if (names.has(f.name)) this.err('E115', `Field "${f.name}" appears twice.`, undefined, f);
       names.add(f.name);
       this.checkType(f.type);
-      if (f.default) this.expr(f.default, this.ctx(d, 'Model'));
+      if (f.default) this.fixed(f.default, this.ctx(d, 'Model'), [], 'the default of a field', 'Work the value out in a service, then pass it when you make the model.');
     }
   }
 
@@ -195,9 +196,9 @@ class Checker {
     const m = this.decls.get(d.holds);
     if (!m || m.kind !== 'Model') this.err('E105', `Store ${d.name} holds "${d.holds}", which is not a model.`,
       suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name)) ? `Did you mean "${suggest(d.holds, [...this.decls.values()].filter((x) => x.kind === 'Model').map((x) => x.name))}"?` : 'Declare the model first: `model Name`.', d.holdsAt);
-    if (d.savedIn) this.expr(d.savedIn, this.ctx(d, 'Store'));
+    if (d.savedIn) this.fixed(d.savedIn, this.ctx(d, 'Store'));
     for (const item of d.seed || []) {
-      this.expr(item, this.ctx(d, 'Store'));
+      this.fixed(item, this.ctx(d, 'Store'), [], 'a seed line', 'Add the item with a service action instead.');
       if (!(item.kind === 'Call' && item.isModel && item.callee.name === d.holds) && item.kind !== 'Object')
         this.err('E127', `Each seed line is one ${d.holds}, like \`${d.holds}(name: "Free")\`.`, undefined, item);
     }
@@ -281,7 +282,7 @@ class Checker {
       if (!u.steps.length) this.err('E124', `\`upgrade ${u.version}\` has no steps.`, 'Add steps such as `rename state to status`.', u);
       for (const s of u.steps) {
         if (s.op === 'rename') known(s.to, s.toAt);
-        if (s.op === 'fill') { known(s.field, s.fieldAt); this.expr(s.value, ctx); }
+        if (s.op === 'fill') { known(s.field, s.fieldAt); this.fixed(s.value, ctx, [], 'an upgrade step', 'Change the items with a service action instead.'); }
         if (s.op === 'change') {
           known(s.field, s.fieldAt);
           if (s.fn.kind !== 'Lambda' || s.fn.params.length !== 1) this.err('E124', '`change` takes a quick function of the old value, like `change total with t => number(t)`.', undefined, s.fn);
@@ -293,8 +294,8 @@ class Checker {
 
   dClient(d) {
     const ctx = this.ctx(d, 'Client');
-    if (d.base) this.expr(d.base, ctx);
-    for (const h of d.headers) { this.expr(h.name, ctx); this.expr(h.value, ctx); }
+    if (d.base) this.fixed(d.base, ctx);
+    for (const h of d.headers) { this.fixed(h.name, ctx); this.fixed(h.value, ctx); }
     const http = d.routes.filter((r) => r.method !== 'EXTERN');
     this.routes(d, d.routes, '');
     if (!d.base && (http.length || !d.imports.length))
@@ -342,7 +343,7 @@ class Checker {
       else if (to.split('?')[0] === d.pathText) this.err('E123', `Page ${d.name} would send visitors back to itself.`, 'Point `else go to` at your sign-in page.', g.redirectAt);
     }
   }
-  guardExpr(g, d) { if (g?.role) this.expr(g.role, this.ctx(d, d.kind)); }
+  guardExpr(g, d) { if (g?.role) this.fixed(g.role, this.ctx(d, d.kind), [], 'a role guard', 'Check it at the start of the route instead: `if not S.mayRead(user)`, then `fail "Not allowed" status 403`.'); }
 
   routes(d, routes, base) {
     const names = new Set();
@@ -419,7 +420,7 @@ class Checker {
       for (const p of a.params) { this.camelName(p.name, 'parameter', p); this.checkType(p.type); }
       this.checkType(a.returns);
       const scope = new Map(a.params.map((p) => [p.name, { kind: 'local' }]));
-      for (const p of a.params) if (p.default) this.expr(p.default, ctx, [scope]);
+      for (const p of a.params) if (p.default) this.fixed(p.default, ctx, [scope], ...PARAM_DEFAULT);
       this.block(a.body, ctx, scope);
       const size = countStatements(a.body);
       if (size > 25) this.warn('W102', `Action "${a.name}" has ${size} statements.`,
@@ -434,7 +435,7 @@ class Checker {
     this.routes(d, d.routes, d.baseText);
     for (const r of d.routes) {
       const scope = new Map(r.allParams.map((p) => [p.name, { kind: 'local' }]));
-      for (const p of r.allParams) if (p.default) this.expr(p.default, ctx, []);
+      for (const p of r.allParams) if (p.default) this.fixed(p.default, ctx, [], ...PARAM_DEFAULT);
       if (r.method === 'OAUTH') scope.set('profile', { kind: 'local' });
       this.block(r.body, ctx, scope);
     }
@@ -487,7 +488,7 @@ class Checker {
     if (d.uses?.length) this.err('E203', 'Components cannot use dependencies.', 'Pass data in with `takes` (pages own data, components display it).', d);
     for (const p of d.takes) { this.camelName(p.name, 'property', p); this.checkType(p.type); }
     const ctx = this.ctx(d, 'Component');
-    for (const p of d.takes) if (p.default) this.expr(p.default, ctx, []);
+    for (const p of d.takes) if (p.default) this.fixed(p.default, ctx, [], 'the default of a property', 'Load the value in the page and pass it to the component.');
     this.stateInits(d, ctx);
     this.actions(d, d.actions, ctx);
     if (d.view) this.view(d.view, ctx, new Map());
@@ -520,7 +521,7 @@ class Checker {
 
   dApp(d) {
     for (const [k, v] of Object.entries(d.settings)) {
-      this.expr(v, this.ctx(d, 'App'));
+      this.fixed(v, this.ctx(d, 'App'));
       if (k === 'aiKeys' && !(v.kind === 'Str' && ['server', 'user', 'either'].includes(v.parts.map((p) => p.text ?? '').join('')))) {
         this.warn('W108', 'aiKeys must be "server", "user" or "either".', '"server" uses your key from .env, "user" requires each end user\'s own key, "either" prefers the user\'s key.', v.key || d);
       }
@@ -782,7 +783,7 @@ class Checker {
     d.states.forEach((s, i) => {
       this.camelName(s.name, 'state', s); this.checkType(s.type);
       ctx.laterStates = new Set(d.states.slice(i).map((x) => x.name));
-      this.expr(s.init, ctx);
+      this.fixed(s.init, ctx, [], 'the starting value of a state', 'Start with an empty value and set it in `when loaded` or in an action.');
     });
     ctx.laterStates = null;
   }
@@ -800,7 +801,7 @@ class Checker {
     if (d) {
       if (d.kind === 'Model') { e.ref = { kind: 'model', decl: d }; return; }
       if (ctx.kind === 'Test' && d.kind !== 'Page' && d.kind !== 'Component' && d.kind !== 'Layout') { e.ref = { kind: 'dep', decl: d }; return; }
-      if (ctx.deps.has(n)) { e.ref = { kind: 'dep', decl: d }; ctx.used.add(n); if (ctx.inLambda) this.err('E108', `Calls to ${n} can't go inside a quick \`x => ...\` function.`, 'Use a `for` loop instead.', e); return; }
+      if (ctx.deps.has(n)) { e.ref = { kind: 'dep', decl: d }; ctx.used.add(n); if (this.noWait(ctx, n, e, n.length)) return; if (ctx.inLambda) this.err('E108', `Calls to ${n} can't go inside a quick \`x => ...\` function.`, 'Use a `for` loop instead.', e); return; }
       const allowed = LAYERS[ctx.owner.kind] || [];
       if (allowed.includes(d.kind)) {
         this.err('E106', `${ctx.owner.name} uses ${n} but doesn't declare it.`, `Add \`uses ${n}\` at the top of ${ctx.owner.name}. Declaring dependencies keeps every part testable (Dependency Inversion).`, e, n.length);
@@ -823,19 +824,32 @@ class Checker {
     e.ref = { kind: 'unknown' };
   }
 
+  // A value the program works out in one go (a default, a guard's role, a state's starting value, a setting): the
+  // same calls can't be in it, and an api's services are not there yet.
+  fixed(e, ctx, scopes = [], where = 'a setting', hint = 'Use a fixed value or `env`.') {
+    ctx.fixed = { where, hint };
+    this.expr(e, ctx, scopes);
+    ctx.fixed = null;
+  }
+  noWait(ctx, what, at, len) {
+    if (ctx.fixed) this.err('E141', `${what} can't be called in ${ctx.fixed.where}.`, ctx.fixed.hint, at, len);
+    return !!ctx.fixed;
+  }
+
   // Calls the generated code awaits (actions, apis, stores, AI, async built-ins) can't run inside a
   // quick `x => ...` function, which is a plain (not async) JavaScript function.
   noAwaitInLambda(ctx, what, at, len) {
+    if (this.noWait(ctx, what, at, len)) return;
     if (ctx.inLambda) this.err('E108', `${what} can't go inside a quick \`x => ...\` function.`, 'Use a `for` loop instead: it can wait for each call.', at, len);
   }
 
   call(e, ctx, scopes) {
     this.callInner(e, ctx, scopes);
-    if (ctx.inLambda) {
+    if (ctx.inLambda || ctx.fixed) {
       const c = e.callee;
       const dep = c.kind === 'Member' && c.obj.kind === 'Name' && c.obj.ref?.kind === 'dep'; // reported by name()
       if (!dep && (e.resolved || (c.kind === 'Name' && (c.ref?.kind === 'prop' || (c.ref?.kind === 'builtin' && ASYNC_BUILTINS.includes(c.name))))))
-        this.noAwaitInLambda(ctx, `Calls to ${c.kind === 'Name' ? c.name : 'this'}`, e);
+        if (!this.noWait(ctx, c.kind === 'Name' ? c.name : 'This', e)) this.noAwaitInLambda(ctx, `Calls to ${c.kind === 'Name' ? c.name : 'this'}`, e);
     }
     const awaited = e.resolved || (e.callee.kind === 'Name' && (e.callee.ref?.kind === 'prop' || (e.callee.ref?.kind === 'builtin' && e.callee.name === 'sleep')));
     if (ctx.inView && awaited) this.err('E117', 'A view can\'t call an api or an action while it is being drawn.',

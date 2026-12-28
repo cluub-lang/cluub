@@ -5030,6 +5030,21 @@ service DocService
     return d.title + f.name
 `);
 
+    // E141: defaults, guards, starting values and settings are worked out in one go, so nothing in them may wait.
+    {
+      const svc = 'model M\n  t: text\n\nstore Ms holds M\n\nservice S\n  uses Ms\n  action one() -> number\n    return 1\n  action all(n: number = 1) -> number\n    return Ms.count()\n';
+      const apiOf = (head, route) => `${svc}\napi A at "/a"${head}\n  uses S\n  get x at "/x"${route}\n    return 1\n`;
+      expectCode('E141: a service in the default of an api parameter', 'E141', apiOf('', ' with n: number = S.one()'), (d) => d.line === 15 && d.col === 34);
+      expectCode('E141: a service in a route guard', 'E141', apiOf('', ' for role S.one()'));
+      expectCode('E141: a service in an api guard', 'E141', apiOf(' for role S.one()', ''));
+      expectCode('E141: an action in the default of an action parameter', 'E141', svc.replace('n: number = 1', 'n: number = one()'));
+      expectCode('E141: a store in the default of an action parameter', 'E141', svc.replace('n: number = 1', 'n: number = Ms.count()'));
+      expectCode('E141: the AI in the default of an action parameter', 'E141', svc.replace('n: number = 1', 'n: text = ask ai "x"'));
+      expectCode('E141: a built-in that waits in the default of a field', 'E141', svc.replace('  t: text', '  t: text = hashPassword("a")'));
+      expectCode('E141: a built-in that waits in the default of a property', 'E141', 'component C\n  takes n: any = sleep(1)\n  view\n    text "{n}"\n');
+      expectCode('E141: an api in the starting value of a state', 'E141', `${apiOf('', '')}\npage P at "/"\n  uses A\n  state n = A.x()\n  view\n    text "{n}"\n`);
+      noCode('no E141 for quick values, and for calls in the bodies', 'E141', `${apiOf('', ' with n: any = uuid(), at: date = now() for role "admin"').replace('return 1\n', 'return 1\n').replace('    return 1\n  action all', '    return all()\n  action all')}\npage P at "/"\n  uses A\n  state n = now()\n  when loaded\n    n = A.x()\n  view\n    text "{n}"\n`);
+    }
     // 9. E140: a get/delete route can't take a list, model or file (the query string holds plain text).
     {
       const api = (m, ps) => `model Point\n  x: number\n\nservice S\n  action f() -> text\n    return "x"\n\napi A at "/api"\n  uses S\n  ${m} find at "/f" with ${ps}\n    return S.f()\n`;

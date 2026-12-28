@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- E141: a call that waits in a default, a role guard, a state's starting value, a seed line, an upgrade step or a setting is now a compile error. Before, `cluub build` accepted it, and the app then failed to load, or answered 500 when the default or guard was used.
+
 ## [0.1.0-beta.10] - 2026-12-28
 
 Faster action calls and page requests, without changes to your code.
