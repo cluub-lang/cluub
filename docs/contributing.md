@@ -57,6 +57,7 @@ node tests/run.js        # or: npm test
 bun tests/run.js         # the same on Bun, or: deno run -A tests/run.js
 node tests/smoke.mjs     # a built app from outside; `node tests/smoke.mjs bun` runs it with Bun
 node benchmarks/run.mjs  # speed: requests, first view, lists (the browser part needs Chrome and Node 22+)
+node benchmarks/languages/run.mjs  # next to Go, Rust, JavaScript and Python (needs go, rustc and python3)
 ```
 
 It runs, in order:

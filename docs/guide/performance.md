@@ -91,7 +91,7 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 
 * A small app serves thousands of api requests per second on one core.
 * Writes stay fast up to a few thousand records even though each write rewrites the whole JSON file. The writes are synchronous, though, so a large file blocks every other request while it's written.
-* Reads scale with store size: returning 2,100 records is roughly 10× slower than returning 100, because of the copying described below.
+* Reads scale with store size: returning 2,100 records is roughly 10× slower than returning 100, because of the copying described below. (Measured before reads copied only the rows of the answer, see [Reading stores](#reading-stores).)
 
 ### Requests
 
@@ -104,6 +104,62 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 | an api answer that is kept | 44,106 req/s | 53,304 req/s |
 
 The server now reads the empty page from disk at most once a second, looks up fewer files, and makes the ids of a request's trace only when something uses them.
+
+### Several workers
+
+`cluub start --workers N` runs N processes. **Measured** on the page with data of the app above (Apple M3: 4 fast and 4 slow cores; 64 connections, the load generator in `benchmarks/languages/load.go` on the same machine, 2026-12-28):
+
+| Workers | Requests | Slowest 1 % took over |
+|---|---|---|
+| 1 | 22,677 req/s | 5.1 ms |
+| 2 | 44,571 req/s | 3.9 ms |
+| 4 | 49,052 req/s | 4.9 ms |
+| 8 (`auto`) | 44,001 req/s | 13.5 ms |
+
+Two workers do twice the work. Four are held back by the laptop, not by Cluub: four separate servers without any workers reached 47,737 req/s in the same test, because the load generator and the system need fast cores too. On a machine with fast and slow cores, start with the number of fast ones, and measure.
+
+(The load generator is a faster one than in the table above, so numbers of the two tables can't be compared.)
+
+### Reading stores
+
+**Measured** (Node 24.21, 2026-12-28, medians), a memory store with 5,000 rows, automatic caching off:
+
+| Read | 0.1.0-beta.10 | Now |
+|---|---|---|
+| `Rows.where(r => r.group is "g3")`: 500 rows | 3.9 ms | 0.15 ms |
+| the same as `list`, sorted, first 20 | 4.1 ms | 0.10 ms |
+| `Rows.all()` | 3.7 ms | 0.9 ms |
+
+Before, every read made a deep copy of every row.
+
+## Next to Go and Rust
+
+The same small programs and the same two api routes in each language. The code is in `benchmarks/languages/`; `node benchmarks/languages/run.mjs` repeats it. **Measured** on an Apple M3 with Node 24.21, Go 1.27, Rust 1.100 and Python 3.15 (2026-12-28), medians, after a warm-up.
+
+| Program | Cluub | JavaScript | Go | Rust | Python |
+|---|---|---|---|---|---|
+| counting the primes below 300,000 | 16.3 ms | 15.8 ms | 8.4 ms | 11.9 ms | 317 ms |
+| `fib(32)`: about 7 million calls | 14.2 ms | 14.2 ms | 6.4 ms | 5.4 ms | 123 ms |
+| making, filtering and mapping 200,000 objects | 5.3 ms | 4.4 ms | 7.1 ms | 6.0 ms | 38 ms |
+
+Cluub becomes JavaScript, so it is as fast as JavaScript: many times faster than Python, about half as fast as Go and Rust at pure computing, and level with them when a program mostly makes objects.
+
+| Server (64 connections) | `{"message": "hello"}` | top 20 of a group, from 5,000 rows |
+|---|---|---|
+| Cluub, 1 worker | 55,665 req/s | 55,264 req/s |
+| Cluub, 1 worker, `autoCache "off"` | 55,537 req/s | 7,098 req/s |
+| Go (`net/http`), one core | 133,132 req/s | 7,192 req/s |
+| Cluub, 4 workers | 134,308 req/s | 138,670 req/s |
+| Cluub, 4 workers, `autoCache "off"` | 134,068 req/s | 20,950 req/s |
+| Go (`net/http`), all cores | 160,661 req/s | 15,952 req/s |
+| Rust (standard library only), all cores | 175,048 req/s | 115,217 req/s |
+
+How to read this:
+
+* For an answer that takes no work, Go does more than twice as much per core. Cluub also checks cookies, limits and headers on every request, which the Go and Rust programs here don't.
+* When the answer takes work, Cluub does it about as fast as Go, and then [keeps it](#automatic-caching) until the data changes. That is why its first row is far ahead. The Go and Rust programs work it out every time; one that kept answers would be fast too, but you would write that yourself.
+* Rust is the fastest at the work itself. Its server is a bare minimum without a web framework, because Rust's standard library has none.
+* The top numbers are near what this laptop can send and receive at all (about 175,000 req/s).
 
 ## Action calls
 
@@ -253,7 +309,7 @@ Knowing what happens on each request and each click explains these numbers.
 
 1. **One process, one event loop.** `cluub start` is a single Node `http` server, unless you start several workers with `cluub start --workers N` (see [Deployment](/guide/deployment#several-processes-workers)).
 2. **Dispatch.** For each api request the dispatcher finds the matching route, validates every parameter against its declared type, gets the api's dependencies (created once and reused; file stores are loaded when the server starts), and calls the handler.
-3. **Stores hold everything in memory.** `Store.all()`, `find()`, `get()` and `where()` return **copies**: each record is rebuilt as a new model instance, which re-runs validation. That keeps callers from mutating stored data by accident, but it costs O(n) for `all()` and `where()`. `where()` copies every record, then filters.
+3. **Memory and JSON stores hold everything in memory.** What you read from them are **copies**: each record is rebuilt as a new model instance, which re-runs validation, so callers can't change stored data by accident. `where()` and `list()` first pick the matching rows and copy only those, when the condition only compares fields (`x.field is value`, `<`, `has`, `one of`, joined with `and`, `or` and `not`) and `list` sorts by a plain field. Any other condition, and `all()`, copies every record.
 4. **File stores rewrite the whole file** on every `add`, `update`, `remove` and `clear`, with synchronous `writeFileSync` + `renameSync`.
 5. **Responses are `JSON.stringify`'d.** No compression. Only routes with `cache "..."` send an ETag (and answer 304). Static files are streamed from disk with `cache-control: no-cache` and an `ETag`: the browser asks again on each use and gets a short `304 Not Modified` while the file is unchanged.
 
@@ -285,7 +341,7 @@ api TodoApi at "/api/todos"
     return TodoService.page(offset, size)
 ```
 
-**Avoid `all()` and `where()` in hot paths on large stores.** Use `get(id)` or `find(id)`: a map lookup plus one copy.
+**Avoid `all()` in hot paths on large stores.** Use `get(id)` or `find(id)` (a map lookup plus one copy), or `list(where:, sortBy:, take:)` with a condition that only compares fields.
 
 Use `Todos.count()` rather than `Todos.all().count`: `count()` reads the store's size directly, while `all()` copies every record first.
 

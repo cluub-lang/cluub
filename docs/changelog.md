@@ -4,13 +4,19 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Docs: measurements [next to Go and Rust](/guide/performance#next-to-go-and-rust), and of [several workers](/guide/performance#several-workers).
+
 ### Changed
 
+- `where` and `list` on memory and JSON stores copy only the rows of the answer, and `all` copies faster: a filtered read of 5,000 rows is [about 27 times faster](/guide/performance#reading-stores).
 - Cluub's full test suite passes on [Bun and Deno](/guide/deployment#what-cluub-build-produces), and CI runs it there on every push.
 - [Fixed parts of interactive pages](/guide/performance#fixed-parts-of-interactive-pages) come as HTML without their code, when a page has enough of them to matter. The first visit loads less JavaScript.
 
 ### Fixed
 
+- `list(take:)` on a database store whose `allow read when` rule can't be turned into a query left rows out: the page came back too short, or empty. No row was ever shown to someone who may not read it.
 - On Bun and Deno, error messages name the `.clb` file and line, as on Node, and `cluub test --coverage` on Bun says that it needs Node or Deno.
 - E141: a call that waits in a default, a role guard, a state's starting value, a seed line, an upgrade step or a setting is now a compile error. Before, `cluub build` accepted it, and the app then failed to load, or answered 500 when the default or guard was used.
 

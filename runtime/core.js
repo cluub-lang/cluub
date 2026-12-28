@@ -609,7 +609,8 @@ export const NOBODY = Symbol('nobody');
 // they don't exist), and writes that aren't allowed fail with 403. Code with no request (seeds,
 // upgrades, backups, `transaction` blocks started outside a request) uses the store directly.
 export function guardStore(raw, spec) {
-  const allow = spec.allow, rq = spec.readQuery || null;
+  // A read rule that is no query still counts as a part of each one: the part no store can work out by itself.
+  const allow = spec.allow, rq = spec.readQuery || (typeof spec.allow.read === 'function' ? { and: [null, null] } : null);
   const on = () => { const ctx = requestContext(); return !!ctx && !ctx.system; };
   const can = (op, item) => { const f = allow[op]; if (f === true) return true; if (!f) return false; try { return f(item) === true; } catch { return false; } };
   const deny = (op) => new Fail(`You don't have permission to ${op === 'add' ? 'add to' : op} ${raw.name}.`, 403);
@@ -657,9 +658,18 @@ export function guardStore(raw, spec) {
   return w;
 }
 
+const PLAIN = new Set(['string', 'number', 'boolean', 'undefined']);
+// Whether a query says all that its condition does. Such a condition only compares fields, so it can look at the
+// store's own rows; any other one gets copies, which it may change or keep.
+const complete = (q) => !!q && (q.op ? true : q.not ? complete(q.not) : (q.and || q.or || [null]).every(complete));
+
 export class MemoryStore {
   constructor(name, M) { this.name = name; this.M = M; this.items = new Map(); this.next = 1; }
-  copy(item) { return new this.M(structuredClone(item.toJSON())); } // `any` fields may hold objects too
+  copy(item) {
+    const row = item.toJSON();
+    for (const k in row) { const v = row[k]; if (v !== null && !PLAIN.has(typeof v)) row[k] = structuredClone(v); } // lists; `any` fields may hold objects too
+    return new this.M(row);
+  }
   label() { return this.M.def.name; }
   // Waits while another request's transaction holds the store, or joins this request's transaction.
   async enter(write = false) {
@@ -695,13 +705,21 @@ export class MemoryStore {
     return this.copy(m);
   }
   async remove(id) { await this.enter(true); await this.get(id); this.items.delete(String(id)); await this.persist(); this.changed?.(); return true; }
-  async where(fn) { return (await this.all()).filter(fn); }
+  async where(fn, query = null) {
+    if (!complete(query)) return (await this.all()).filter(fn);
+    await this.enter();
+    return [...this.items.values()].filter(fn).map((x) => this.copy(x));
+  }
   // list(where:, sortBy:, descending:, skip:, take:): all named and optional.
   async list(o = {}) {
     listCount(o.skip, 'skip'); listCount(o.take, 'take');
-    // Only paging: copy just the items of the page.
-    if (!o.where && !o.sortBy && this.items) { await this.enter(); return listInApp([...this.items.values()], o).map((x) => this.copy(x)); }
-    return listInApp(o.where ? await this.where(o.where) : await this.all(), o);
+    // Filtered and sorted by plain fields only: copy just the items of the page.
+    if ((!o.where || complete(o.query)) && (!o.sortBy || o.sortField) && this.items) {
+      await this.enter();
+      const rows = [...this.items.values()];
+      return listInApp(o.where ? rows.filter(o.where) : rows, o).map((x) => this.copy(x));
+    }
+    return listInApp(o.where ? await this.where(o.where, o.query) : await this.all(), o);
   }
   // `unique on email`: a second item with the same (non-empty) value is refused.
   async checkUnique(m, exceptId = null) {

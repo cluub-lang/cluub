@@ -46,6 +46,7 @@ export async function runSpeed(ok, bad) {
   renderingTests(test, same);
   stillTests(test, same);
   listTests(test, same);
+  storeTests(test, same);
 
   for (const c of cases) { const problem = await c.run; problem === null ? ok(c.name) : bad(c.name, problem); }
 }
@@ -842,5 +843,34 @@ function listTests(test, same) {
     const no = ['rows = []', 'n = n + 1', 'let out = []\nout.add(1)\nrows = out', 'let out = rows.slice(0)\nout[0] = 1\nrows = out', 'let out = rows.slice(0)\nout.reverse()\nrows = out', 'rows = rows.where(r => r.n > 1)', 'let out = []\nfor r in rows\n  if r.n > 1\n    out.add(r)\nrows = out'];
     const yes = ['rows.add(1)', 'rows[0] = 1', 'rows[0].n = 1', 'let out = rows\nout.add(1)', 'let out = []\nrows = out\nout.add(1)', 'let out = rows.slice(0)\nout[0].n = 1\nrows = out', 'for r in rows\n  r.n = 1', 'let out = []\nwhile n < 3\n  out.add(n)\n  rows = out', 'rows.sort()', 'let out = []\nrows = out.reverse()\nout.add(1)', 'let out = []\nlet b = out\nrows = b\nif n > 1\n  out.add(1)', 'let r = rows.first\nr.n = 2'];
     return same([no.map((x) => marked(x)), yes.map((x) => marked(x))], [no.map(() => false), yes.map(() => true)]);
+  });
+}
+
+// ---------- reading stores ----------
+function storeTests(test, same) {
+  const ROWS = (saved = '', allow = '') => `model Row\n  label: text\n  tags: list of text\n  extra: any\n  n: number\n\nstore Rows holds Row${saved}\n${allow}\nservice S\n  uses Rows\n  action fill()\n    for i in [1, 2, 3, 4, 5, 6]\n      Rows.add(Row(label: "r{i}", tags: ["a"], extra: {deep: {n: i}}, n: i))\n`;
+  test('stores: rows that are read are copies, however they are found, and only the rows of the answer are copied', async () => {
+    const { backend: be } = backendOf(`${ROWS()}  action spoil(kind: text) -> any\n    let found = []\n    if kind is "where"\n      found = Rows.where(r => r.n > 2 and r.label is "r3")\n    if kind is "list"\n      found = Rows.list(where: r => r.label is "r3", sortBy: r => r.n, take: 1)\n    if kind is "page"\n      found = Rows.list(sortBy: r => r.n, skip: 2, take: 1)\n    if kind is "all"\n      found = Rows.all().skip(2).take(1)\n    let row = found.first\n    row.tags.add("spoiled")\n    row.extra.deep.n = 99\n    row.n = 99\n    return Rows.get("3")\n  action changing() -> any\n    let seen = Rows.where(r => r.tags.add("x") > 0)\n    return [seen.count, Rows.get("3")]\n  action few() -> number\n    return Rows.list(where: r => r.n > 1, sortBy: r => r.n, take: 2).count + Rows.where(r => r.n is 5).count\n`);
+    const S = be.get('S'); await S.fill();
+    const row = { id: '3', label: 'r3', tags: ['a'], extra: { deep: { n: 3 } }, n: 3 }, got = [];
+    for (const k of ['where', 'list', 'page', 'all']) got.push(await S.spoil(k));
+    got.push(await S.changing());
+    const Rows = be.get('Rows'), raw = Object.getPrototypeOf(Rows).copy ? Rows : Object.getPrototypeOf(Rows), copy = raw.copy; let copies = 0;
+    raw.copy = function (x) { copies++; return copy.call(this, x); };
+    got.push(await S.few(), copies);
+    return same(got, [row, row, row, row, [6, row], 3, 3]);
+  });
+  test('stores: a page of a store with a read rule no database can work out is full, in SQLite as in memory', async () => {
+    const sqlite = await import('node:sqlite').catch(() => null);
+    const { SqliteStore } = await import('../runtime/node.js'), { runInContext } = await import('../runtime/core.js');
+    const src = (saved) => `${ROWS(saved, '  allow add\n  allow read when item.tags.count + item.n > 4\n')}  action page() -> any\n    return Rows.list(where: r => r.label is not "r5", sortBy: r => r.n, take: 2).map(r => r.label)\n`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluub-page-')), got = [];
+    try {
+      for (const saved of sqlite ? ['', ' saved in sqlite "p.db"'] : ['']) {
+        const R = createBackendR({}), be = createBackend(instantiate(build(src(saved)).server, R), R, saved ? { storeFactory: (name, M, file, engine, ups, spec) => new SqliteStore(name, M, file, dir, sqlite, ups, spec) } : {});
+        got.push(await runInContext({ user: { id: '1', role: 'user' } }, async () => { await be.get('S').fill(); return be.get('S').page(); }));
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    return same(got, got.map(() => ['r4', 'r6']));
   });
 }
