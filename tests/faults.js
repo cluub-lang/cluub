@@ -197,7 +197,7 @@ function serverTests(test, same) {
     fs.writeFileSync(main, `import { runServer } from ${JSON.stringify(new URL('../runtime/node.js', import.meta.url).href)};
 await runServer({ root: ${JSON.stringify(app.dir)}, dist: ${JSON.stringify(path.join(app.dir, 'dist'))}, port: ${free}, workers: 2, quiet: true });
 import cluster from 'node:cluster';
-if (cluster.isPrimary) { console.log('ready'); process.on('SIGUSR2', () => { for (const w of Object.values(cluster.workers)) w.process.kill('SIGKILL'); console.log('killed'); }); }`);
+if (cluster.isPrimary) { process.on('SIGUSR2', () => { for (const w of Object.values(cluster.workers)) w.process.kill('SIGKILL'); console.log('killed'); }); console.log('ready'); }`);
     const child = spawn(process.execPath, [main], { cwd: app.dir, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out += d; });
