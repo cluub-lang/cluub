@@ -369,7 +369,12 @@ export function clbLocation(e) {
 const pathScore = (p) => p.split('/').map((seg) => (seg.startsWith('{') ? '1' : '0')).join('');
 export function bySpecificity(a, b) { return a.path.split('/').length - b.path.split('/').length || pathScore(a.path).localeCompare(pathScore(b.path)); }
 
+const pathRegexes = new Map(); // path -> regex: the server asks for those of every page each time it draws one
 export function pathRegex(path) {
+  if (!pathRegexes.has(path)) pathRegexes.set(path, makePathRegex(path));
+  return pathRegexes.get(path);
+}
+function makePathRegex(path) {
   const src = path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\?\{([A-Za-z_]\w*)\\?\}/g, '(?<$1>[^/]+)');
   return new RegExp(`^${src}$`);
 }

@@ -1,4 +1,5 @@
 // Tests for the speed features: automatic caching, preloading, server rendering, hydration, static pages.
+import { createObserver } from '../runtime/observe.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -246,6 +247,21 @@ api ShopApi at "/shop"
     const { prog, backend } = backendOf('service S\n  action one() -> number\n    return 1\n  action sum(n: number) -> number\n    if n is 0\n      return 0\n    let d = one()\n    return d + sum(n - 1)\n  action a(n: number) -> number\n    return n + b(n)\n  action b(n: number) -> number\n    if n is 0\n      return one()\n    return a(n - 1)\n');
     const names = Object.getOwnPropertyNames(prog.services.S.prototype).filter((n) => n.endsWith('$now'));
     return same([names, await backend.get('S').sum(20000), await backend.get('S').a(3)], [['one$now'], 20000, 7]);
+  });
+  test('page requests: the page is kept for a second, a new build is seen, a strange address is still answered, and a trace is continued', async () => {
+    const app = await serve({ 'app.clb': 'app A\n', 'ui/pages/p.clb': 'page P at "/"\n  view\n    text "hi"\n', 'ui/pages/q.clb': 'page Q at "/q/{id}"\n  view\n    text "q {id}"\n' });
+    const lines = [], obs = createObserver({ env: { CLUUB_LOG: 'json' }, write: (l) => lines.push(JSON.parse(l)) }), id = 'a'.repeat(32);
+    for (const headers of [{ traceparent: `00-${id}-${'b'.repeat(16)}-01` }, {}, {}]) { const t = obs.start(headers); obs.finish(t, { method: 'GET', route: 'page', status: 200 }); lines.at(-1).same = obs.traceparent(t) === `00-${lines.at(-1).trace_id}-${lines.at(-1).span_id}-01`; }
+    try {
+      const get = async (p) => { const r = await fetch(app.base + p); return [r.status, /<p>([^<]*)/.exec(await r.text())?.[1]]; };
+      const got = [await get('/'), await get('/q/1'), await get('/q/2'), (await get(`/q/${'x'.repeat(2000)}`))[0], (await get('/a%00b'))[0], (await get('/none.png'))[0]];
+      const index = path.join(app.dir, 'dist', 'public', 'index.html');
+      fs.writeFileSync(index, fs.readFileSync(index, 'utf8').replace('</head>', '<meta name="new"></head>'));
+      await new Promise((r) => setTimeout(r, 1050));
+      got.push((await (await fetch(app.base)).text()).includes('name="new"'));
+      return same([got, lines.map((l) => l.same && /^[0-9a-f]{32}$/.test(l.trace_id)), lines[0].trace_id === id, new Set(lines.map((l) => l.trace_id)).size, new Set(lines.map((l) => l.span_id)).size],
+        [[[200, 'hi'], [200, 'q 1'], [200, 'q 2'], 200, 200, 404, true], [true, true, true], true, 3, 3]);
+    } finally { await app.stop(); }
   });
   test('defaults of parameters and properties may use built-in functions', async () => {
     const { backend } = backendOf('service S\n  action a(d: any = round(1.6)) -> any\n    return d\n\napi SApi at "/api/s"\n  uses S\n  get b at "/b" with d: any = round(2.6)\n    return d\n  get a at "/a"\n    return S.a()\n');

@@ -421,6 +421,18 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     if (at !== frontendAt) { frontend = instantiate(fs.readFileSync(clientFile, 'utf8'), makeR({ h, ...serverSide(B) }), { name: pathToFileURL(clientFile).href }); frontendAt = at; }
     return frontend;
   };
+  // The empty page, and which pages have a file of their own. They are kept for a second, so that a new build is seen.
+  let shell = null, shellAt = -Infinity;
+  const ownFile = new Map();
+  const readShell = () => {
+    const now = performance.now();
+    if (dev || now - shellAt > 1000) { shell = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8'); shellAt = now; ownFile.clear(); }
+    return shell;
+  };
+  const hasOwnFile = (n) => {
+    if (!ownFile.has(n)) ownFile.set(n, fs.existsSync(path.join(publicDir, '_cluub', 'pages', `${n}.js`)));
+    return ownFile.get(n);
+  };
   // The page as HTML with the data it loaded, or null to send the empty page (the browser then draws it).
   async function servePage(req, res, url, secure) {
     const front = frontendProgram();
@@ -443,7 +455,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     const page = await renderPage(front, { path: url.pathname + url.search, ask, theme, tick: setImmediate });
     const to = page.redirect && encodeURI(page.redirect).replace(/%25/g, '%'); // letters outside English, as in url.pathname
     if (to && to.split('?')[0] !== url.pathname) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); return true; }
-    let html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    let html = readShell();
     const put = (from, to) => { html = html.replace(from, () => to); };
     if (page.html) put('<div id="app"></div>', `<div id="app">${page.html}</div>`);
     if (page.title) put(/<title>[^<]*<\/title>/, `<title>${escapeHtml(page.title)}</title>`);
@@ -456,7 +468,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       return true;
     }
     // The page's own files, when the build put them apart: asked for at once, not after the scripts before them.
-    const own = (page.parts || []).filter((n) => fs.existsSync(path.join(publicDir, '_cluub', 'pages', `${n}.js`)));
+    const own = (page.parts || []).filter(hasOwnFile);
     if (own.length) put('</head>', `${own.map((n) => `<link rel="modulepreload" href="/_cluub/pages/${n}.js">\n`).join('')}</head>`);
     put('<script type="module"', `<script type="application/json" id="cluub-data">${scriptJson({ at, html: !!page.html, answers: page.answers || [] })}</script>\n<script type="module"`);
     // Made for this visitor, now: never kept by the browser or a proxy.
@@ -691,7 +703,9 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     let file = path.normalize(path.join(publicDir, pathname));
     if (!file.startsWith(publicDir)) { res.writeHead(403); res.end(); return; }
-    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    let stat = null;
+    try { stat = fs.statSync(file, { throwIfNoEntry: false }); } catch { /* not a name a file can have */ }
+    if (!stat || stat.isDirectory()) {
       // A missing runtime or page module (/_cluub/...) or file (/logo.png) is a 404: answering with the app's
       // index.html would give a stale page a MIME error instead. Any other address is a page of the app.
       if (pathname.startsWith('/_cluub/') || MIME[path.extname(pathname).toLowerCase()]) {
@@ -707,7 +721,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     }
     // Every static file is checked again on each use (no-cache) and answered with 304 while it is the same
     // file (ETag): after a redeploy, browsers get the new index.html, client program and runtime at once.
-    const stat = fs.statSync(file);
+    if (!stat || stat.isDirectory()) stat = fs.statSync(file);
     const etag = `W/"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
     const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': dev ? 'no-store' : 'no-cache' };
     if (!dev) headers.etag = etag;

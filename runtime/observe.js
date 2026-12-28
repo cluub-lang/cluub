@@ -3,7 +3,8 @@
 // OTLP/HTTP JSON when OTEL_EXPORTER_OTLP_ENDPOINT is set). No dependencies and no Node built-ins.
 // Never logs headers, cookies, bodies or AI keys: only method, route, status, time and ids.
 
-const hex = (n) => [...globalThis.crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const HEX = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, '0'));
+const hex = (n) => { let out = ''; for (const b of globalThis.crypto.getRandomValues(new Uint8Array(n))) out += HEX[b]; return out; };
 const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 const label = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 
@@ -50,7 +51,8 @@ export function createObserver({ env = {}, app = 'cluub-app', fetchImpl = global
     // A request starts: its trace context (continuing the caller's traceparent when it sent one).
     start(headers = {}) {
       const parent = parseTraceparent(headers.traceparent);
-      return { traceId: parent?.traceId || hex(16), spanId: hex(8), parentId: parent?.parentId || null, t0: now(), startNs: BigInt(now()) * 1000000n };
+      let traceId = parent?.traceId, spanId; // made when something asks for them: most requests are never traced
+      return { get traceId() { return (traceId ||= hex(16)); }, get spanId() { return (spanId ||= hex(8)); }, parentId: parent?.parentId || null, t0: now() };
     },
     traceparent: (t) => `00-${t.traceId}-${t.spanId}-01`,
     // A request ended. route is the route's path pattern ("/api/todos/{id}"), never the raw address.
@@ -63,11 +65,11 @@ export function createObserver({ env = {}, app = 'cluub-app', fetchImpl = global
       BUCKETS.forEach((b, i) => { if (ms / 1000 <= b) d.buckets[i]++; });
       d.sum += ms / 1000; d.count++;
       if (status >= 500) counters.errors++;
-      log(status >= 500 ? 'error' : 'info', { msg: 'request', method, route, status, ms, trace_id: t.traceId, span_id: t.spanId, ...(error ? { error } : {}) });
+      if (json) log(status >= 500 ? 'error' : 'info', { msg: 'request', method, route, status, ms, trace_id: t.traceId, span_id: t.spanId, ...(error ? { error } : {}) });
       if (endpoint) {
         spans.push({
           traceId: t.traceId, spanId: t.spanId, ...(t.parentId ? { parentSpanId: t.parentId } : {}),
-          name: `${method} ${route}`, kind: 2, startTimeUnixNano: String(t.startNs), endTimeUnixNano: String(BigInt(now()) * 1000000n),
+          name: `${method} ${route}`, kind: 2, startTimeUnixNano: String(BigInt(t.t0) * 1000000n), endTimeUnixNano: String(BigInt(now()) * 1000000n),
           attributes: [attr('http.request.method', method), attr('http.route', route), attr('http.response.status_code', status)],
           status: status >= 500 ? { code: 2 } : { code: 0 },
         });

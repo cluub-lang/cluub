@@ -7,6 +7,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 ### Changed
 
 - Calls to actions that never wait (no store, client, AI or other waiting work, also in the actions they call) are now plain function calls. An action that calls itself many times runs [about 17 times faster](/guide/performance#action-calls), and nothing changes in your code.
+- A production server does less work per request: pages are answered [60 to 80 % faster and small api calls about 20 % faster](/guide/performance#requests) in our benchmark.
 
 ## [0.1.0-beta.9] - 2026-12-27
 

@@ -93,6 +93,18 @@ Ranges are two separate runs, and no request failed in either. The very first 10
 * Writes stay fast up to a few thousand records even though each write rewrites the whole JSON file. The writes are synchronous, though, so a large file blocks every other request while it's written.
 * Reads scale with store size: returning 2,100 records is roughly 10× slower than returning 100, because of the copying described below.
 
+### Requests
+
+**Method:** `benchmarks/app` built with 0.1.0-beta.9 and with the version after it, one process each, in turns, 5 runs of 1.2 seconds with 32 connections, load generator on the same machine (Node 24.21, 2026-12-28). Medians.
+
+| Request | 0.1.0-beta.9 | Now |
+|---|---|---|
+| a page with nothing to run | 18,315 req/s | 32,516 req/s |
+| a page with data | 14,142 req/s | 22,896 req/s |
+| an api answer that is kept | 44,106 req/s | 53,304 req/s |
+
+The server now reads the empty page from disk at most once a second, looks up fewer files, and makes the ids of a request's trace only when something uses them.
+
 ## Action calls
 
 Most actions wait for something: a store, a `client`, the AI. The compiler finds the ones that never do, also through the actions they call, and other actions and api routes then call them as plain functions. There is nothing to write. Two kinds of action stay as they were:
