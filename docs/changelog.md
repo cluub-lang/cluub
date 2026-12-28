@@ -4,6 +4,10 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-beta.12] - 2026-12-28
+
+Arguments that Cluub used to ignore are now compile errors. This can stop an app from compiling until the calls are corrected; `cluub check` shows each one.
+
 ### Changed
 
 - E108: values that Cluub used to ignore are now compile errors: an extra value or an unknown name in a call of a [built-in function or a list or text method](/reference/builtins#methods), and a value given twice. Before, `items.sortBy(o => o.total, descending: true)` compiled and sorted ascending. **To migrate:** run `cluub check` and follow the hints. For the largest first, write `.sortBy(o => o.total).reversed()`; elsewhere, remove the extra value or the name.
