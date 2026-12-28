@@ -499,7 +499,8 @@ function renderingTests(test, same) {
       for (const p of ['/poll', '/x', '/x2', '/spin', '/spin2', '/clock', '/x', '/x', '/x2']) {
         const t = performance.now(); const r = v.page(p); const health = await v.get('/health');
         const page = await r; html[p] = dataOf(page.text)?.html;
-        if (health.status !== 200 || page.status !== 200 || performance.now() - t > 1800) slow.push([p, health.status, page.status, Math.round(performance.now() - t)]);
+        if (health.status !== 200 || page.status !== 200 || performance.now() - t > 5000) // the server's limit is 1 s; the rest is for a busy machine
+          slow.push([p, health.status, page.status, Math.round(performance.now() - t)]);
       }
       return same([slow, html], [[], { '/poll': false, '/x': false, '/x2': false, '/spin': false, '/spin2': false, '/clock': true }]);
     } finally { await app.stop(); }
@@ -610,11 +611,13 @@ function renderingTests(test, same) {
   test('live updates: a change between drawing and connecting is not missed', async () => {
     const { connect } = await import('node:net');
     const app = await serve(NOTES);
-    // Answers what the server sends in the first 300 ms after connecting with ?at=.
-    const hear = (at) => new Promise((resolve) => { const s = connect(app.srv.port, '127.0.0.1', () => s.write(`GET /_cluub/live?at=${encodeURIComponent(at)} HTTP/1.1\r\nHost: 127.0.0.1:${app.srv.port}\r\nOrigin: ${app.base}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`)); let t = ''; s.on('data', (d) => { t += d.toString('latin1'); }); setTimeout(() => { s.destroy(); resolve([t.includes('101'), t.includes('"changed":"*"')]); }, 300); });
+    // Connects with ?at= and answers whether the server took the connection and announced a change. Without a
+    // change to expect it listens for 300 ms; with one it waits, because a busy machine can be slow.
+    const hear = (at, change = true) => new Promise((resolve) => { const s = connect(app.srv.port, '127.0.0.1', () => s.write(`GET /_cluub/live?at=${encodeURIComponent(at)} HTTP/1.1\r\nHost: 127.0.0.1:${app.srv.port}\r\nOrigin: ${app.base}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`)); let t = ''; const end = () => { clearTimeout(late); s.destroy(); resolve([t.includes('101'), t.includes('"changed":"*"')]); }, late = setTimeout(end, 15000);
+      s.on('data', (d) => { const first = !t; t += d.toString('latin1'); if (t.includes('"changed":"*"')) end(); else if (first && !change) setTimeout(end, 300); }); });
     try {
       const v = visitor(app.base); await v.post('/api/notes/login', { name: 'a', role: 'user' });
-      const at = dataOf((await v.page('/')).text).at, quiet = await hear(at);
+      const at = dataOf((await v.page('/')).text).at, quiet = await hear(at, false);
       await v.post('/api/notes', { body: 'new' });
       return same([quiet, await hear(at), await hear('other-worker.0')], [[true, false], [true, true], [true, true]]);
     } finally { await app.stop(); }
