@@ -3558,7 +3558,7 @@ page Keys at "/account/admin/keys" inside Admin
       const alone = await request('GET', '/api/a/one');
       res.client = one.body === 1 && two.body === 2 && talk.status >= 200 && alone.body === 1
         && calls[0].url === '/_cluub/batch' && calls.filter((c) => c.url === '/_cluub/batch').length === 1 && calls.some((c) => c.url === '/api/a/talk') && calls.at(-1).url === '/api/a/one';
-    } catch (e) { res.error = e.message; }
+    } catch (e) { res.error = [e.message, e.cause?.code, e.cause?.message].filter(Boolean).join(': '); }
     finally { console.error = err; await srv.close(); fsm.rmSync(dir, { recursive: true, force: true }); }
     Object.values(res).every((v) => v === true) ? ok('batching: GET calls made together go in one request') : bad('batching: GET calls made together go in one request', JSON.stringify(res));
   }

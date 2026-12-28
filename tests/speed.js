@@ -1059,9 +1059,9 @@ function storeTests(test, same) {
       for (const v of ['a', null, 'c', 'd']) got.push(await ask('echo $1', v));
       got.push(await Promise.all([ask('echo $1', 'é1'), ask('syntax', 1), ask('refuse $1', 1), ask('echo $1', '2'), ask('refuse $1', 2), ask('echo two $1', '3'), ask('syntax', 1), ask('syntax', 1), ask('refuse $1', 3), ask('echo $1', '4')]));
       got.push(db.seen.parsed.filter((s) => s === 'echo $1').length, db.seen.most > 3);
-      const early = new PgClient(db.url); db.seen.most = 0; // a burst while it connects, that never pauses
+      const slow = await fakePostgres({ answerAfter: 25 }), early = new PgClient(slow.url); // a burst while it connects, that never pauses
       await Promise.all(Array.from({ length: 8 }, async () => { for (let i = 0; i < 5; i++) await early.query('echo $1', [i]); }));
-      got.push(db.seen.most);
+      got.push(slow.seen.most); slow.close();
       // Work in a transaction uses no kept statements, waits its turn, and what comes after it waits for it.
       db.seen.log.length = 0;
       await Promise.all([ask('echo $1', 'before'), c.transaction(async (send) => { await send('echo $1', ['in']); await send('echo $1', ['side']); }).catch((e) => e.message), ask('echo $1', 'after')]);
@@ -1084,11 +1084,12 @@ function storeTests(test, same) {
     } finally { db.close(); }
   });
   test('PostgreSQL driver: a lost connection fails the 16 queries on their way, and the rest go over a new one', async () => {
-    const db = await fakePostgres({ answerAfter: 5 }), c = new PgClient(db.url);
+    const db = await fakePostgres({ answerAfter: 25 }), c = new PgClient(db.url);
     try {
-      await c.query('echo $1', ['warm']); db.seen.most = 0;
+      await c.query('echo $1', ['warm']);
       const all = [c.query('echo $1', ['a']), c.query('die'), ...Array.from({ length: 40 }, (_, i) => c.query('echo $1', [i]))];
       const got = (await Promise.all(all.map((p) => p.then((r) => r.rows[0].v, () => 'lost')))).slice(2);
+      db.seen.most = 0;
       const again = await Promise.all(Array.from({ length: 50 }, (_, i) => c.query('echo $1', [i]).then((r) => r.rows[0].v === String(i))));
       return same([got.filter((v) => v === 'lost').length, got.slice(14).every((v, i) => v === String(i + 14)), again.every(Boolean), db.seen.most], [14, true, true, 16]);
     } finally { db.close(); }

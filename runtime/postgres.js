@@ -109,6 +109,7 @@ export class PgClient {
     });
   }
   attach(sock) {
+    sock.setNoDelay(true); // don't hold queries back until the ones before are acknowledged (Linux does)
     this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
     this.statements = new Map(); // SQL -> { name, cols, uses }: what this connection has prepared
     this.sent = 0; // queries written and not answered yet
@@ -241,7 +242,10 @@ export class PgClient {
     parts.push(msg('B', cstr(''), name, int16(0), int16(values.length), ...values, int16(0)));
     if (!statement?.cols) parts.push(msg('D', Buffer.from('P'), cstr('')));
     parts.push(END);
-    this.sock.write(Buffer.concat(parts));
+    // Queries asked at the same moment leave together.
+    const { sock } = this;
+    if (!sock.writableCorked) { sock.cork(); process.nextTick(() => sock.uncork()); }
+    sock.write(Buffer.concat(parts));
   }
   send(sql, params = []) { this.write(sql, encode(params)); return this.collect(); }
   // Several statements in one transaction; rolls back if any fails.

@@ -142,12 +142,12 @@ After 0.1.0-beta.13, the PostgreSQL driver has the database read the SQL of a qu
 
 | Queries per second | 1 at a time | 10 at once | 64 at once |
 |---|---|---|---|
-| find by id | 5,418 → 5,930 | 16,831 → 27,719 | 16,771 → 79,692 |
-| first 20 of a group of 500, sorted | 2,204 → 2,436 | 9,784 → 14,272 | 9,731 → 18,761 |
-| a group of 500 rows | 1,427 → 1,715 | 3,799 → 4,860 | 3,891 → 5,176 |
-| change a row | 5,110 → 5,601 | 16,480 → 25,311 | 16,485 → 58,677 |
+| find by id | 5,484 → 5,889 | 17,512 → 30,280 | 17,386 → 88,326 |
+| first 20 of a group of 500, sorted | 2,254 → 2,474 | 10,057 → 14,437 | 9,481 → 17,908 |
+| a group of 500 rows | 1,411 → 1,700 | 3,919 → 4,913 | 3,842 → 5,449 |
+| change a row | 5,007 → 5,555 | 16,181 → 26,294 | 16,164 → 55,196 |
 
-So a busy app gains most. Queries inside a [transaction](/reference/store#transactions) go one by one, as before, and don't use prepared statements.
+So a busy app gains most. On Linux (Node 24 and PostgreSQL 18, both in Docker on the same machine) the gains are alike: 10 to 25% one at a time, and 1.5 to 3.9 times with 64 at once. Queries inside a [transaction](/reference/store#transactions) go one by one, as before, and don't use prepared statements.
 
 * **Behind a pooler** such as PgBouncer in transaction mode, where a statement may be missing, the query is sent again without it, and that connection stops using them. You don't have to set anything.
 * **When the database closes a connection**, up to 16 queries that were on their way over it fail (before: one), because nobody can tell whether they were done. The ones that were still waiting go over a new connection.

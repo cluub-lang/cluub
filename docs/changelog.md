@@ -6,7 +6,7 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Changed
 
-- PostgreSQL stores [answer more queries](/guide/performance#postgresql): SQL is prepared once per connection, and queries no longer wait for each other's answers. With 64 at once, finding a row by id is 4.7 times as fast and changing one 3.5 times; one at a time, both are about 10% faster.
+- PostgreSQL stores [answer more queries](/guide/performance#postgresql): SQL is prepared once per connection, and queries no longer wait for each other's answers. With 64 at once, finding a row by id is 5 times as fast and changing one 3.4 times; one at a time, both are about 10% faster.
 
 ### Fixed
 
