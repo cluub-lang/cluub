@@ -189,6 +189,8 @@ function writeDist(root, result, { dev = false, build = null } = {}) {
     fs.mkdirSync(path.join(pub, '_cluub', 'pages'), { recursive: true });
     for (const [name, code] of Object.entries(result.pageModules)) {
       fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.js`), `export default function (R, shared) {\n${code}}\n//# sourceMappingURL=${name}.js.map\n`);
+      // The code of its parts that never change: loaded only by a browser that didn't get them as HTML.
+      if (result.pageParts?.[name]) fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.still.js`), `export default function (R) {\n${result.pageParts[name]}}\n`);
       fs.writeFileSync(path.join(pub, '_cluub', 'pages', `${name}.js.map`), JSON.stringify(sourceMap(code, { file: `${name}.js`, lineOffset: 1 })));
     }
   }

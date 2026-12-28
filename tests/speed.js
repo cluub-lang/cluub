@@ -620,6 +620,39 @@ function renderingTests(test, same) {
 function stillTests(test, same) {
   const KIT = 'layout Main\n  view\n    link "Home", to "/"\n    slot\n\nlayout Busy\n  view\n    Counter\n    slot\n\ncomponent Plain\n  takes name: text\n  view\n    text name\n\ncomponent Counter\n  state n = 0\n  view\n    text "{n}"\n\ncomponent Holder\n  view\n    Counter\n\ncomponent Row\n  takes pick: action\n  view\n    text "r"\n\n';
   const still = (body, more = '') => /still:true/.test(build(`${KIT}page P at "/"\n${body}${more}`).client.split('name:"P"')[1].split('create($)')[0]);
+  // An app of two pages, each in its own files as `cluub build` makes them. files: what the browser asked for.
+  const LONG = 'A sentence that is long enough to make this card worth leaving out of the script of the page.';
+  const card = (n, pad = '    ') => `${pad}card\n${pad}  subheading "Card ${n}"\n${pad}  text "${LONG}"\n${pad}  text "${LONG}"\n`;
+  const PARTS = `page Home at "/"\n  state more = no\n  state n = 0\n  view\n    button "more"\n      on click\n        more = not more\n    if more\n      text "extra"\n${[1, 2, 3].map((n) => card(n)).join('')}    box\n      text "n{n}"\n${card(4, '      ')}    link "Other", to "/other"\n\npage Other at "/other"\n  state t = ""\n  view\n    input t\n    link "Home", to "/"\n`;
+  const splitVisit = async (drawn = true) => {
+    const r = build(PARTS), files = [];
+    const page = await renderPage(instantiate(r.client, makeR({ h })), { path: '/', ask: async () => ({ status: 200, body: null }) });
+    const R = makeR({ h }), prog = instantiate(r.clientShell, R), root = parseHtml(drawn ? page.html : '');
+    const run = (code) => new Function('R', 'shared', code)(R, prog);
+    const fe = createFrontend(prog, { root, doc: testDocument(), preloaded: { html: drawn, answers: [] }, onNavigate: () => {}, request: async () => ({ status: 200, body: null }),
+      loadPage: async (n) => { files.push(n); return run(r.pageModules[n]); }, loadParts: async (n) => { files.push(`${n}.still`); return run(r.pageParts[n]); } });
+    const before = root.all('div'), full = root.textContent;
+    fe.start('/'); await fe.settle(); await fe.settle(); // the page takes over one task after its code came
+    return { r, root, fe, files, before, full, go: async (n) => { root.all('a')[n].onclick({ preventDefault() {} }); await fe.settle(); } };
+  };
+  test('static parts: they come as HTML, their code stays away, and their elements stay when the page changes', async () => {
+    const v = await splitVisit(), cards = () => v.root.all('div').filter((d) => d.className === 'card');
+    const first = cards(), got = [first.length, first.every((c) => v.before.includes(c)), v.root.textContent === v.full, v.r.pageModules.Home.includes(LONG), v.r.pageParts.Home.includes(LONG)];
+    press(v.root, 'more'); await v.fe.settle();
+    const open = cards();
+    got.push(v.root.textContent.includes('moreextraCard 1'), first.slice(0, 3).every((c, i) => c === open[i]), open.map((c) => c.textContent).join() === first.map((c) => c.textContent).join());
+    press(v.root, 'more'); await v.fe.settle();
+    return same([got, v.root.textContent === v.full, v.files], [[4, true, true, false, true, true, true, true], true, ['Home']]);
+  });
+  test('static parts: their code is loaded when the page is opened from another page or drawn by the browser', async () => {
+    const v = await splitVisit(), w = await splitVisit(false), full = v.full;
+    await v.go(0); const other = v.root.textContent; await v.go(0);
+    return same([other, v.root.textContent === full, v.files, w.root.textContent === full, w.files.sort()], ['Home', true, ['Home', 'Other', 'Home.still'], true, ['Home', 'Home.still']]);
+  });
+  test('static parts: anything that can change or listen is not one', () => {
+    const parts = (inner, before = '') => { const x = '  '.repeat(before.split('\n').length - 1); return !!build(`page P at "/"\n  state n = 0\n  action save()\n    n = 1\n  view\n    text "{n}"\n${before}    ${x}card\n${`      ${x}text "${LONG}"\n`.repeat(12)}      ${x}${inner}\n\npage Q at "/q"\n  view\n    text "q"\n`).pageParts.P; };
+    return same([['text "a"', 'image "/a.png", alt "a"', 'text "{n}"', 'link "a", to "/q"', 'button "a", on click save', 'text currentTheme', 'input n', 'aikey'].map((x) => parts(x)), parts('text "a"', '    if n is 0\n')], [[true, true, false, false, false, false, false, false], false]);
+  });
   test('static pages: a page counts as static only when nothing on it, around it or inside it needs a script', () => {
     const view = (l) => `  view\n    ${l}\n`;
     const yes = [view('text "a"'), `  layout Main\n${view('Plain name: "x"')}`, view('for i in [1, 2]\n      if i > 1\n        link "{i}", to "/{i}"'), view('image "/a.png", alt "a"')];

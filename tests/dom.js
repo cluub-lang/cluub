@@ -30,6 +30,7 @@ class Element {
   get textContent() { return this.childNodes.map((c) => c.nodeValue ?? c.textContent).join(''); }
   all(tag, out = []) { for (const c of this.childNodes) if (c.nodeType === 1) { if (tag === '*' || c.tagName === tag.toUpperCase()) out.push(c); c.all(tag, out); } return out; }
   querySelector() { return null; }
+  cloneNode() { const el = new Element(this.tagName, this.namespaceURI); Object.assign(el.attrs, this.attrs); for (const c of this.childNodes) el.appendChild(c.nodeType === 3 ? new TextNode(c.nodeValue) : c.cloneNode(true)); return el; }
   focus() {}
 }
 for (const C of [TextNode, Element]) Object.defineProperty(C.prototype, 'nextSibling', { get() { const l = this.parentNode?.childNodes; return l?.[l.indexOf(this) + 1] || null; } });

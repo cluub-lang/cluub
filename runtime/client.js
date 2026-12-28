@@ -68,6 +68,12 @@ function setProps(el, old, neu) {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function create(doc, v, svg = false) {
   if (v.text !== undefined) return doc.createTextNode(v.text);
+  if (v.part) { // a copy of the one the server drew; else its code is needed: an empty element until it is here
+    if (v.el) return v.el.cloneNode(true);
+    const el = doc.createElement(v.tag);
+    v.part().then((n) => el.parentNode?.replaceChild(create(doc, n), el)).catch(() => {});
+    return el;
+  }
   const inSvg = svg || v.tag === 'svg';
   const el = inSvg ? doc.createElementNS(SVG_NS, v.tag) : doc.createElement(v.tag);
   setProps(el, {}, v.props);
@@ -147,7 +153,7 @@ function patchChildren(doc, el, oldK, newK) {
 }
 function patchNode(doc, parent, dom, o, v) {
   if (o.text !== undefined && v.text !== undefined) { if (o.text !== v.text) dom.nodeValue = v.text; return; }
-  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag) { const made = create(doc, v, parent.namespaceURI === SVG_NS); parent.replaceChild(made, dom); return made; }
+  if (o.text !== undefined || v.text !== undefined || o.tag !== v.tag || o.part || v.part) { const made = create(doc, v, parent.namespaceURI === SVG_NS); parent.replaceChild(made, dom); return made; }
   setProps(dom, o.props, v.props);
   patchChildren(doc, dom, o.children, v.children);
   selectValue(dom, v.props);
@@ -187,7 +193,9 @@ function adoptChildren(doc, el, kids, typed) {
       // Neighbouring texts arrive as one text node, and an empty text as none.
       if (dom?.nodeType !== 3 || v.text === '') { el.insertBefore(doc.createTextNode(v.text), dom); continue; }
       if (dom.nodeValue !== v.text) { if (dom.nodeValue.startsWith(v.text)) dom.splitText(v.text.length); else dom.nodeValue = v.text; }
-    } else if (dom?.nodeType === 1 && dom.tagName.toLowerCase() === v.tag.toLowerCase()) adoptNode(doc, dom, v, typed);
+    } else if (v.part && dom?.nodeType === 1 && dom.getAttribute('data-part') === v.mark) {
+      v.el = dom; // the server drew it: it stays as it is
+    } else if (!v.part && dom?.nodeType === 1 && dom.tagName.toLowerCase() === v.tag.toLowerCase()) adoptNode(doc, dom, v, typed);
     else {
       const made = create(doc, v, svg);
       if (!dom) { el.appendChild(made); continue; }
@@ -472,7 +480,7 @@ export function uiKit($, { headless, focus, nextId }) {
 }
 
 // ---------- the app ----------
-export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null,
+export function createFrontend(prog, { request, root = null, doc = globalThis.document, headless = false, strict = false, onNavigate, dev = false, sourceMapUrl = '/_cluub/app.client.js.map', live = null, loadPage = null, loadParts = null,
   theme: startTheme = null, quiet = false, onRedirect = null, turn = null, preloaded = null,
   leave = (to, replace) => { if (replace) location.replace(to); else location.assign(to); } } = {}) {
   installKeyStore(headless);
@@ -584,7 +592,11 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     }
   }
 
-  function makeDollar(params, query = {}) {
+  // The code of the parts of a page that never change (P.still.js).
+  const partsOf = (def) => (def.loadingParts ||= loadParts(def.lazy).then((l) => { l.forEach((n, i) => { n.key = `${def.name}.${i}`; }); return (def.partNodes = l); }, (e) => { def.loadingParts = null; throw e; }));
+
+  function makeDollar(params, query = {}, def = null) {
+    const parts = [];
     const versions = {}; // state name → how often it was set
     const localStates = new Map(); // key → { state, names }
     // After a hot update: the component states to compare with the new program's (kept when a component
@@ -615,6 +627,9 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
           return nodes;
         };
       },
+      // Part `i` of the page that never changes: always the same object, so it is never compared again. When the server
+      // drew it, only its place is known here, and its element is left alone.
+      part: (i, tag, mark) => (parts[i] ||= def.partNodes?.[i] || { tag, mark, key: mark, props: {}, children: [], part: () => partsOf(def).then((l) => l[i]) }),
       changing: (fn) => async (...x) => { changing++; try { return await fn(...x); } finally { changing--; epoch++; } },
       // One row of a list: by the item's id when it has one (store items do), so its elements and the state of the
       // components inside stay with the item when the list changes, else by position.
@@ -754,11 +769,18 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     const mine = visit;
     const chain = outerPages(m.p);
     // Pages built into their own files (cluub build) are loaded on the first visit.
-    const missing = [...chain, m.p].filter((d) => !d.create);
+    // Parts of them that never change came as HTML when the server drew this page; else their code is needed too.
+    const drawn = adopting && visit === 1, needs = (d) => d.apart && !d.partNodes && !drawn;
+    const missing = [...chain, m.p].filter((d) => !d.create || needs(d));
     if (missing.length) {
       page = { checking: true, parents: page?.parents }; render(); // keep the outer pages for open()
       run(async () => {
-        for (const d of missing) { if (!loadPage || !d.lazy) throw new Error(`Page ${d.name} is not loaded.`); Object.assign(d, await loadPage(d.lazy)); }
+        await Promise.all(missing.map(async (d) => {
+          if (!loadPage || !d.lazy) throw new Error(`Page ${d.name} is not loaded.`);
+          const parts = needs(d) ? partsOf(d) : null;
+          if (!d.create) Object.assign(d, await loadPage(d.lazy));
+          await parts;
+        }));
         if (mine === visit) open(m, replace);
       });
       return;
@@ -771,10 +793,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       const o = old[i];
       keep = keep && !!o && o.def === def && def.params.every((k) => o.$.params[k] === m.params[k]);
       if (keep) return { ...o, fresh: false };
-      const $p = makeDollar(m.params, m.query);
+      const $p = makeDollar(m.params, m.query, def);
       return { def, $: $p, inst: def.create($p), fresh: true };
     });
-    const $ = makeDollar(m.params, m.query);
+    const $ = makeDollar(m.params, m.query, m.p);
     page = { def: m.p, $, inst: m.p.create($), parents, parent: parents[parents.length - 1] || null };
     if (live && !liveOff && [page, ...parents].some((x) => Object.keys(x.inst.changed || {}).length)) liveOff = live(onLive);
     render();
@@ -885,7 +907,8 @@ export function bootClient(program, opts) {
   let prog = load(program);
   // pageModule(name) imports a page built into its own file; it gets R and the shared models.
   const loadPage = opts?.pageModule ? async (name) => (await opts.pageModule(name)).default(R, prog) : null;
-  const fe = createFrontend(prog, { ...opts, loadPage });
+  const loadParts = opts?.pageModule ? async (name) => (await opts.pageModule(`${name}.still`)).default(R) : null;
+  const fe = createFrontend(prog, { ...opts, loadPage, loadParts });
   // A hot update takes the new program as a function (browser module) or source text, like bootClient.
   const replace = fe.replace;
   fe.replace = (program) => replace((prog = load(program)));

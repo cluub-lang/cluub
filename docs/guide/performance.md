@@ -199,6 +199,14 @@ Other pages download only the browser's part of the runtime, and the browser is 
 | Data page: JavaScript | 172 KB | 94 KB |
 | Data page: usable | 384 ms | 181 ms |
 
+## Fixed parts of interactive pages
+
+On a page that does need its script, some parts may still never change: a card with a heading and three paragraphs, a list of features. A build leaves the code of such parts out of the page's file. The browser keeps the elements the server sent and never compares them again.
+
+A part counts when it and everything in it have fixed values: no `{...}`, no state, no event, no link, no input or UI kit element, and no `for`, `if` or component around it. Small parts stay in the page's file, and so does everything on a page where the fixed parts add up to less than 1,000 characters of code. Their code goes to a second file (`dist/public/_cluub/pages/Home.still.js`), which the browser loads only when it has no HTML for them: when the visitor comes from another page of the app, or with `serverRender "off"`.
+
+**Measured** on a page with a counter and 12 fixed cards, in Chrome with 40 ms latency, 10 Mbit/s and a processor slowed down four times: the page's own script went from 7.8 to 2.0 KB, and the button worked after 221 ms instead of 226 ms. The gain grows with the amount of fixed text; most app screens (the `cluub new` templates, for example) have too little of it to change.
+
 ## Lists
 
 The compiler works out which page states each `for` list shows. While none of them is set, the list is not drawn again: typing in a box beside 1,000 rows costs nothing for the rows. When one is set, only the rows with another item are drawn (items fetched again from an api count as other items), unless the rows themselves show the state that changed.

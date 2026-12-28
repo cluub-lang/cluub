@@ -517,8 +517,20 @@ class Gen {
   }
 
   page(d) {
+    // Large parts of a page that never change (see fixedPart) are marked in the HTML the server sends. In a build,
+    // their code goes to a file of its own (P.still.js), which a browser that got them as HTML never loads.
+    const first = this.siteN;
+    this.parts = isStill(d, this.decls) ? null : [];
+    let out = this.pageCode(d);
+    if (this.parts?.length && this.parts.join('').length < 1000) { this.parts = null; this.siteN = first; out = this.pageCode(d); }
+    if (this.split && this.parts?.length) this.pageParts[d.name] = `return [\n${this.parts.join(',\n')}\n];\n`;
+    this.parts = null;
+    return out;
+  }
+
+  pageCode(d) {
     const cx = { mode: 'page' };
-    const vcx = { mode: 'page', safe: true };
+    const vcx = { mode: 'page', safe: true, part: this.parts ? d.name : null };
     // A view that changes a list while it draws (`rows.sort()`) makes any other part of it look different.
     vcx.memo = !this.effects.viewChanges(d) && !this.decls.some((c) => c.kind === 'Component' && this.effects.viewChanges(c));
     const fixed = (e) => e.kind === 'List' ? e.items.map(fixed) : e.parts.map((p) => p.text).join('');
@@ -533,7 +545,7 @@ class Gen {
     // what the router needs and loads the rest on the first visit.
     if (this.split) {
       this.pageModules[d.name] = out.replace(`pages.push({${meta},\n create($) {`, 'return {\n create($) {').replace(/\}\}\);\n$/, '}};\n');
-      return `pages.push({${meta}, lazy: ${S(d.name)}});\n`;
+      return `pages.push({${meta}, lazy: ${S(d.name)}${this.parts?.length ? ', apart: true' : ''}});\n`;
     }
     return out;
   }
@@ -556,6 +568,16 @@ class Gen {
   }
 
   vnode(n, cx, ind) {
+    if (cx.part) {
+      if (n.kind !== 'El' || !fixedPart(n)) { if (n.kind !== 'El' || REDRAWN.has(n.tag)) cx = { ...cx, part: null }; }
+      else {
+        const code = this.element(n, { ...cx, part: null }, ind);
+        if (code.length < 200) return code;
+        const mark = `${cx.part}.${this.parts.length}`, marked = code.replace(/^h\(("[^"]+"), \{(\}?)/, (_, tag, end) => `h(${tag}, {"data-part": ${S(mark)}${end || ', '}`);
+        this.parts.push(marked);
+        return this.split ? `$.part(${this.parts.length - 1}, ${/^h\(("[^"]+")/.exec(code)[1]}, ${S(mark)})` : marked;
+      }
+    }
     switch (n.kind) {
       case 'Slot': return n.name ? `(slots[${S(n.name)}] || [])` : 'slot';
       case 'VFor': {
@@ -753,12 +775,19 @@ export function generate(decls, app) {
   const g = new Gen(decls);
   const out = { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls), themes: themesCss(decls) + componentsCss(decls) };
   // The same client with each page in its own module, for production builds.
-  const split = new Gen(decls); split.split = true; split.pageModules = {};
+  const split = new Gen(decls); split.split = true; split.pageModules = {}; split.pageParts = {};
   out.clientShell = split.clientProgram(decls, app);
   out.pageModules = Object.fromEntries(Object.entries(split.pageModules).map(([n, code]) => [n, `${header()}const models = shared.models;\n${code}`]));
+  out.pageParts = Object.fromEntries(Object.entries(split.pageParts).map(([n, code]) => [n, `${header()}${code}`]));
   return out;
 }
 
+// Whether an element and all in it always look the same and do nothing: fixed values, no events, no inputs, and no
+// links (a click on one is handled by the page).
+function fixedPart(n) {
+  const fixed = (e) => !e || ['Num', 'Bool', 'Nothing'].includes(e.kind) || (e.kind === 'Str' && e.parts.every((p) => p.text !== undefined));
+  return n.kind === 'El' && n.tag !== 'link' && !REDRAWN.has(n.tag) && fixed(n.arg) && n.props.every((p) => p.name !== 'on' && fixed(p.value)) && (n.children || []).every(fixedPart);
+}
 // Whether a page needs no script in the browser: it, its outer pages, its layout and its components have no
 // state, actions or loading, and its view has no event, input or UI kit element. Such a page ships as plain HTML.
 function isStill(page, decls) {

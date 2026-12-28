@@ -22,8 +22,7 @@ Cluub 0.1 is in **beta**. This page lists only the work that is **not done** or 
 ### Speed
 Cluub's compiler sees the whole app (pages, apis, data and AI) at once, so it can optimise across the frontend and the backend in ways separate frameworks can't.
 
-3. **Static sections of interactive pages**: ship them as HTML without their code (pages with nothing to run already ship without JavaScript).
-4. **Native backend**: an optional one through WebAssembly.
+3. **Native backend**: an optional one through WebAssembly.
 
 ## Known limits that stay by design
 
