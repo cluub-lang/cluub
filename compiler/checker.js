@@ -20,6 +20,9 @@ export const BUILTINS = {
   makeToken: { fn: true, backend: true }, checkToken: { fn: true, backend: true }, tokenId: { fn: true, backend: true }, appUrl: { backend: true },
   query: { page: true }, currentTheme: {}, env: { backend: true }, screen: { test: true }, sentEmails: { test: true }, sampleFile: { fn: true, test: true }, app: {},
 };
+// What the built-in functions take, by their documented names.
+const BUILTIN_PARAMS = { now: [], today: [], uuid: [], hasAiKey: [], round: ['x', 'digits'], text: ['x'], number: ['x'], json: ['x'], random: ['min', 'max'], sleep: ['ms'],
+  hashPassword: ['p'], checkPassword: ['p', 'hash'], makeToken: ['purpose', 'id', 'minutes', 'bind'], checkToken: ['token', 'purpose', 'bind'], tokenId: ['token'], sampleFile: ['name', 'text'] };
 // Which layer may depend on which (Dependency Inversion: the arrows point inward).
 export const LAYERS = {
   Service: ['Store', 'Client', 'Service'],
@@ -55,6 +58,8 @@ export const ASYNC_BUILTINS = ['sleep', 'hashPassword', 'checkPassword', 'makeTo
 const SECRET = /(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/;
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const CAMEL = /^[a-z][A-Za-z0-9]*$/;
+
+export const tooMany = (label, n) => (n ? `${label} takes ${n} value${n === 1 ? '' : 's'} but got more.` : `${label} takes no values.`);
 
 export function pathParams(text) { return [...(text || '').matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]); }
 
@@ -882,6 +887,7 @@ class Checker {
         if (params) { e.resolved = this.args(e, params, `${d.name}.${c.prop}`); e.target = d.kind; }
         return;
       }
+      this.methodArgs(e);
       return;
     }
     if (c.kind === 'Name') {
@@ -893,24 +899,49 @@ class Checker {
         const fields = [{ name: 'id' }, ...m.fields];
         e.isModel = true;
         let pos = 0;
+        const given = new Set();
         for (const a of e.args) {
           if (a.name && !fields.some((f) => f.name === a.name)) {
             const s = suggest(a.name, fields.map((f) => f.name));
             this.err('E109', `${m.name} has no field "${a.name}".`, s ? `Did you mean "${s}"?` : `Fields: ${m.fields.map((f) => f.name).join(', ')}.`, a, a.name.length);
           }
           if (!a.name) { a.field = m.fields[pos]?.name; if (!a.field) this.err('E108', `${m.name} only has ${m.fields.length} fields.`, 'Remove the extra value.', a); pos++; }
+          const f = a.name || a.field;
+          if (f && given.has(f)) this.err('E108', `${m.name} gets "${f}" twice.`, 'Keep one of the two values.', a);
+          given.add(f);
         }
         return;
       }
       if (ref?.kind === 'action') { e.resolved = this.args(e, ref.action.params, c.name); e.target = 'Self'; return; }
+      const takes = ref?.kind === 'builtin' && Object.hasOwn(BUILTIN_PARAMS, c.name) ? BUILTIN_PARAMS[c.name] : null;
+      e.builtin = takes ? this.args(e, takes.map((name) => ({ name, type: { optional: true } })), c.name).filled : null;
+      if (ref?.kind === 'local' || ref?.kind === 'prop') this.noNames(e, c.name);
       return;
     }
     this.expr(c, ctx, scopes);
+    if (c.kind === 'Member') this.methodArgs(e);
+  }
+
+  // A method of a value (`list.take(3)`) has no parameter names, and what these four don't use would be dropped.
+  // Extra values of other methods are reported where the type of the value is known (types.js).
+  methodArgs(e) {
+    if (e.callee.obj.ref?.kind === 'unknown') return; // reported already
+    const m = e.callee.prop, max = { sortBy: 1, take: 1, skip: 1, reversed: 0 };
+    if (this.noNames(e, `.${m}`)) return;
+    if (Object.hasOwn(max, m) && e.args.length > max[m]) this.err('E108', tooMany(`.${m}`, max[m]), 'Remove the extra value.', e.args[max[m]]);
+  }
+  noNames(e, label) {
+    const a = e.args.find((x) => x.name);
+    if (!a) return false;
+    this.err('E108', `${label} has no parameter "${a.name}".`, label === '.sortBy' && /^(desc|reverse)/i.test(a.name) ? 'Write `.sortBy(...).reversed()` for the largest first.'
+      : `Values are passed to \`${label}\` in order, without names: \`${label}(value)\`.`, a, a.name.length);
+    return true;
   }
 
   args(e, params, label) {
     const order = params.map((p) => p.name);
     const filled = new Array(params.length).fill(null);
+    const twice = (i, a) => { if (filled[i]) this.err('E108', `${label} gets "${order[i]}" twice.`, 'Keep one of the two values.', a); };
     let pos = 0;
     for (const a of e.args) {
       if (a.name) {
@@ -920,9 +951,11 @@ class Checker {
           this.err('E108', `${label} has no parameter "${a.name}".`, s ? `Did you mean "${s}"?` : `Parameters: ${order.join(', ') || 'none'}.`, a, a.name.length);
           continue;
         }
+        twice(i, a);
         filled[i] = a;
       } else {
-        if (pos >= params.length) { this.err('E108', `${label} takes ${params.length} value${params.length === 1 ? '' : 's'} but got more.`, `Parameters: ${order.join(', ') || 'none'}.`, a); continue; }
+        if (pos >= params.length) { this.err('E108', tooMany(label, params.length), `Parameters: ${order.join(', ') || 'none'}.`, a); continue; }
+        twice(pos, a);
         filled[pos++] = a;
       }
     }

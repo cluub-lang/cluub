@@ -5043,6 +5043,18 @@ service DocService
     return d.title + f.name
 `);
 
+    // E108: a value that would be dropped, and a name that says nothing, are errors.
+    {
+      const of = (x) => `model M\n  t: text\n\nservice S\n  action one(n: number) -> number\n    return n\n  action go(xs: list of number, t: text, a: any) -> any\n    return ${x}\n`;
+      for (const x of ['xs.sortBy(r => r, descending: true)', 'xs.sortBy(r => r, 1)', 'xs.take(2, 3)', 'xs.take(n: 2)', 'a.skip(1, 2)', 'xs.reversed(1)', 'xs.where(x => x, 1)', 'xs.map(x => x, 1)', 'xs.first(2)', 't.trim(1)',
+        'a.foo(b: 1)', '[1].take(1, 2)', 'round(1.5, places: 2)', 'round(1, 2, 3)', 'now(zone: "x")', 'uuid(1)', 'random(5, min: 1)', 'one(1, n: 2)', 'one(n: 1, n: 2)', 'M("a", t: "b")', 'M(t: "a", t: "b")'])
+        expectCode(`E108: ${x}`, 'E108', of(x), (d) => d.line === 8);
+      expectCode('E108: `descending` on a list says how to turn it round', 'E108', of('xs.sortBy(r => r, descending: true)'), (d) => d.hint.includes('.reversed()'));
+      expectCode('E108: a name for an action property', 'E108', 'component C\n  takes onSave: action\n  view\n    button "x", on click onSave(id: 1)\n');
+      for (const x of ['xs.sortBy(r => r).reversed()', 't.startsWith("a", 1)', 'xs.first()', 'xs.join(", ")', 'a.map(x => x, 1)', 'a.trim(1)', 'round(x: 1.5, digits: 2)', 'one(n: 1)', 'M(t: "a")', 'nope.list(page: 1)'])
+        noCode(`no E108: ${x}`, 'E108', of(x));
+    }
+
     // E141: defaults, guards, starting values and settings are worked out in one go, so nothing in them may wait.
     {
       const svc = 'model M\n  t: text\n\nstore Ms holds M\n\nservice S\n  uses Ms\n  action one() -> number\n    return 1\n  action all(n: number = 1) -> number\n    return Ms.count()\n';

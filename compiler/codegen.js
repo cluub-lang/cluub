@@ -206,7 +206,9 @@ class Gen {
       if (this.direct(e.callee, cx)) return `${callee}$now(${vals.join(', ')})`;
       return `(await ${callee}(${vals.join(', ')}))`;
     }
-    const args = e.args.map((a) => this.expr(a.value, cx)).join(', ');
+    // Built-in functions may be given their values by name (`round(x, digits: 2)`).
+    const given = e.builtin ? e.builtin.slice(0, e.builtin.findLastIndex(Boolean) + 1) : e.args;
+    const args = given.map((a) => (a ? this.expr(a.value, cx) : 'undefined')).join(', ');
     const c = e.callee;
     if (c.kind === 'Member' && METHOD_MAP[c.prop] && !(c.obj.ref?.kind === 'dep')) {
       return `${this.objExpr(c.obj, cx)}${cx.safe ? '?.' : '.'}${METHOD_MAP[c.prop]}(${args})`;

@@ -22,6 +22,8 @@ Cluub has a small set of built-in functions, two built-in values (`env` and, in 
 | `checkToken(token, purpose, bind?)` | the id in a valid token, or `nothing` if it is forged, expired, for another purpose or `bind` changed (server only) | `checkToken(token, "reset", account.passwordHash)` | `"7"` |
 | `tokenId(token)` | the id in a token, **not checked**: only to look up what to pass as `bind` (server only) | `tokenId(token)` | `"7"` |
 
+Values go in order or by the names above: `round(2.345, digits: 2)`, `random(max: 6)`. An extra value or an unknown name is [E108](/reference/errors#e108).
+
 ### `now()` and `today()`
 
 Both use UTC. `now()` includes milliseconds and ends in `Z`. Both results are valid values for a `date` field.
@@ -240,6 +242,7 @@ action report(orders: list of any) -> text
 
 Details:
 
+* **Values** go in order, without names. A value a method would ignore is [E108](/reference/errors#e108): `items.take(2, 3)`, `items.sortBy(o => o.total, descending: true)`.
 * **`where`, `map`** pass each item to the quick function. The function cannot call services, stores, apis or clients (E108).
 * **`sortBy`** compares keys with `<` and `>`: numbers numerically, text by character code (`"A"` before `"a"`). For descending order, write `.sortBy(f).reversed()`. The sort is stable. `sortBy` on `nothing` returns `[]`.
 * **`take`, `skip`, `reversed`** never change the original list. `take(n)` with `n` larger than the list returns the whole list; a negative `n` counts as `0`. On `nothing` they return `[]`, and a text value is treated as a list of characters. Together they page through results: `items.skip(20).take(10)`.
@@ -248,7 +251,7 @@ Details:
 
 ### Other JavaScript methods
 
-A method name not listed above is passed straight through to the JavaScript value. `.join(", ")`, `.split(",")`, `.slice(0, 3)`, `.replace("a", "b")`, `.includes(x)` and `.indexOf(x)` all work, with JavaScript semantics. Prefer `.reversed()` over JavaScript's `.reverse()`, which changes the list in place. The compiler does not check these names, and a typo fails only at runtime with a program error. Prefer the documented members and methods.
+A method name not listed above is passed straight through to the JavaScript value. `.join(", ")`, `.split(",")`, `.slice(0, 3)`, `.replace("a", "b")`, `.includes(x)` and `.indexOf(x)` all work, with JavaScript semantics. Prefer `.reversed()` over JavaScript's `.reverse()`, which changes the list in place. The compiler does not check these names or how many values you pass, and a typo fails only at runtime with a program error. Prefer the documented members and methods.
 
 ### Store methods are different
 

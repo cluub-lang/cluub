@@ -4,6 +4,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- E108: values that Cluub used to ignore are now compile errors: an extra value or an unknown name in a call of a [built-in function or a list or text method](/reference/builtins#methods), and a value given twice. Before, `items.sortBy(o => o.total, descending: true)` compiled and sorted ascending. **To migrate:** run `cluub check` and follow the hints. For the largest first, write `.sortBy(o => o.total).reversed()`; elsewhere, remove the extra value or the name.
+- Built-in functions take their values by name too, in any order: `round(price, digits: 2)`, `random(max: 6)`. Before, the names were ignored and only the order counted.
+
 ## [0.1.0-beta.11] - 2026-12-28
 
 Faster reads from memory and JSON stores, the full test suite on Bun and Deno, and a clear error where the compiler used to stay silent.

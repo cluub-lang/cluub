@@ -6,6 +6,7 @@
 //   W110 `is` between unrelated types           W111 a value that may be `nothing` used as if present
 // Browser-safe, no dependencies.
 import { suggest } from './diagnostics.js';
+import { tooMany } from './checker.js';
 
 const ANY = { k: 'any' };
 const NOTHING = { k: 'nothing' };
@@ -18,6 +19,8 @@ const opt = (t) => (t.k === 'any' || t.k === 'nothing' || t.opt ? t : { ...t, op
 const req = (t) => (t.opt ? { ...t, opt: false } : t);
 const SPECIAL = new Set(['count', 'first', 'last']);
 // Methods that are safe on `nothing` (they return 0, nothing or []).
+// Methods that drop values beyond these. `take`, `skip`, `sortBy` and `reversed` are checked for every value (checker.js).
+const LIST_TAKES = { __proto__: null, where: 1, map: 1, count: 0, first: 0, last: 0 }, TEXT_TAKES = { __proto__: null, upper: 0, lower: 0, trim: 0, count: 0, first: 0, last: 0 };
 const NULL_SAFE = new Set(['count', 'first', 'last', 'sortBy', 'take', 'skip', 'reversed']);
 const BUILTIN_RESULT = {
   now: TEXT, today: prim('date'), round: NUMBER, text: TEXT, number: NUMBER, uuid: TEXT, json: TEXT, random: NUMBER,
@@ -511,6 +514,8 @@ class Typer {
       const elem = t.k === 'list' ? t.of : ANY;
       const types = this.argTypes(e, cx, () => [elem]);
       if (!NULL_SAFE.has(c.prop)) this.maybeNothing(t, c.obj, cx, `\`.${c.prop}(...)\` is called on it`);
+      const max = t.k === 'list' ? LIST_TAKES[c.prop] : t.k === 'prim' && TEXTISH.has(t.name) ? TEXT_TAKES[c.prop] : undefined;
+      if (e.args.length > max && !e.args.some((a) => a.name)) this.err('E108', tooMany(`.${c.prop}`, max), 'Remove the extra value.', e.args[max]);
       if (t.k === 'list') {
         switch (c.prop) {
           case 'where': case 'sortBy': case 'take': case 'skip': case 'reversed': return req(t);

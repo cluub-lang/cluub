@@ -887,6 +887,10 @@ function storeTests(test, same) {
     got.push(await S.few(), copies);
     return same(got, [row, row, row, row, [6, row], 3, 3]);
   });
+  test('built-in functions take their values by name, in any order', async () => {
+    const { backend: be } = backendOf('service S\n  action go() -> any\n    let id = checkToken(purpose: "p", token: makeToken(id: "7", purpose: "p", minutes: 5))\n    return [round(digits: 1, x: 2.25), round(2.345, digits: 2), random(max: 0), text(x: 5), id]\n');
+    return same(await be.get('S').go(), [2.3, 2.35, 0, '5', '7']);
+  });
   test('stores: a stored row shares nothing with the values it was made from', async () => {
     const { backend: be } = backendOf(`${ROWS()}  action keep() -> any\n    let d = {k: [1]}\n    Rows.add(Row(label: "a", extra: d, n: 1))\n    d.k.add(2)\n    let e = {k: [3]}\n    let first = Rows.get("1").extra\n    Rows.update("1", {extra: e})\n    e.k.add(4)\n    return [first, Rows.get("1").extra]\n`);
     return same(await be.get('S').keep(), [{ k: [1] }, { k: [3] }]);
