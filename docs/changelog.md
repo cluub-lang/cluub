@@ -4,6 +4,14 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+Update soon: this release closes a way into apps that use `oauth saml`, and several ways for a visitor to stop the server.
+
+### Security
+
+- `oauth saml`: the cookie that remembers a started sign-in was also accepted as a session, so anyone could pass `for signed in` without an account. `for role` was not affected, and neither were apps with only other providers.
+- A visitor who left while sending a request, an upload whose long name was cut inside an emoji, a refused WebSocket that was reset, `fail` with an impossible status, and `then go to` an address with letters outside English could each stop the server. A request can no longer stop it, whatever goes wrong.
+- `oauth saml`: a crafted reply could keep the server busy for half a minute. Replies with more than 100 attributes on an element or 50 prefixes in a list are refused.
+
 ### Changed
 
 - Parts that a page, component, layout, service, api or app can have only once are now a compile error ([E115](/reference/errors#e115)) when they are there twice: `when loaded`, `view`, `title`, `layout`, `about`, `css`, a state and an app setting. Before, only the last one counted, without a word.
@@ -11,6 +19,11 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `send email` over SMTP no longer waits forever, holding up background jobs, when the mail server hangs up or stops answering. A sender name with a comma (`"Shop, Inc." <...>`) keeps its quotes.
+- `--workers`: when all workers stop at the same moment, they are started again. Before, the app ended.
+- `stream ai`: an error the provider reports part-way through is a failed reply, so `then` doesn't save half an answer. Before, that worked only with Claude. `ask ai ... with tools` asks again when the AI answers with plain text.
+- Requests that offer to switch to HTTP/2 (`curl --http2`, some proxies) are answered. Before, the connection was closed.
+- Browser files that caches may keep for everyone no longer carry a visitor's security cookie, the last traces are sent before the server stops, and an address with a broken `%` code answers 400 in a batch too.
 - PostgreSQL, MySQL and MongoDB: a server that accepts the connection but never answers no longer makes requests wait forever; they fail after 10 seconds ([`connect_timeout`](/reference/store#postgresql-stores) changes it). A MongoDB host like that no longer keeps the other hosts of a replica set from being tried.
 
 ## [0.1.0-beta.14] - 2026-12-28

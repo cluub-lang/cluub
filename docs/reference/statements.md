@@ -101,7 +101,7 @@ action find(id: text)
   fail "Order {id} was not found" status 404
 ```
 
-Stops with an error carrying the message and a status (default **400**). The status is any expression that yields a number. The error code in the JSON body depends on the status: `not_found` for 404, `forbidden` for 403, `failed` for everything else. See [Runtime errors](/reference/runtime-errors).
+Stops with an error carrying the message and a status (default **400**). The status is any expression that yields a number from 200 to 999; anything else answers 500. The error code in the JSON body depends on the status: `not_found` for 404, `forbidden` for 403, `failed` for everything else. See [Runtime errors](/reference/runtime-errors).
 
 ## `if` / `else if` / `else`
 

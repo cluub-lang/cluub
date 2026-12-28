@@ -52,7 +52,14 @@ async function httpSend(fetchImpl, url, headers, body, name) {
 // ---------- SMTP (RFC 5321) with STARTTLS and AUTH PLAIN / LOGIN ----------
 const bareAddress = (s) => (/<([^>]+)>/.exec(s)?.[1] || s).trim();
 const encodeHeader = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`);
-const encodeFrom = (s) => { const m = /^(.*)<([^>]+)>\s*$/.exec(s); return m && m[1].trim() ? `${encodeHeader(m[1].trim().replace(/^"|"$/g, ''))} <${m[2]}>` : s; };
+// A name with a comma, a dot or other special characters stays in quotes: `"Shop, Inc." <hello@shop.example.com>`.
+const encodeName = (s) => (/^[\w !#$%&'*+/=?^`{|}~-]*$/.test(s) || !/^[\x20-\x7e]*$/.test(s) ? encodeHeader(s) : `"${s.replace(/["\\]/g, '\\$&')}"`);
+const encodeFrom = (s) => {
+  const m = /^(.*)<([^>]+)>\s*$/.exec(s), name = m?.[1].trim();
+  if (!name) return s;
+  const quoted = /^"(.*)"$/.exec(name);
+  return `${encodeName(quoted ? quoted[1].replace(/\\(.)/g, '$1') : name)} <${m[2]}>`;
+};
 
 export function buildMessage(from, m, date = new Date()) {
   const body = Buffer.from(m.text.replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
@@ -75,8 +82,15 @@ export async function smtpSend(smtpUrl, from, m) {
     s.setTimeout(30000, () => { s.destroy(); reject(fail('timed out')); });
   });
   let buf = '';
-  let wake = null;
-  const listen = (s) => { s.on('data', (d) => { buf += d.toString('utf8'); const w = wake; wake = null; w?.(); }); };
+  let wake = null, broken = null;
+  const rouse = () => { const w = wake; wake = null; w?.(); };
+  // A connection that breaks, closes or stays silent for 30 seconds ends the wait for a reply too.
+  const listen = (s) => {
+    s.on('data', (d) => { buf += d.toString('utf8'); rouse(); });
+    s.on('error', (e) => { broken ||= e.message; rouse(); });
+    s.on('close', rouse);
+    s.setTimeout(30000, () => { broken ||= 'timed out'; s.destroy(); });
+  };
   listen(sock);
   // One reply: lines "250-..." continue, "250 ..." ends it.
   const reply = () => new Promise((resolve, reject) => {
@@ -89,7 +103,7 @@ export async function smtpSend(smtpUrl, from, m) {
           return resolve({ code: Number(lines[i].slice(0, 3)), text });
         }
       }
-      if (sock.destroyed) return reject(fail('the connection closed'));
+      if (sock.destroyed) return reject(fail(broken || 'the connection closed'));
       wake = tryRead;
     };
     tryRead();
@@ -106,7 +120,13 @@ export async function smtpSend(smtpUrl, from, m) {
     if (!secure && /STARTTLS/i.test(ehlo.text)) {
       await cmd('STARTTLS', [220]);
       sock.removeAllListeners('data');
-      sock = await new Promise((resolve, reject) => { const t = tls.connect({ socket: sock, servername: host }, () => resolve(t)); t.once('error', (e) => reject(fail(e.message))); });
+      sock.setTimeout(0); // the encrypted connection has its own
+      sock = await new Promise((resolve, reject) => {
+        const t = tls.connect({ socket: sock, servername: host }, () => resolve(t));
+        t.once('error', (e) => reject(fail(e.message)));
+        t.once('close', () => reject(fail('the connection closed')));
+        t.setTimeout(30000, () => { t.destroy(); reject(fail('timed out')); });
+      });
       buf = ''; listen(sock);
       ehlo = await cmd('EHLO cluub', [250]);
     }

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, makeR, B } from './core.js';
+import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, sqlList, listInApp, requestContext, localGate, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, wholeLetters, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -508,7 +508,20 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     return true;
   }
 
-  const server = http.createServer(async (req, res) => {
+  // Requests that offer to switch to HTTP/2 (curl --http2, some proxies) are answered as usual; only live updates
+  // become a WebSocket. (Node 24.9+ asks this function; before that, see `upgrade` below.)
+  const isLive = (req) => String(req.url || '').split('?')[0] === '/_cluub/live';
+  // A request that fails in a way nothing else handles gets a 500 (or is cut off, when its answer has begun): it must
+  // never stop the server. A visitor who leaves while sending gets nothing and is not an error.
+  const server = http.createServer({ shouldUpgradeCallback: isLive }, (req, res) => {
+    handle(req, res).catch((e) => {
+      if (e?.visitorLeft) { res.destroy(); return; }
+      console.error(`${c('31')}✗ ${req.method} ${String(req.url).split('?')[0]}: ${e?.stack || e}${c('0')}`);
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      send(res, 500, { error: { code: 'internal', message: 'Something went wrong on the server.' } });
+    });
+  });
+  const handle = async (req, res) => {
     const t0 = Date.now();
     const trace = obs.start(req.headers);
     let url, pathname, cleanPath = '/', found = []; // found: the api routes at this address, looked up once
@@ -548,7 +561,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     // repeat it in the x-cluub-csrf header, which another site's page can't read or set.
     const cookie = String(req.headers.cookie || '');
     let csrfToken = /(?:^|;\s*)cluub_csrf=([A-Za-z0-9_-]{16,128})(?:;|$)/.exec(cookie)?.[1] || null;
-    if (!csrfToken && (api || req.method === 'GET')) {
+    // (Not with /_cluub/v-HASH/ files: a cache in front of the server may keep those for everyone.)
+    if (!csrfToken && (api || req.method === 'GET') && !cleanPath.startsWith('/_cluub/v-')) {
       csrfToken = nodeCrypto.randomBytes(24).toString('base64url');
       res.setHeader('set-cookie', [`cluub_csrf=${csrfToken}; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`]);
     }
@@ -584,7 +598,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const ctx0 = ctxFromHeaders(req.headers);
       const responses = await Promise.all(list.map(async ({ url: u }) => {
         let p;
-        try { p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; } catch { return { status: 400, body: { error: { code: 'bad_url', message: 'The request address is not valid.' } } }; }
+        try { p = new URL(u, 'http://localhost').pathname.replace(/\/+$/, '') || '/'; decodeURIComponent(p); } catch { return { status: 400, body: { error: { code: 'bad_url', message: 'The request address is not valid.' } } }; }
         if (!backend.routes.some((r) => r.method === 'GET' && !r.oauth && r.re.test(p)) && p !== ME_PATH) return { again: true };
         if (backend.routes.some((r) => r.method === 'GET' && r.login && r.re.test(p))) return { again: true };
         const wait = rateLimit ? await requestLimits.take(ip, rateLimit) : 0;
@@ -630,7 +644,7 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       const inline = /^image\/(png|jpe?g|gif|webp|avif)$/.test(f.meta.type);
       res.writeHead(200, {
         'content-type': f.meta.type, 'content-length': f.bytes.length,
-        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.meta.name)}`,
+        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(wholeLetters(f.meta.name))}`,
         'content-security-policy': "default-src 'none'; sandbox", 'cache-control': privateFiles ? 'private, no-store' : 'private, max-age=3600',
       });
       res.end(req.method === 'HEAD' ? undefined : f.bytes);
@@ -679,7 +693,8 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       if (cookies.length) res.setHeader('set-cookie', cookies);
       if (r.redirect) {
         if (r.error && pretty) logLine(`${c('33')}! ${url.pathname}: ${r.error.message}${c('0')}`);
-        res.writeHead(r.status, { location: r.redirect, 'cache-control': 'no-store' }); res.end();
+        const location = wholeLetters(r.redirect).replace(/[^\x21-\x7e]+/g, encodeURIComponent); // a header holds plain characters only
+        res.writeHead(r.status, { location, 'cache-control': 'no-store' }); res.end();
       } else if (r.text !== undefined) {
         res.writeHead(r.status, { 'content-type': r.contentType || 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(r.text);
       // A cached route (`cache "30 seconds"`): the browser checks back with If-None-Match and gets 304 when unchanged.
@@ -773,14 +788,25 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
     res.writeHead(200, headers);
     if (req.method === 'HEAD') { res.end(); return; }
     fs.createReadStream(file).on('error', () => res.destroy()).pipe(res); // gone just now: a new build
-  });
+  };
 
   // Live updates: browsers connect to /_cluub/live with a WebSocket and hear {"changed": "Orders"}.
   const live = new Set();
   const stopLive = R.live.subscribe((name) => { const f = wsFrame(JSON.stringify({ changed: name })); for (const s of live) s.write(f); });
-  server.on('upgrade', (req, socket) => {
-    const [url, query] = (req.url || '').split('?');
-    if (url !== '/_cluub/live') { socket.destroy(); return; }
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy()); // a connection that breaks must never stop the server
+    if (!isLive(req)) {
+      // Before Node 24.9: the request was taken off the server, so it is handed back to be answered as usual. Its
+      // body, if it has one, can't be read any more.
+      if (Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'] || head?.length) { refuse(socket, '400 Bad Request'); return; }
+      const res = new http.ServerResponse(req);
+      res.shouldKeepAlive = false;
+      res.assignSocket(socket);
+      res.on('finish', () => { res.detachSocket(socket); socket.end(() => socket.destroy()); });
+      server.emit('request', req, res);
+      return;
+    }
+    const query = (req.url || '').split('?')[1];
     if (!acceptLive(req, socket, live, workerHeader ? `x-cluub-worker: ${process.pid}\r\n` : '')) return;
     // A page the server drew says when that was (?at=): if anything changed before it connected (workers count
     // the changes together, see shareLiveUpdates), it is told to load its data again.
@@ -818,12 +844,13 @@ export async function startServer({ root, dist, port, dev = false, quiet = false
       await this.close();
     },
     close() {
-      obs.flush();
       for (const cl of reloadClients) cl.end();
       clearInterval(heartbeat); clearInterval(sweeper); stopLive(); stopSchedules();
       for (const s of live) s.destroy();
       server.closeAllConnections?.();
-      return new Promise((r) => server.close(r)).then(closePostgres);
+      // The last traces get up to 2 seconds to leave.
+      const lastTraces = () => { let t; return Promise.race([obs.flush(), new Promise((r) => { t = setTimeout(r, 2000); })]).finally(() => clearTimeout(t)); };
+      return new Promise((r) => server.close(r)).then(lastTraces).then(closePostgres);
     },
   };
 }
@@ -919,7 +946,7 @@ function startCluster({ n, quiet, log }) {
       crashes[i] = Date.now() - w.started > 60000 ? 1 : crashes[i] + 1;
       const wait = Math.min(30000, 250 * 2 ** (crashes[i] - 1));
       say(`${c('31')}✗ Worker ${i + 1} stopped (${signal || `code ${code}`}); starting a new one in ${wait} ms.${c('0')}`);
-      setTimeout(() => { if (!stopping) fork(i); }, wait).unref?.();
+      setTimeout(() => { if (!stopping) fork(i); }, wait); // keeps this process running, also when no worker is left
     });
     return w;
   };
@@ -958,13 +985,15 @@ export function wsFrame(text, opcode = 0x1) {
       : Buffer.concat([Buffer.from([0x80 | opcode, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(body.length)); return b; })()]);
   return Buffer.concat([head, body]);
 }
+// The connection is closed on this side too, so a client that never closes doesn't keep it.
+const refuse = (socket, status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
 function acceptLive(req, socket, live, extra = '') {
   const key = req.headers['sec-websocket-key'];
-  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return false; }
+  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key || live.size >= 10000) { refuse(socket, '400 Bad Request'); return false; }
   // Only pages of this site may listen (a browser always sends Origin with a WebSocket).
   let sameSite = false;
   try { sameSite = new URL(req.headers.origin).host === req.headers.host; } catch { /* no or bad Origin */ }
-  if (!sameSite) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return false; }
+  if (!sameSite) { refuse(socket, '403 Forbidden'); return false; }
   const accept = nodeCrypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${extra}\r\n`);
   socket.setNoDelay(true);
@@ -1091,7 +1120,7 @@ function readBody(req, limit) {
       if (size > limit) { over = true; chunks.length = 0; resolve(null); } else chunks.push(chunk);
     });
     req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
-    req.on('error', reject);
+    req.on('error', (e) => reject(Object.assign(e, { visitorLeft: true })));
   });
 }
 function tooLarge(req, res, message) {

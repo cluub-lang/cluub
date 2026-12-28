@@ -117,7 +117,8 @@ export async function verifySession(token, secret) {
   if (!body || !sig || !sameText(await hmac(secret, body), sig)) return null;
   try {
     const s = JSON.parse(new TextDecoder().decode(unb64u(body)));
-    return s.exp > Date.now() && s.id ? { id: String(s.id), role: String(s.role || 'user') } : null;
+    // `p` marks other values signed with the same secret (the request cookie of an `oauth` sign-in): never a session.
+    return s.p === undefined && s.exp > Date.now() && s.id ? { id: String(s.id), role: String(s.role || 'user') } : null;
   } catch { return null; }
 }
 // ---------- limits: "20 per hour" (app settings rateLimit, aiLimit, aiBudget) ----------
@@ -171,7 +172,9 @@ const waitText = (s) => s < 90 ? `${s} second${s === 1 ? '' : 's'}` : s < 5400 ?
 export const tooMany = (what, wait) => new CluubRuntimeError(`${what}. Try again in ${waitText(wait)}.`, 429, { code: 'rate_limited', retryAfter: wait });
 
 export const newFileId = () => b64u(crypto.getRandomValues(new Uint8Array(24)));
-export const cleanFileName = (n) => String(n || 'file').replace(/[\u0000-\u001f\u007f/\\]/g, '').replace(/^\.+/, '').slice(0, 200) || 'file';
+// Half of an emoji (a cut at 200 can leave one) can't be put in an address or a header, so it is dropped.
+export const wholeLetters = (s) => String(s).replace(/[\ud800-\udfff]/gu, '');
+export const cleanFileName = (n) => wholeLetters(String(n || 'file').replace(/[\u0000-\u001f\u007f/\\]/g, '').replace(/^\.+/, '').slice(0, 200)) || 'file';
 export const cleanFileType = (t) => (/^[\w.+-]+\/[\w.+-]+$/.test(String(t || '')) ? String(t).toLowerCase() : 'application/octet-stream');
 export function parseSize(v, fallback) {
   const m = /^\s*(\d+(?:\.\d+)?)\s*(KB|MB|GB)\s*$/i.exec(String(v ?? ''));

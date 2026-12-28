@@ -11,7 +11,12 @@ export class ValidationError extends CluubRuntimeError {
   constructor(message, field) { super(message, 400, { code: 'invalid', field }); this.name = 'ValidationError'; }
 }
 export class Fail extends CluubRuntimeError {
-  constructor(message, status = 400) { super(String(message), status, { code: status === 404 ? 'not_found' : status === 403 ? 'forbidden' : 'failed' }); this.name = 'Fail'; }
+  constructor(message, status = 400) {
+    // The status can be any expression. HTTP can't send a final answer with one outside 200 to 999: that is a 500.
+    let n = Math.trunc(Number(status));
+    if (!(n >= 200 && n <= 999)) n = 500;
+    super(String(message), n, { code: n === 404 ? 'not_found' : n === 403 ? 'forbidden' : 'failed' }); this.name = 'Fail';
+  }
 }
 export class NotFound extends CluubRuntimeError {
   constructor(message) { super(message, 404, { code: 'not_found' }); this.name = 'NotFound'; }

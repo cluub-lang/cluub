@@ -28,6 +28,7 @@ const EMAIL_FORMAT = 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress';
 export const SAML_SKEW_MS = 3 * 60000; // allowed clock difference with the identity provider
 const MAX_XML = 256 * 1024;
 const MAX_DEPTH = 64;
+const MAX_ATTRS = 100, MAX_PREFIXES = 50; // on one element, in one PrefixList: far more than any provider sends
 
 // A refused response: 400, and the message says what was wrong. It never contains the response itself, and the few
 // values it quotes are cut short and kept to printable ASCII, so a hostile response can't forge log lines.
@@ -91,6 +92,7 @@ export function parseXml(input) {
       const rawValue = s.slice(i + 1, end);
       if (rawValue.includes('<')) throw bad('< inside an attribute value');
       i = end + 1;
+      if (raw.length >= MAX_ATTRS) throw bad(`<${qname}> has more than ${MAX_ATTRS} attributes`);
       if (raw.some((a) => a.name === an)) throw bad(`attribute ${an} appears twice`);
       raw.push({ name: an, value: decode(rawValue, true) });
     }
@@ -203,7 +205,9 @@ const b64bytes = (v, what) => {
 };
 const prefixList = (method) => {
   const inc = method.children.find((c) => c.name && c.uri === EXC_C14N && c.local === 'InclusiveNamespaces');
-  return inc ? (attr(inc, 'PrefixList') || '').split(/\s+/).filter(Boolean).map((p) => (p === '#default' ? '' : p)) : [];
+  const list = [...new Set(inc ? (attr(inc, 'PrefixList') || '').split(/\s+/).filter(Boolean) : [])];
+  if (list.length > MAX_PREFIXES) throw refused('its PrefixList is too long'); // each one is looked up for every element
+  return list.map((p) => (p === '#default' ? '' : p));
 };
 // Verifies that `sig` (a ds:Signature child of `target`) signs exactly `target` with one of `keys`.
 function verifySignature(sig, target, keys, what) {

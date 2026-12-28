@@ -113,24 +113,30 @@ export function createAI({ env = {}, settings = {}, fake = false, fetchImpl, use
       const detail = json?.error?.message || json?.error || text.slice(0, 200);
       throw new AIError(`${provider} returned ${res.status}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}.${res.status === 401 ? ' Check that your API key is correct.' : res.status === 429 ? ' You hit a rate limit; wait a moment and try again.' : ''}`);
     }
-    const piece = (j) => (provider === 'claude' ? (j.type === 'content_block_delta' && j.delta?.type === 'text_delta' ? j.delta.text : j.type === 'error' ? (() => { throw new AIError(`claude stream failed: ${j.error?.message || 'unknown error'}`); })() : '')
+    const piece = (j) => (provider === 'claude' ? (j.type === 'content_block_delta' && j.delta?.type === 'text_delta' ? j.delta.text : '')
       : provider === 'openai' ? j.choices?.[0]?.delta?.content || ''
       : provider === 'gemini' ? (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('')
       : j.message?.content || '');
     const decoder = new TextDecoder();
+    // The text of one line. A provider that runs into trouble part-way says so in a line of its own: the reply failed.
+    const textOf = (line) => {
+      if (provider !== 'ollama') { if (!line.startsWith('data:')) return ''; line = line.slice(5).trim(); }
+      if (!line || line === '[DONE]') return '';
+      let j; try { j = JSON.parse(line); } catch { return ''; }
+      if (j?.error || j?.type === 'error') { const why = j.error?.message || j.error; throw new AIError(`${provider} stream failed: ${typeof why === 'string' ? why : why ? JSON.stringify(why) : 'unknown error'}`); }
+      return piece(j);
+    };
     let buf = '';
     for await (const bytes of res.body) {
       buf += decoder.decode(bytes, { stream: true });
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
-        let line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-        if (provider !== 'ollama') { if (!line.startsWith('data:')) continue; line = line.slice(5).trim(); }
-        if (!line || line === '[DONE]') continue;
-        let j; try { j = JSON.parse(line); } catch { continue; }
-        const text = piece(j);
+        const text = textOf(buf.slice(0, nl).trim()); buf = buf.slice(nl + 1);
         if (text) yield text;
       }
     }
+    const rest = textOf(buf.trim()); // a last line without a line end
+    if (rest) yield rest;
   }
 
   // One reply for one prompt: a recording, else null in fake mode, else the provider.
@@ -309,6 +315,7 @@ async function askWithTools(prompt, opts, models, answer) {
     if (raw === null) return askStructuredOrText(prompt, opts, models, answer); // fake AI: no tool calls
     let msg;
     try { msg = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim()); } catch { msg = null; }
+    if (typeof msg !== 'object') msg = null; // plain JSON text or a number
     if (msg && 'answer' in msg) {
       const value = msg.answer;
       if (!opts.as) return typeof value === 'string' ? value : JSON.stringify(value);
