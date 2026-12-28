@@ -1,5 +1,8 @@
 // Tests for the speed features: automatic caching, preloading, server rendering, hydration, static pages.
 import http from 'node:http';
+import net from 'node:net';
+import { PgClient, PgPool, PgStore } from '../runtime/postgres.js';
+import { MyClient, MyStore } from '../runtime/mysql.js';
 import zlib from 'node:zlib';
 import { shrinkJs, shrinkCss } from '../cli/shrink.js';
 import { createObserver } from '../runtime/observe.js';
@@ -9,7 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compile, formatAll } from '../compiler/index.js';
-import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp, useNumbers } from '../runtime/core.js';
+import { createBackendR, instantiate, createBackend, createKeeper, MemoryStore, Rows, listInApp, useNumbers, Transaction, runInContext } from '../runtime/core.js';
 import { numberServices } from '../compiler/numbers.js';
 import { startServer } from '../runtime/node.js';
 import { createFrontend, makeR, h, patchChildren } from '../runtime/client.js';
@@ -1010,6 +1013,113 @@ function listTests(test, same) {
 // ---------- reading stores ----------
 function storeTests(test, same) {
   const ROWS = (saved = '', allow = '') => `model Row\n  label: text\n  tags: list of text\n  extra: any\n  n: number\n\nstore Rows holds Row${saved}\n${allow}\nservice S\n  uses Rows\n  action fill()\n    for i in [1, 2, 3, 4, 5, 6]\n      Rows.add(Row(label: "r{i}", tags: ["a"], extra: {deep: {n: i}}, n: i))\n`;
+  // A stand-in for PostgreSQL that speaks the part of its protocol the driver uses. A statement's "work" is a line of
+  // text: `echo` answers its parameter. With pooler, each request goes to the next of two connections, like PgBouncer.
+  const fakePostgres = async ({ pooler = false, answerAfter = 0 } = {}) => {
+    const seen = { parsed: [], waiting: 0, most: 0, log: [] }, sockets = new Set();
+    const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; }, i16 = (n) => { const b = Buffer.alloc(2); b.writeInt16BE(n); return b; }, z = (s) => Buffer.from(`${s}\0`);
+    const m = (type, ...parts) => { const b = Buffer.concat(parts); return Buffer.concat([Buffer.from(type), i32(b.length + 4), b]); };
+    const pool = [new Map(), new Map()]; let turn = 0;
+    const server = net.createServer((s) => {
+      sockets.add(s); s.on('error', () => {});
+      let buf = Buffer.alloc(0), started = false, own = new Map(), at = null, bad = false, bound = null, out = [];
+      const fail = (code) => { bad = true; out.push(m('E', z(`C${code}`), z(`Mfake ${code}`), Buffer.from([0]))); };
+      s.on('data', (d) => {
+        buf = Buffer.concat([buf, d]);
+        for (;;) {
+          if (!started) { if (buf.length < 4 || buf.length < buf.readInt32BE(0)) return; buf = buf.subarray(buf.readInt32BE(0)); started = true; s.write(Buffer.concat([m('R', i32(0)), m('Z', Buffer.from('I'))])); continue; }
+          if (buf.length < 5 || buf.length < buf.readInt32BE(1) + 1) return;
+          const type = String.fromCharCode(buf[0]), body = buf.subarray(5, buf.readInt32BE(1) + 1); buf = buf.subarray(buf.readInt32BE(1) + 1);
+          at ||= pooler ? pool[(turn = (turn * 48271 + 11) % 2147483647) % 2] : own;
+          const str = (i) => body.toString('utf8', i, body.indexOf(0, i));
+          if (type === 'Q') { seen.log.push(str(0)); const all = Buffer.concat([m('C', z(str(0))), m('Z', Buffer.from('T'))]); setTimeout(() => s.write(all), answerAfter); continue; }
+          if (type === 'S') { const all = Buffer.concat([...out, m('Z', Buffer.from('I'))]); out = []; at = null; bad = false; seen.waiting++; seen.most = Math.max(seen.most, seen.waiting); setTimeout(() => { seen.waiting--; if (!s.destroyed) s.write(all); }, answerAfter); continue; }
+          if (bad) continue;
+          if (type === 'P') { const name = str(0), sql = str(name.length + 1); if (/^syntax/.test(sql)) fail('42601'); else if (name && at.has(name)) fail('42P05'); else { seen.parsed.push(sql); at.set(name, sql); out.push(m('1')); } }
+          else if (type === 'C') { at.delete(str(1)); seen.log.push('closed'); out.push(m('3')); }
+          else if (type === 'B') { const name = str(1); if (!at.has(name)) { fail('26000'); continue; } let i = 1 + name.length + 1 + 2; const n = body.readInt16BE(i); i += 2; const v = []; for (let k = 0; k < n; k++) { const l = body.readInt32BE(i); i += 4; v.push(l < 0 ? null : body.toString('utf8', i, i + l)); i += Math.max(l, 0); } bound = { sql: at.get(name), v, named: !!name }; out.push(m('2')); }
+          else if (type === 'D') out.push(/^echo/.test(bound.sql) ? m('T', i16(1), z('v'), Buffer.alloc(18)) : m('n'));
+          else if (type === 'E') {
+            seen.log.push(`${bound.named ? 'named ' : ''}${bound.sql} ${bound.v}`);
+            if (/^die/.test(bound.sql)) { s.destroy(); return; }
+            if (/^refuse/.test(bound.sql)) { fail('23505'); continue; }
+            if (/^echo/.test(bound.sql)) { const b = bound.v[0] === null ? null : Buffer.from(bound.v[0]); out.push(m('D', i16(1), i32(b ? b.length : -1), ...(b ? [b] : []))); }
+            out.push(m('C', z('SELECT 1')));
+          }
+        }
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    return { seen, url: `postgres://u:p@127.0.0.1:${server.address().port}/db`, close: () => { for (const s of sockets) s.destroy(); server.close(); } };
+  };
+  test('PostgreSQL driver: statements are read once, answers find their question, errors stay with their query', async () => {
+    const db = await fakePostgres({ answerAfter: 2 }), c = new PgClient(db.url);
+    try {
+      const ask = (sql, v) => c.query(sql, [v]).then((r) => r.rows[0]?.v ?? r.rows.length, (e) => e.code), got = [];
+      for (const v of ['a', null, 'c', 'd']) got.push(await ask('echo $1', v));
+      got.push(await Promise.all([ask('echo $1', 'é1'), ask('syntax', 1), ask('refuse $1', 1), ask('echo $1', '2'), ask('refuse $1', 2), ask('echo two $1', '3'), ask('syntax', 1), ask('syntax', 1), ask('refuse $1', 3), ask('echo $1', '4')]));
+      got.push(db.seen.parsed.filter((s) => s === 'echo $1').length, db.seen.most > 3);
+      const early = new PgClient(db.url); db.seen.most = 0; // a burst while it connects, that never pauses
+      await Promise.all(Array.from({ length: 8 }, async () => { for (let i = 0; i < 5; i++) await early.query('echo $1', [i]); }));
+      got.push(db.seen.most);
+      // Work in a transaction uses no kept statements, waits its turn, and what comes after it waits for it.
+      db.seen.log.length = 0;
+      await Promise.all([ask('echo $1', 'before'), c.transaction(async (send) => { await send('echo $1', ['in']); await send('echo $1', ['side']); }).catch((e) => e.message), ask('echo $1', 'after')]);
+      got.push(db.seen.log.filter((l) => /echo/.test(l)));
+      for (let i = 0; i < 205; i++) await ask(`echo ${i} $1`, i);
+      got.push(await ask('echo 1 $1', 'again'), await ask('echo $1', 'x'), await ask('echo $1', 'y'));
+      const end = await Promise.all([ask('echo $1', 1), c.query('die').catch((e) => e.message), c.query('echo $1', ['z']).catch((e) => e.message), c.query('echo $1', ['z']).catch((e) => e.message)]);
+      got.push(end.slice(1).every((x) => /closed|ECONNRESET/.test(x)), await ask('echo $1', 'back'));
+      return same(got, ['a', 1, 'c', 'd', ['é1', '42601', '23505', '2', '23505', '3', '42601', '42601', '23505', '4'], 2, true, 8, ['named echo $1 before', 'echo $1 in', 'echo $1 side', 'named echo $1 after'], 'again', 'x', 'y', true, 'back']);
+    } finally { db.close(); }
+  });
+  test('PostgreSQL driver: a query that is sent again never lands in the transaction of another request', async () => {
+    const db = await fakePostgres(), pool = new PgPool(`${db.url}?pool=1`);
+    try {
+      for (let i = 0; i < 3; i++) await pool.query('echo $1', ['warm']);
+      pool.conns[0].sock.write(Buffer.concat([Buffer.from('C'), Buffer.from([0, 0, 0, 0]), Buffer.from('S'), Buffer.from(`${pool.conns[0].statements.get('echo $1').name}\0`)]).map((b, i, all) => (i === 4 ? all.length - 1 : b))); // the database forgets it
+      db.seen.log.length = 0;
+      const [write] = await Promise.all([pool.query('echo $1', ['write']), pool.transaction(async (send) => { await send('insert', []); })]);
+      return same([write.rows[0].v, db.seen.log.filter((l) => l !== 'closed').map((l) => l.trim())], ['write', ['echo $1 write', 'BEGIN', 'insert', 'COMMIT']]);
+    } finally { db.close(); }
+  });
+  test('PostgreSQL driver: a lost connection fails the 16 queries on their way, and the rest go over a new one', async () => {
+    const db = await fakePostgres({ answerAfter: 5 }), c = new PgClient(db.url);
+    try {
+      await c.query('echo $1', ['warm']); db.seen.most = 0;
+      const all = [c.query('echo $1', ['a']), c.query('die'), ...Array.from({ length: 40 }, (_, i) => c.query('echo $1', [i]))];
+      const got = (await Promise.all(all.map((p) => p.then((r) => r.rows[0].v, () => 'lost')))).slice(2);
+      const again = await Promise.all(Array.from({ length: 50 }, (_, i) => c.query('echo $1', [i]).then((r) => r.rows[0].v === String(i))));
+      return same([got.filter((v) => v === 'lost').length, got.slice(14).every((v, i) => v === String(i + 14)), again.every(Boolean), db.seen.most], [14, true, true, 16]);
+    } finally { db.close(); }
+  });
+  test('transactions: when the connection is lost halfway, nothing of the rest is saved over a new one (PostgreSQL, and real databases when set)', async () => {
+    const lose = async (Store, pool, first, second) => {
+      const st = Object.assign(Object.create(Store.prototype), { ready: null, db: pool }), tx = new Transaction(), out = [];
+      await runInContext({ tx }, async () => {
+        await st.q(first, []); for (const c of pool.conns) c.sock.destroy(); await new Promise((f) => setTimeout(f, 30));
+        const [part] = tx.parts.values();
+        for (const f of [() => st.q(second, []), () => part.commit(), () => part.rollback()]) out.push(await f().then(() => 'ok', (e) => (/closed during a transaction/.test(e.message) ? 'refused' : e.message)));
+        part.release();
+      });
+      return out;
+    };
+    const want = ['refused', 'refused', 'ok'], db = await fakePostgres(), pool = new PgPool(`${db.url}?pool=1`), got = [];
+    try { got.push(await lose(PgStore, pool, 'insert 1', 'insert 2'), db.seen.log.some((l) => /insert 2|COMMIT/.test(l)), (await pool.query('echo $1', ['next'])).rows[0].v); } finally { db.close(); }
+    for (const [url, Client, Store] of [[process.env.CLUUB_TEST_POSTGRES_URL, PgClient, PgStore], [process.env.CLUUB_TEST_MYSQL_URL, MyClient, MyStore]]) if (url) {
+      const real = new PgPool(`${url}${url.includes('?') ? '&' : '?'}pool=1`, Client), t = `cluub_lost_${Date.now().toString(36)}`;
+      await real.query(`CREATE TABLE ${t} (id INT)`);
+      try { got.push(await lose(Store, real, `INSERT INTO ${t} VALUES (1)`, `INSERT INTO ${t} VALUES (2)`), (await real.query(`SELECT id FROM ${t}`)).rows.length); } finally { await real.query(`DROP TABLE ${t}`); await real.close(); }
+    }
+    return same(got, [want, false, 'next', ...(process.env.CLUUB_TEST_POSTGRES_URL ? [want, 0] : []), ...(process.env.CLUUB_TEST_MYSQL_URL ? [want, 0] : [])]);
+  });
+  test('PostgreSQL driver: behind a pooler that switches connections, every query gets its own answer once', async () => {
+    const db = await fakePostgres({ pooler: true }), a = new PgClient(db.url), b = new PgClient(db.url);
+    try {
+      const out = await Promise.all(Array.from({ length: 60 }, async (_, i) => { const c = i % 2 ? a : b, sql = ['echo A $1', 'echo B $1', 'echo C $1'][i % 3]; const r = []; for (let k = 0; k < 4; k++) r.push((await c.query(sql, [`${i}.${k}`])).rows[0].v === `${i}.${k}`); return r.every(Boolean); }));
+      return same([out.every(Boolean), db.seen.log.filter((l) => /echo/.test(l)).length, a.prepare && b.prepare], [true, 240, false]);
+    } finally { db.close(); }
+  });
   test('stores: kept sort orders give exactly what sorting gives, through adds, changes, removals and undone transactions', async () => {
     class M { constructor(d) { Object.assign(this, d); } toJSON() { return { ...this }; } }
     M.def = { name: 'M' };

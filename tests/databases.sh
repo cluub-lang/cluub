@@ -32,8 +32,9 @@ case "${1:-}" in
     wait_for "$MY" mysql -h 127.0.0.1 -ucluub -p$PASS cluub -e 'select 1'
     wait_for "$MO" mongosh --quiet --port 57017 -u root -p $PASS --eval \
       'try { rs.status() } catch (e) { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:57017" }] }) } if (!db.hello().isWritablePrimary) quit(1)'
-    echo "CLUUB_TEST_POSTGRES_URL=postgres://cluub:$PASS@localhost:55432/cluub"
-    echo "CLUUB_TEST_MYSQL_URL=mysql://cluub:$PASS@localhost:53306/cluub"
+    # Not "localhost": that may try IPv6 first, where nothing listens, and a port this high can then even reach itself.
+    echo "CLUUB_TEST_POSTGRES_URL=postgres://cluub:$PASS@127.0.0.1:55432/cluub"
+    echo "CLUUB_TEST_MYSQL_URL=mysql://cluub:$PASS@127.0.0.1:53306/cluub"
     echo "CLUUB_TEST_MONGO_URL=mongodb://root:$PASS@localhost:57017/cluub?authSource=admin&replicaSet=rs0"
     ;;
   *) echo "usage: bash tests/databases.sh start|stop" >&2; exit 2 ;;

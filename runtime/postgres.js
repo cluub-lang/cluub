@@ -26,6 +26,8 @@ const cstr = (s) => Buffer.concat([Buffer.from(String(s), 'utf8'), Buffer.from([
 const int32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
 const int16 = (n) => { const b = Buffer.alloc(2); b.writeInt16BE(n); return b; };
 const msg = (type, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from(type), int32(body.length + 4), body]); };
+const encode = (params) => params.map((v) => { if (v === null || v === undefined) return int32(-1); const b = Buffer.from(String(v), 'utf8'); return Buffer.concat([int32(b.length), b]); });
+const END = Buffer.concat([msg('E', cstr(''), int32(0)), msg('S')]); // run it, and answer now
 
 export class PgError extends Error {
   constructor(fields) { super(fields.M || 'PostgreSQL error'); this.code = fields.C; this.detail = fields.D; }
@@ -44,34 +46,62 @@ export class PgClient {
     };
     this.queue = Promise.resolve();
     this.sock = null;
+    this.backlog = []; // calls not written to the connection yet, in order
+    this.prepare = true; // off when something between the app and the database doesn't keep statements
   }
 
-  // Runs fn(conn) alone on the connection. `pending` counts calls queued or running.
-  run(fn) {
+  // Runs fn alone on the connection: what was asked before is answered first, and nothing else is sent until it is done.
+  run(fn) { return this.counted(() => this.enqueue({ alone: fn })); }
+  async counted(fn) {
     this.pending = (this.pending || 0) + 1;
+    try { return await fn(); } finally { this.pending--; this.onIdle?.(); }
+  }
+  // Calls are answered in order. `pending` counts calls queued or running.
+  enqueue(call) {
+    this.backlog.push(call);
+    this.flush();
     const next = this.queue.then(async () => {
-      if (!this.sock) await this.connect();
-      try { return await fn(); } catch (e) { if (!(e instanceof PgError)) this.drop(); throw e; }
+      try {
+        if (!call.sock) { if (this.ready !== this.sock || !this.sock) await this.connect(); this.flush(); }
+        if (call.alone) return await call.alone();
+        if (this.sock !== call.sock) throw this.closed || new Error('The PostgreSQL connection closed.');
+        return await this.collect(call.statement);
+      } catch (e) { if (!(e instanceof PgError)) this.drop(); throw e; }
+      finally { if (call.sock) { if (call.sock === this.sock) this.sent--; } else if (this.backlog[0] === call) this.backlog.shift(); this.flush(); }
     });
     this.queue = next.catch(() => {});
-    return next.finally(() => { this.pending--; this.onIdle?.(); });
+    return next;
+  }
+  // Writes the queries at the front of the backlog, up to one that runs alone: the database need not wait for us to
+  // read an answer before it gets the next question. At most 16 are on their way: when a connection is lost, those
+  // fail, as nobody knows whether they were done, and the rest go over a new connection.
+  flush() {
+    while (this.sock && this.ready === this.sock && this.backlog.length && !this.backlog[0].alone && this.sent < 16) {
+      const call = this.backlog.shift();
+      call.sock = this.sock; this.sent++;
+      call.statement = this.prepared(call.sql);
+      this.write(call.sql, call.values, call.statement);
+    }
   }
 
   drop() { try { this.sock?.destroy(); } catch { /* already gone */ } this.sock = null; }
   close() { return this.queue.then(() => { if (this.sock) { this.sock.end(msg('X')); this.sock = null; } }); }
 
   // ----- reading -----
+  // The next message if it has arrived whole, or null.
+  take() {
+    if (this.buf.length < 5) return null;
+    const len = this.buf.readInt32BE(1);
+    if (this.buf.length < len + 1) return null;
+    const m = { type: String.fromCharCode(this.buf[0]), body: this.buf.subarray(5, len + 1) };
+    this.buf = this.buf.subarray(len + 1);
+    return m;
+  }
   readMessage() {
     return new Promise((resolve, reject) => {
       const tryRead = () => {
-        if (this.buf.length >= 5) {
-          const len = this.buf.readInt32BE(1);
-          if (this.buf.length >= len + 1) {
-            const m = { type: String.fromCharCode(this.buf[0]), body: this.buf.subarray(5, len + 1) };
-            this.buf = this.buf.subarray(len + 1);
-            return resolve(m);
-          }
-        }
+        const m = this.take();
+        if (m) return resolve(m);
         if (this.closed) return reject(this.closed);
         this.wake = tryRead;
       };
@@ -80,8 +110,11 @@ export class PgClient {
   }
   attach(sock) {
     this.sock = sock; this.buf = Buffer.alloc(0); this.closed = null;
-    sock.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); const w = this.wake; this.wake = null; w?.(); });
-    const fail = (e) => { this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
+    this.statements = new Map(); // SQL -> { name, cols, uses }: what this connection has prepared
+    this.sent = 0; // queries written and not answered yet
+    this.forget = []; // names of statements to drop with the next write
+    sock.on('data', (d) => { this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d; const w = this.wake; this.wake = null; w?.(); });
+    const fail = (e) => { if (this.sock && this.sock !== sock) return; this.closed = e; this.sock = null; const w = this.wake; this.wake = null; if (w) w(); };
     sock.on('error', (e) => fail(e));
     sock.on('close', () => fail(new Error('The PostgreSQL connection closed.')));
   }
@@ -116,7 +149,7 @@ export class PgClient {
     for (;;) {
       const m = await this.readMessage();
       if (m.type === 'E') { this.drop(); throw new PgError(PgClient.fields(m.body)); }
-      if (m.type === 'Z') return;
+      if (m.type === 'Z') { this.ready = sock; return; } // from now on calls may be written
       if (m.type !== 'R') continue; // ParameterStatus, BackendKeyData, notices
       const kind = m.body.readInt32BE(0);
       if (kind === 0) continue;
@@ -146,16 +179,20 @@ export class PgClient {
   }
 
   // ----- queries -----
-  // Reads until ReadyForQuery. Returns { rows: [{column: text}], count } of the last statement.
-  async collect() {
-    let cols = [], rows = [], count = 0, error = null;
+  // Reads until ReadyForQuery. Returns { rows: [{column: text}], count } of the last statement. A prepared statement
+  // describes its columns only the first time, so they are kept in it.
+  async collect(statement = null) {
+    let cols = statement?.cols || [], rows = [], count = 0, error = null;
     for (;;) {
-      const m = await this.readMessage();
+      const m = this.take() || await this.readMessage();
       if (m.type === 'T') {
         const n = m.body.readInt16BE(0); cols = []; let i = 2;
         for (let k = 0; k < n; k++) { const end = m.body.indexOf(0, i); cols.push(m.body.toString('utf8', i, end)); i = end + 1 + 18; }
+        if (statement) statement.cols = cols;
         rows = [];
-      } else if (m.type === 'D') {
+      } else if (m.type === '1') { if (statement) statement.parsed = true; }
+      else if (m.type === 'n') { if (statement) statement.cols = []; }
+      else if (m.type === 'D') {
         const n = m.body.readInt16BE(0); let i = 2; const row = {};
         for (let k = 0; k < n; k++) { const len = m.body.readInt32BE(i); i += 4; row[cols[k]] = len < 0 ? null : m.body.toString('utf8', i, i + len); if (len > 0) i += len; }
         rows.push(row);
@@ -165,20 +202,48 @@ export class PgClient {
     }
   }
   // A statement with $1, $2 ... parameters (sent separately, so values can never change the SQL).
-  query(sql, params = []) {
-    return this.run(() => this.send(sql, params));
+  // It counts as pending until it is really done, so no transaction takes the connection between two tries.
+  query(sql, params = []) { return this.counted(() => this.ask(sql, params)); }
+  async ask(sql, params) {
+    const call = { sql, values: encode(params) };
+    try { return await this.enqueue(call); }
+    catch (e) {
+      const { statement } = call;
+      if (statement && !statement.parsed) this.statements.delete(sql); // its SQL was refused: there is nothing to use again
+      // The statement didn't run: a pooler (PgBouncer) gave this call another connection to the database, which doesn't
+      // know the statement or has it already (26000, 42P05), or the table has changed (0A000). Once more, without it.
+      if (!statement || !['26000', '42P05', '0A000'].includes(e?.code)) throw e;
+      if (e.code === '0A000' && this.statements.delete(sql)) this.forget.push(statement.name);
+      if (e.code === '42P05' || (e.code === '26000' && statement.parsed)) this.prepare = false;
+      return this.enqueue({ alone: () => this.send(sql, params) });
+    }
   }
-  send(sql, params = []) {
-    const vals = params.map((v) => (v === null || v === undefined ? int32(-1) : (() => { const b = Buffer.from(String(v), 'utf8'); return Buffer.concat([int32(b.length), b]); })()));
-    this.sock.write(Buffer.concat([
-      msg('P', cstr(''), cstr(sql), int16(0)),
-      msg('B', cstr(''), cstr(''), int16(0), int16(params.length), ...vals, int16(0)),
-      msg('D', Buffer.from('P'), cstr('')),
-      msg('E', cstr(''), int32(0)),
-      msg('S'),
-    ]));
-    return this.collect();
+  // From its second use on, a statement is prepared: the database reads its SQL once per connection. Its name is made
+  // from the SQL, so behind a pooler a name can never stand for another statement. Not in transactions, where a
+  // refused name would undo the work so far.
+  prepared(sql) {
+    if (!this.prepare || this.held) return null; // held: a transaction has it
+    let s = this.statements.get(sql);
+    if (!s) {
+      if (this.statements.size >= 200) { const [old, { name }] = this.statements.entries().next().value; this.statements.delete(old); if (name) this.forget.push(name); }
+      this.statements.set(sql, (s = { name: null, cols: null, parsed: false, uses: 0 }));
+    }
+    if (++s.uses < 2) return null;
+    return s;
   }
+  write(sql, values, statement = null) {
+    const parts = [];
+    for (const name of this.forget.splice(0)) parts.push(msg('C', Buffer.from('S'), cstr(name)));
+    const first = statement && !statement.name;
+    if (first) statement.name = `cluub_${crypto.createHash('sha256').update(sql).digest('hex').slice(0, 40)}`;
+    const name = cstr(statement ? statement.name : '');
+    if (!statement || first) parts.push(msg('P', name, cstr(sql), int16(0)));
+    parts.push(msg('B', cstr(''), name, int16(0), int16(values.length), ...values, int16(0)));
+    if (!statement?.cols) parts.push(msg('D', Buffer.from('P'), cstr('')));
+    parts.push(END);
+    this.sock.write(Buffer.concat(parts));
+  }
+  send(sql, params = []) { this.write(sql, encode(params)); return this.collect(); }
   // Several statements in one transaction; rolls back if any fails.
   transaction(fn) {
     return this.run(async () => {
@@ -343,9 +408,11 @@ export class PgStore extends MemoryStore {
     const part = await tx.part(`pg:${this.db.url}`, async () => {
       const c = await this.db.acquire();
       try { await c.query('BEGIN'); } catch (e) { this.db.release(c); throw e; }
-      return { c, commit: () => c.query('COMMIT'), rollback: () => c.query('ROLLBACK'), release: () => this.db.release(c) };
+      // A new connection would know nothing of this transaction: once it is lost, all of it has failed.
+      const sock = c.sock, query = async (...a) => { if (!c.sock || c.sock !== sock) throw new Error('The PostgreSQL connection closed during a transaction.'); return c.query(...a); };
+      return { query, commit: () => query('COMMIT'), rollback: async () => { if (c.sock && c.sock === sock) await c.query('ROLLBACK'); }, release: () => this.db.release(c) };
     });
-    return part.c.query(sql, params);
+    return part.query(sql, params);
   }
   row(r) {
     try { return new this.M(JSON.parse(r.data)); }

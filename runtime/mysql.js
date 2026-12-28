@@ -389,9 +389,11 @@ export class MyStore extends MemoryStore {
     const part = await tx.part(`mysql:${this.db.url}`, async () => {
       const c = await this.db.acquire();
       try { await c.query('START TRANSACTION'); } catch (e) { this.db.release(c); throw e; }
-      return { c, commit: () => c.query('COMMIT'), rollback: () => c.query('ROLLBACK'), release: () => this.db.release(c) };
+      // A new connection would know nothing of this transaction: once it is lost, all of it has failed.
+      const sock = c.sock, query = async (...a) => { if (!c.sock || c.sock !== sock) throw new Error('The MySQL connection closed during a transaction.'); return c.query(...a); };
+      return { query, commit: () => query('COMMIT'), rollback: async () => { if (c.sock && c.sock === sock) await c.query('ROLLBACK'); }, release: () => this.db.release(c) };
     });
-    return part.c.query(sql, params);
+    return part.query(sql, params);
   }
   row(r) {
     try { return new this.M(typeof r.data === 'string' ? JSON.parse(r.data) : r.data); }

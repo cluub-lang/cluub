@@ -4,6 +4,14 @@ All notable changes to Cluub are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- PostgreSQL stores [answer more queries](/guide/performance#postgresql): SQL is prepared once per connection, and queries no longer wait for each other's answers. With 64 at once, finding a row by id is 4.7 times as fast and changing one 3.5 times; one at a time, both are about 10% faster.
+
+### Fixed
+
+- PostgreSQL and MySQL: when the connection is lost in the middle of a transaction, the whole transaction fails. Before, the rest of it could be saved over a new connection.
+
 ## [0.1.0-beta.13] - 2026-12-28
 
 A release about speed: pages load faster, the server does less work per request, and calculations run faster. Your code stays as it is; run `cluub build` again to get all of it.
