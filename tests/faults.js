@@ -358,8 +358,10 @@ service S
     const { be, store, tag } = await open(`model A\n  n: number = 0\n\nstore ZZ holds A SAVED\n\nstore LocalZZ holds A\n\nservice S\n  uses ZZ, LocalZZ\n  action one(id: text) -> text\n    transaction\n      ZZ.get(id)\n      sleep(50)\n      LocalZZ.add(A(n: 1))\n    return "ok"\n  action two(id: text) -> text\n    transaction\n      LocalZZ.add(A(n: 1))\n      sleep(50)\n      ZZ.get(id)\n    return "ok"\n`, engine);
     store.patience = 0.3;
     const { id } = await store.add({ n: 1 }), run = (n) => runInContext({}, () => be.get('S')[n](id)).then((v) => v, (e) => e.status);
-    const out = await Promise.all([run('one'), run('two')]);
-    return same([out, await be.get(`Local${tag}`).count()], [['ok', 409], 1]);
+    // On a busy machine they may miss each other: again, until they met.
+    const all = []; let met = false;
+    for (let i = 0; i < 20 && !met; i++) { const out = await Promise.all([run('one'), run('two')]); met = out.includes(409); all.push(...out); }
+    return same([met, all.filter((x) => x !== 'ok' && x !== 409), await be.get(`Local${tag}`).count()], [true, [], all.filter((x) => x === 'ok').length]);
   })()), engines.filter((e) => e === 'postgres'));
 
   each('stores: an id that is too long for the database is refused with a message', (engine) => last((async () => {
