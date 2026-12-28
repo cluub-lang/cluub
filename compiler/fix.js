@@ -122,7 +122,7 @@ function candidates(res, files) {
         apply: (fs) => {
           const text = fs[d.file];
           const start = offsetOf(text, d.line, 1);
-          const line = lineText(text, d.line);
+          const line = d.line === 1 ? lineText(text, 1).replace(/^\uFEFF/, '') : lineText(text, d.line); // offsetOf skips the mark too
           const hits = [...line.matchAll(new RegExp(`(?<![A-Za-z0-9_])${bad}(?![A-Za-z0-9_])`, 'g'))].map((m) => m.index);
           const col = (d.col || 1) - 1;
           const at = hits.includes(col) ? col : hits.find((h) => h >= col) ?? (hits.length === 1 ? hits[0] : null);

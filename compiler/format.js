@@ -4,7 +4,7 @@
 // (the lexer drops them), and the result is lexed again and compared token by token, so
 // formatting can never change meaning. A file that does not lex or parse is never formatted.
 import { lex } from './lexer.js';
-import { parse, DECL_KEYWORDS } from './parser.js';
+import { parse, DECL_KEYWORDS, PROP_KEYS } from './parser.js';
 import { CluubError } from './diagnostics.js';
 
 const OPEN = ['(', '[', '{'];
@@ -133,7 +133,9 @@ function renderCode(row) {
   let prev = null;
   for (const [i, tok] of row.toks.entries()) {
     // `text max - 1` subtracts from a state called max, `max -1` is the property max: only the spaces tell them apart.
-    const word = prev?.type === 'name' && UNARY_AFTER.has(prev.text) && !(['min', 'max'].includes(prev.text) && !(tok.space && !row.toks[i + 1]?.space));
+    // The same goes for every property word right after the element: `text label -1`, `text to - 1`.
+    const byspace = ['min', 'max'].includes(prev?.text) || (i === 2 && PROP_KEYS.includes(prev?.text));
+    const word = prev?.type === 'name' && (byspace ? !!tok.space && !row.toks[i + 1]?.space : UNARY_AFTER.has(prev.text));
     if (tok.type === 'op' && tok.text === '-' && (!closesValue(prev) || word)) tok.unary = true;
     if (prev?.type === 'op' && prev.text === '.') tok.member = true;
     out += spaceBefore(prev, tok) + tok.text;

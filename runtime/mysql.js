@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, ODD_CASE, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, blankFields, changedFields, ODD_CASE, sqlWhere, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { PgPool, connectLimit, inTime, open, conflict, unstorable } from './postgres.js';
 import { msg as messages } from './messages.js';
 
@@ -320,6 +320,7 @@ export class MyStore extends MemoryStore {
     if (from !== target) await this.upgrade(upgrades, from, target);
     await this.makeIndexes();
     await this.fillMissing();
+    for (const f of blankFields(this.M)) await this.db.query(`UPDATE ${this.t} SET data = JSON_SET(data, '$.${f}', CAST('null' AS JSON)) WHERE JSON_UNQUOTE(JSON_EXTRACT(data, '$.${f}')) = ''`);
   }
   // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
   async fillMissing() {

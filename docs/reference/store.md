@@ -212,6 +212,7 @@ service Bank
 * **The same item at the same moment.** An item a block reads by id (`get`, `find`) stays as it is until the block ends, so checking a balance and then changing it is safe: a second block that wants the item waits (PostgreSQL, MySQL), or fails with **409** `Another change to the same Order data happened at the same moment. Try again.` (MongoDB). Two blocks that wait for each other's items: one of them gets that 409. Items read with `where`, `list` and `all` are not held.
 * **Caught errors.** When the database itself refuses a store call inside the block (PostgreSQL: any error; MySQL: two blocks that wait for each other), nothing in the block can be saved any more, also when a `try` caught the error: the block fails at its end.
 * **Several databases.** A block that changes stores in two databases (say SQLite and PostgreSQL) undoes both on failure, but the two commits at the end happen one after the other, not as one step.
+* **Waiting has an end.** A block that waits for an item another block holds gets **409** ("Another change to the same data happened at the same moment. Try again.") after 10 seconds in PostgreSQL and 50 seconds in MySQL.
 * `transaction` works only in services and tests (**E201** elsewhere).
 
 ## Queries and indexes

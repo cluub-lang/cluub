@@ -340,8 +340,8 @@ class Gen {
       case 'For': return `${pad}for (let ${id(s.var)} of __list(${E(s.iter)})) {\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
       // A changed program (`cluub test --mutate`) may loop forever: there, a loop ends after a while.
       case 'While': if (this.limitLoops) return `${pad}{ let $n = 0; const $t = Date.now(); while (${E(s.cond)}) { if (++$n > 1e6 || Date.now() - $t > 1e4) throw new Error('This loop does not end.');\n${this.block(s.body, cx, ind + 1)}${pad}} }\n`;
-        return `${pad}while (${E(s.cond)}) {${['page', 'component'].includes(cx.mode) ? ' $.turn();' : ''}\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
-      case 'Try': return `${pad}try {\n${this.block(s.body, cx, ind + 1)}${pad}} catch ($e) {\n${pad}  if ($e?.name === 'TestFailure') throw $e;\n${pad}  let ${id(s.errName)} = R.toError($e);\n${this.block(s.handler, cx, ind + 1)}${pad}}\n`;
+        return `${pad}while (${E(s.cond)}) {${['page', 'component'].includes(cx.mode) ? ` $.turn(${endless(s) ? 'true' : ''});` : ''}\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
+      case 'Try': return `${pad}try {\n${this.block(s.body, cx, ind + 1)}${pad}} catch ($e) {\n${pad}  if ($e?.name === 'TestFailure' || $e?.leaving) throw $e;\n${pad}  let ${id(s.errName)} = R.toError($e);\n${this.block(s.handler, cx, ind + 1)}${pad}}\n`;
       case 'Log': return `${pad}R.log(${E(s.value)});\n`;
       case 'ExprStmt': return `${pad}${E(s.expr)};\n`;
       case 'Expect': {
@@ -359,7 +359,7 @@ class Gen {
       case 'FakeClient': return `${pad}T.fake(${S(s.client)}, ${S(s.route)}, ${S(s.mode)}, async () => (${E(s.value)}));\n`;
       case 'UploadInto': return `${pad}await T.upload(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'TypeInto': return `${pad}await T.type(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
-      case 'GoTo': return cx.mode === 'test' ? `${pad}await T.go(${E(s.path)});\n` : `${pad}$.go(${E(s.path)});\n`;
+      case 'GoTo': return cx.mode === 'test' ? `${pad}await T.go(${E(s.path)});\n` : `${pad}$.go(${E(s.path)}${cx.run ? ', $r' : ''});\n`;
     }
     throw new Error(`codegen: unknown statement ${s.kind}`);
   }
@@ -517,7 +517,7 @@ class Gen {
       // One by one, as in a page: a state may start from an earlier one.
       const first = d.states.length > 1 ? `{ const s = {}; ${d.states.map((st) => `s.${st.name} = ${this.expr(st.init, acx)};`).join(' ')} return s; }` : `({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join('')}})`;
       out += `  const s = $.local(k, () => ${first});\n  const a = {};\n`;
-      for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  }`)};\n`;
+      for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.steps(ac.body, acx, 2)}  }`)};\n`;
     }
     return `${out}  return ${this.view(d.view || [], cx, 2)};\n};\n`;
   }
@@ -544,9 +544,9 @@ class Gen {
     const meta = `name:${S(d.name)}, path:${S(d.pathText)}, params:${S(pathParams(d.pathText))}, layout:${d.layout ? S(d.layout.name) : 'null'}, guard:${guard}, parent:${d.parent ? S(d.parent.name) : 'null'}${isStill(d, this.decls) ? ', still:true' : ''}`;
     let out = `pages.push({${meta},\n create($) {\n`;
     out += `  const api = $.api, params = $.params, C = $.C, __m = $.memo();\n  const s = $.state({});\n${d.states.map((st) => `  s.${st.name} = ${this.expr(st.init, cx)};\n`).join('')}  const a = {};\n`;
-    for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.block(ac.body, cx, 2)}  }`)};\n`;
-    const changed = (d.onChange || []).map((w) => `${S(w.channel)}: ${this.changing(w.body, `async () => {\n${this.block(w.body, cx, 4)}    }`)}`).join(', ');
-    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: ${this.changing(d.onLoad, `async () => {\n${this.block(d.onLoad || [], cx, 3)}    }`)},\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
+    for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((p) => id(p.name) + (p.default ? ` = ${this.expr(p.default, cx)}` : '')).join(', ')}) => {\n${this.steps(ac.body, cx, 2)}  }`)};\n`;
+    const changed = (d.onChange || []).map((w) => `${S(w.channel)}: ${this.changing(w.body, `async () => {\n${this.steps(w.body, cx, 4)}    }`)}`).join(', ');
+    out += `  return { s, a,\n    title: () => ${d.title ? this.expr(d.title, vcx) : S(d.name)},\n    load: ${this.changing(d.onLoad, `async () => {\n${this.steps(d.onLoad || [], cx, 3)}    }`)},\n    changed: {${changed}},\n    view: (slot = []) => ${this.view(d.view || [], vcx, 3)} };\n }});\n`;
     // Code splitting (cluub build): the page's code goes to its own file; the main bundle keeps only
     // what the router needs and loads the rest on the first visit.
     if (this.split) {
@@ -557,6 +557,9 @@ class Gen {
   }
 
   // Code that may change a list or an object in place. Lists drawn before are drawn again while it runs and after.
+  // The steps of page code that starts by itself or from an event. With a `go to` in them they keep their run: after the
+  // visitor left the page, only the one that went somewhere itself may go on to another page.
+  steps(body, cx, ind) { return has('GoTo', body) ? `${'  '.repeat(ind)}const $r = $.run;\n${this.block(body, { ...cx, run: true }, ind)}` : this.block(body, cx, ind); }
   changing(body, code) { return this.effects.changesInPlace(body) ? `$.changing(${code})` : code; }
 
   // ---------- views ----------
@@ -659,7 +662,7 @@ class Gen {
     const cls = prop('class'); if (cls) classes.push(this.expr(cls.value, cx));
     const events = n.props.filter((p) => p.name === 'on').map((p) => [p.event, this.handler(p.value, cx)]);
     for (const c of n.children.filter((c) => c.kind === 'On')) {
-      events.push([c.event, c.body ? `$.on(${this.changing(c.body, `async () => {\n${this.block(c.body, { ...cx, safe: false }, ind + 2)}${'  '.repeat(ind + 1)}}`)})` : this.handler(c.handler, cx)]);
+      events.push([c.event, c.body ? `$.on(${this.changing(c.body, `async () => {\n${this.steps(c.body, { ...cx, safe: false }, ind + 2)}${'  '.repeat(ind + 1)}}`)})` : this.handler(c.handler, cx)]);
     }
     for (const k of ['placeholder', 'alt', 'type']) { const p = prop(k); if (p) P[k] = this.expr(p.value, cx); }
     const lbl = prop('label');
@@ -777,6 +780,10 @@ export function themesCss(decls) {
     return `:root[data-theme="${d.name}"] {\n${lines.join('\n')}\n}\n`;
   }).join('');
 }
+
+// Whether some of these steps, or the steps inside them, are of this kind.
+const has = (kind, steps) => (steps || []).some((s) => s.kind === kind || has(kind, s.then) || has(kind, s.else) || has(kind, s.body) || has(kind, s.handler));
+const endless = (loop) => loop.cond.kind === 'Bool' && loop.cond.value && !has('Return', loop.body);
 
 export function generate(decls, app, opts = {}) {
   const g = new Gen(decls); g.limitLoops = !!opts.limitLoops;

@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, sqlWhere, ODD_CASE, sqlList, listInApp, fieldKind, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, blankFields, changedFields, sqlWhere, ODD_CASE, sqlList, listInApp, fieldKind, requestContext } from './core.js';
 import { msg as messages } from './messages.js';
 
 // ---------- SCRAM-SHA-256 (RFC 5802 / 7677) ----------
@@ -60,7 +60,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // Errors of a database that aren't the program's fault, in the app's words.
 export const conflict = () => new Fail('Another change to the same data happened at the same moment. Try again.', 409);
 export const unstorable = (db) => new Fail(`A text holds a character that ${db} can't store.`, 400);
-const known = (e) => (['40P01', '40001'].includes(e?.code) ? conflict()
+const known = (e) => (['40P01', '40001', '55P03'].includes(e?.code) ? conflict()
+  : e?.code === '54000' && /index row/.test(e.message) ? new Fail('An id or a text in an index is too long for PostgreSQL.', 400)
   : ['22021', '22P05'].includes(e?.code) || (e?.code === '22P02' && /json|unicode/i.test(e.message)) ? unstorable('PostgreSQL') : e);
 // What later calls and the end of a `transaction` block get when a database gave the transaction up after an error
 // (which the program may have caught).
@@ -355,7 +356,7 @@ export class PgPool {
       await new Promise((r) => this.waiting.push(r));
     }
   }
-  release(c) { c.held = false; this.wake(); }
+  release(c) { c.held = false; if (!this.conns.includes(c)) c.close().catch(() => {}); this.wake(); }
   // Runs fn while no other server process sets up its stores in this database: tables, indexes, upgrades and seeds are
   // made once, however many start together. The stores of this process share the turn. first: runs once per turn.
   async alone(fn, first = null) {
@@ -371,7 +372,12 @@ export class PgPool {
   }
   // For upgrades at startup: BEGIN ... COMMIT on one connection.
   async transaction(fn) { const c = await this.acquire(); try { return await c.transaction(fn); } finally { this.release(c); } }
-  close() { return Promise.all(this.conns.map((c) => c.close().catch(() => {}))); }
+  // A connection that a transaction is using closes when that is done: cut off, all of it would be undone.
+  close() {
+    const old = this.conns; this.conns = []; // who still asks gets a new one
+    for (const w of this.waiting.splice(0)) w();
+    return Promise.all(old.filter((c) => !c.held).map((c) => c.close().catch(() => {})));
+  }
 }
 
 // ---------- the store ----------
@@ -408,6 +414,7 @@ export class PgStore extends MemoryStore {
     if (from !== target) await this.upgrade(upgrades, from, target);
     await this.makeIndexes(); // after the upgrade, which may be what makes the rows fit them
     await this.fillMissing();
+    for (const f of blankFields(this.M)) await this.db.query(`UPDATE ${this.t} SET data = jsonb_set(data, '{${f}}', 'null') WHERE data->>'${f}' = ''`);
   }
   // Rows saved before a field was added get its default (or empty value) written in, as the app reads them.
   async fillMissing() {
@@ -480,7 +487,9 @@ export class PgStore extends MemoryStore {
     if (!tx) return this.db.query(sql, params).catch((e) => { throw known(e); });
     const part = await tx.part(`pg:${this.db.url}`, async () => {
       const c = await this.db.acquire();
-      try { await c.query('BEGIN'); } catch (e) { this.db.release(c); throw e; }
+      // Two blocks can wait for each other in two stores, say this one and a file: no database sees that, so a wait ends.
+      try { await Promise.all([c.query('BEGIN'), c.query(`SET LOCAL lock_timeout = '${this.patience ?? 10}s'`)]); }
+      catch (e) { await c.query('ROLLBACK').catch(() => {}); this.db.release(c); throw e; }
       // A new connection would know nothing of this transaction: once it is lost, all of it has failed.
       const sock = c.sock;
       let failed = null; // after any error PostgreSQL undoes the transaction, and says so only in the answer to COMMIT

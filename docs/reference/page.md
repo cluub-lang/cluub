@@ -310,7 +310,7 @@ page OrderDetail at "/orders/{id}"
 ## Edge cases & limits
 
 * **Starting values can only use earlier states.** `state b = a + 1` works when `a` is declared above `b`. If `a` is declared below (or is `b` itself), it is [E105](/reference/errors#e105): `The state "a" is not set yet here.`
-* **Leaving a page ends its work.** An action still waiting for an api call or `sleep` when the visitor leaves can't take them to another page or show its error on the next one, and a loop (`while yes` with a `sleep`) stops. An action that used `go to` itself carries on.
+* **Leaving a page ends its work.** An action still waiting for an api call or `sleep` when the visitor leaves can't take them to another page or show its error on the next one. An endless loop (`while yes` without a `return` in it) stops. Everything else is finished, so nothing the visitor saved is lost, and an action that used `go to` itself can go on to another page.
 * **Changing a field of a state value** (`user.name = "Ada"`) does not schedule a redraw by itself; the view still updates after the current action or event finishes.
 * **Path parameters are always text.** Convert with `number(id)` if needed. They cannot be typed in the page path.
 * **Query strings are not matched.** `?tab=x` doesn't choose between pages; read it with [`query`](#query-strings) in the page.

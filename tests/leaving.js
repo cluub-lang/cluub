@@ -64,6 +64,31 @@ export function leavingTests(test, same) {
     await wait(5); own.root.all('button')[0].onclick({}); await wait(80); got.push(own.nav.at(-1));
     return same(got, ['/other', 'other Name', null, true, 0, '/other?tab=saved']);
   });
+  test('pages: leaving a page never drops the rest of an action, and only the action that went on goes on', async () => {
+    const calls = [], request = async (m, u, b) => { if (b?.name) calls.push(b.name); await wait(10); return { status: 200, body: [] }; };
+    const page = (code, extra = '') => boot(`${API}page Third at "/third"\n  view\n    text "third"\n\n${extra}page P at "/"\n  uses A\n${code}  view\n    button "Save", on click save\n    button "Away", on click away\n`, { request });
+    const away = '  action away()\n    go to "/other"\n', click = (x, i) => x.root.all('button')[i].onclick({}), got = [];
+    // A loop that ends by itself, after the visitor left and after the action's own `go to`.
+    const loop = '    let i = 0\n    while i < 2\n      i = i + 1\n      A.save("n{i}")\n    A.save("last")\n';
+    for (const first of ['    A.save("first")\n', '    go to "/other"\n']) {
+      const x = page(`  action save()\n${first}${loop}${away}`); await wait(); click(x, 0); await wait(2); if (/first/.test(first)) click(x, 1);
+      await wait(90); got.push(calls.splice(0).join());
+    }
+    // An endless loop ends without a `catch` hearing of it.
+    const poll = page(`  state x = []\n  when loaded\n    try\n      while yes\n        x = A.rows()\n        sleep(2)\n    catch e\n      A.save("caught {e.message}")\n  action save()\n    log "x"\n${away}`);
+    await wait(30); click(poll, 1); await wait(50); got.push(calls.splice(0).join());
+    // Two actions at the same moment: the slow one doesn't take the visitor away from where the other went.
+    const two = page(`  action save()\n    A.save("x")\n    go to "/third"\n${away}`); await wait(); click(two, 0); await wait(2); click(two, 1); await wait(40); got.push(two.nav.at(-1));
+    return same(got, ['first,n1,n2,last', 'n1,n2,last', '', '/other']);
+  });
+  test('pages: an outer page that is being left takes the visitor nowhere, and one they come back to works', async () => {
+    const src = `page O at "/o"\n  uses A\n  action save()\n    A.rows()\n    go to "/third"\n  view\n    button "Save", on click save\n    slot\n\npage I at "/o/a" inside O\n  view\n    text "ia"\n\npage G at "/g" for signed in else go to "/o/a"\n  view\n    text "g"\n\npage Third at "/third"\n  view\n    text "third"\n`;
+    const request = async (m, u) => { await wait(/rows/.test(u) ? 20 : 60); return { status: 200, body: /rows/.test(u) ? [] : { user: null } }; };
+    const x = boot(API + src, { request, start: '/o/a' }), save = () => x.root.all('button')[0].onclick({});
+    await wait(); save(); await wait(2); x.app.go('/g'); await wait(40); const during = x.nav.at(-1); await wait(60); const back = x.nav.at(-1);
+    save(); await wait(50);
+    return same([during, back, x.nav.at(-1)], ['/g', '/o/a', '/third']);
+  });
   test('pages: addresses with `#` and a second `?`', () => {
     const at = (to) => { const { app, text } = boot(API + 'page P at "/"\n  view\n    text "home"\n'); app.go(to); return text().trim(); };
     return same(['/other#top', '/other?tab=a#top', '/other?next=/list?page=2&tab=x'].map(at), ['other Name', 'other a Name', 'other /list?page=2 x Name']);
@@ -121,8 +146,10 @@ export function leavingTests(test, same) {
     } finally { child.kill('SIGKILL'); await wait(50); fs.rmSync(dir, { recursive: true, force: true }); }
   });
   test('cluub build --docker: a volume for every folder the app writes to', () => {
-    const f = dockerFiles({ storage: ['data/db', 'storage'] });
-    return same([/mkdir -p data\/db storage && chown node:node data\/db storage/.test(f.Dockerfile), /VOLUME \["\/app\/data\/db", "\/app\/storage"\]/.test(f.Dockerfile), f['docker-compose.yml'].includes('      - data-db:/app/data/db\n      - storage:/app/storage\n'), /\nvolumes:\n  data-db:\n  storage:\n/.test(f['docker-compose.yml']), /\ndata\/db\nbackups\n/.test(f['.dockerignore'])], [true, true, true, true, true]);
+    const f = dockerFiles({ storage: ['data', 'storage', 'db', 'files-db'], files: ['data/items.json', 'storage/a.db'], database: 'postgres' }), compose = f['docker-compose.yml'];
+    // The folder data/ holds the stores' own .clb files too: only the saved file stays out of the image.
+    return same([/VOLUME \["\/app\/data", "\/app\/storage", "\/app\/db", "\/app\/files-db"\]/.test(f.Dockerfile), compose.split('\nvolumes:\n')[1].trim().split(/\n */), compose.includes('      - files-db:/app/db\n      - files-db-2:/app/files-db\n'), f['.dockerignore'].split('\n').filter((l) => /data|storage/.test(l))],
+      [true, ['data:', 'storage:', 'files-db:', 'files-db-2:', 'db:'], true, ['storage', 'data/items.json', 'data/items.json-*']]);
   });
   test('cluub lsp: renaming a state leaves parameters, named values, keys and words of the language alone', async () => {
     const src = 'page P at "/"\n  uses A\n  state label = "x"\n  action place(n: text)\n    A.save(label: label)\n    let o = {label: label}\n    log o\n  view\n    input label, label label\n    text "{label}"\n    button "Go", on click place(label)\n';

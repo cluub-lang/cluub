@@ -421,7 +421,7 @@ async function dockerCmd(root, r) {
   for (const s of files) if (path.posix.dirname(s.file) === '.') console.log(yellow(`! Store ${s.name} is saved in ${s.file}, outside a folder, so the container can't keep it. Save it in "storage/${s.file}".`));
   // The first database the stores use gets a service in the Compose file.
   const database = ['postgres', 'mysql', 'mongo'].find((e) => r.decls.some((d) => d.kind === 'Store' && d.engine === e)) || null;
-  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, database });
+  const { written, kept } = writeDockerFiles(root, { name: r.app?.name || path.basename(root), port, storage, files: files.map((s) => s.file), database });
   const label = { postgres: 'PostgreSQL', mysql: 'MySQL', mongo: 'MongoDB' }[database];
   if (written.length) console.log(`${green('✓')} Wrote ${written.join(', ')} ${dim(`(port ${port}${storage.length ? `, ${storage.join(' and ')} volume${storage.length > 1 ? 's' : ''}` : ''}${label ? `, ${label} service` : ''})`)}. Run ${cyan('docker compose up -d --build')}.`);
   if (kept.length) console.log(yellow(`! Kept your own ${kept.join(', ')} (no Cluub mark). Delete ${kept.length === 1 ? 'it' : 'them'} to regenerate.`));

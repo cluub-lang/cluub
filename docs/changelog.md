@@ -15,7 +15,7 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 
 ### Changed
 
-- In a `transaction` with PostgreSQL or MySQL, an item read by id stays as it is until the block ends, so other blocks that want it wait. See [Transactions](/reference/store#transactions).
+- In a `transaction` with PostgreSQL or MySQL, an item read by id stays as it is until the block ends, so other blocks that want it wait, in PostgreSQL for at most 10 seconds (then **409**). See [Transactions](/reference/store#transactions).
 - Automatic ids no longer count ids of more than 15 digits, so a request that brings its own huge id can't stop later `add`s.
 - MySQL: indexes on text fields are built again at the next start, under a new name.
 - These are compile errors now; before, they broke the built program or were ignored without a word: two parameters with the same name (E115), a field, action or route called `constructor` (E103), an unknown name, `env` or a call that waits in the rules of a field or in `allow ... when` (E105, E141), an unknown name in the default of a client route's parameter (E105), and `{expressions}` in the names of an object's values (E010).
@@ -48,10 +48,12 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 - `send email` over SMTP no longer waits forever, holding up background jobs, when the mail server hangs up or stops answering. A sender name with a comma (`"Shop, Inc." <...>`) keeps its quotes.
 - `--workers`: when all workers stop at the same moment, they are started again. Before, the app ended.
 - `stream ai`: an error the provider reports part-way through is a failed reply, so `then` doesn't save half an answer. Before, that worked only with Claude. `ask ai ... with tools` asks again when the AI answers with plain text.
-- Requests that offer to switch to HTTP/2 (`curl --http2`, some proxies) are answered. Before, the connection was closed.
+- Requests that offer to switch to HTTP/2 (`curl --http2`, some proxies) are answered; one that also sends a body needs Node 24.9 or newer, and gets 400 on older ones. Before, the connection was closed.
 - Browser files that caches may keep for everyone no longer carry a visitor's security cookie, the last traces are sent before the server stops, and an address with a broken `%` code answers 400 in a batch too.
 - PostgreSQL, MySQL and MongoDB: a server that accepts the connection but never answers no longer makes requests wait forever; they fail after 10 seconds ([`connect_timeout`](/reference/store#postgresql-stores) changes it). A MongoDB host like that no longer keeps the other hosts of a replica set from being tried.
-- A page the visitor has left no longer sends them somewhere, shows its errors on the next page, or keeps asking the server from a `while` loop.
+- PostgreSQL and MySQL: a server that stops or restarts (`cluub dev`) lets a transaction that is under way finish instead of cutting its connection.
+- Items saved without an `email`, `url` or `date` are found by `is nothing` in SQLite, PostgreSQL, MySQL and MongoDB. Older items are corrected when the app starts.
+- A page the visitor has left no longer sends them somewhere, shows its errors on the next page, or keeps asking the server from an endless loop (`while yes`). What it was saving is still saved.
 - Bound inputs and selects show every digit of a number; they were rounded to two decimals while typing.
 - A link that starts with `#` (`#top`) stays on the page and keeps what was typed. Addresses with `#` or a second `?` open the right page.
 - A `link` with `on click` runs it, and a link to `nothing` no longer crashes.

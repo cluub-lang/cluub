@@ -69,6 +69,18 @@ export async function runEdges(ok, bad) {
     const out = format(src);
     return out === src.replace('max-1', 'max - 1') && format(out) === out || out;
   });
+  await check('the formatter keeps what a property word after an element means', () => {
+    const wrong = [];
+    for (const w of ['to', 'label', 'search', 'type', 'min']) for (const minus of [' - 1', ' -1', '-1']) {
+      const src = `page P at "/"\n  state ${w} = 5\n  view\n    text ${w}${minus}\n`, js = (s) => compile({ 'main.clb': s }).client;
+      if (js(src) !== js(format(src))) wrong.push(w + minus);
+    }
+    return wrong.length === 0 || wrong.join(', ');
+  });
+  await check('cluub fix corrects the first line of a file with a byte order mark', () => {
+    const out = fix({ 'main.clb': '\uFEFFstore Notes holds Nte\n\nmodel Note\n  title: text\n' }).files['main.clb'];
+    return out?.startsWith('\uFEFFstore Notes holds Note\n') || out || 'not fixed';
+  });
   await check('renaming finds names in texts inside texts', () => {
     const src = 'service S\n  action sum(rows: list of any) -> text\n    return """{rows.map(r => "{r.total}")} {rows.count}"""\n';
     return rename({ a: src }, 'total', 'amount')?.files.a === src.replace('r.total', 'r.amount');

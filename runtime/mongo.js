@@ -4,7 +4,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
-import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, changedFields, ODD_CASE, fieldKind, listCount, listInApp, requestContext } from './core.js';
+import { MemoryStore, Model, NotFound, Fail, latestVersion, upgradeRows, missingValues, blankFields, changedFields, ODD_CASE, fieldKind, listCount, listInApp, requestContext } from './core.js';
 import { PgPool, scramProof, connectLimit, inTime, open } from './postgres.js';
 import { msg as messages } from './messages.js';
 
@@ -354,6 +354,7 @@ export class MongoStore extends MemoryStore {
     if (from !== target) await this.upgrade(upgrades, from, target);
     await this.makeIndexes(); // after the upgrade, which may be what makes the items fit them
     await this.fillMissing();
+    for (const f of blankFields(this.M)) await this.db.query({ update: this.c, updates: [{ q: { [path(f)]: '' }, u: { $set: { [path(f)]: null } }, multi: true }] });
   }
   // Items saved before a field was added get its default (or empty value) written in, as the app reads them.
   async fillMissing() {

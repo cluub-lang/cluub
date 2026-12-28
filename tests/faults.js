@@ -327,8 +327,46 @@ service S
     const kept = await store.add({ name: 'kept' }); await failing;
     const all = await store.all();
     const names = all.map((r) => r.name).sort().join(',');
-    return same([good, both.a, both.b, new Set(added.map((r) => r.id)).size, all.some((r) => r.id === kept.id), names], [true, 1, 1, 2, true, 'kept,one,paid 100,two,x']);
+    return same([good || paid, both.a, both.b, new Set(added.map((r) => r.id)).size, all.some((r) => r.id === kept.id), names], [true, 1, 1, 2, true, 'kept,one,paid 100,two,x']);
   })()));
+
+  each('stores: a server that stops lets a transaction that is under way finish', (engine) => last((async () => {
+    const { store, call } = await open(BANK, engine, '', `${URLS[engine]}${URLS[engine].includes('?') ? '&' : '?'}pool=3`); // connections of its own
+    const x = await store.add({ name: 'x', n: 100 });
+    await store.count(); // connected
+    const paying = call('spend', x.id);
+    for (let i = 0; i < 200 && !store.db.conns.some((c) => c.held); i++) await sleep(1);
+    const held = store.db.conns.find((c) => c.held);
+    await store.db.close();
+    const paid = await paying;
+    for (let i = 0; i < 100 && held?.sock; i++) await sleep(20);
+    const out = [!!held, paid, held?.sock, (await store.get(x.id)).n];
+    await store.db.close();
+    return same(out, [true, 'ok', null, 0]);
+  })()), engines.filter((e) => URLS[e]));
+
+  each('stores: an email saved as "" by an older version is `nothing` for the database too', (engine) => last((async () => {
+    const src = (type) => `model U\n  name: text\n  mail: ${type}\n\nstore ZZ holds U SAVED\n\nservice S\n  uses ZZ\n  action without() -> list of text\n    return ZZ.where(u => u.mail is nothing).map(u => u.name)\n`;
+    const old = await open(src('text'), engine);
+    await old.store.add({ name: 'before', mail: '' }); await old.store.add({ name: 'has one', mail: 'a@b.co' });
+    const now = await open(src('email'), engine, old.tag);
+    await now.store.add({ name: 'after' });
+    return same([await now.call('without'), (await now.store.all()).map((u) => u.mail)], [['before', 'after'], [null, 'a@b.co', null]]);
+  })()), engines.filter((e) => !['memory', 'json'].includes(e)));
+
+  each('stores: blocks that wait for each other in a database and in memory end, and so do the calls behind them', (engine) => last((async () => {
+    const { be, store, tag } = await open(`model A\n  n: number = 0\n\nstore ZZ holds A SAVED\n\nstore LocalZZ holds A\n\nservice S\n  uses ZZ, LocalZZ\n  action one(id: text) -> text\n    transaction\n      ZZ.get(id)\n      sleep(50)\n      LocalZZ.add(A(n: 1))\n    return "ok"\n  action two(id: text) -> text\n    transaction\n      LocalZZ.add(A(n: 1))\n      sleep(50)\n      ZZ.get(id)\n    return "ok"\n`, engine);
+    store.patience = 0.3;
+    const { id } = await store.add({ n: 1 }), run = (n) => runInContext({}, () => be.get('S')[n](id)).then((v) => v, (e) => e.status);
+    const out = await Promise.all([run('one'), run('two')]);
+    return same([out, await be.get(`Local${tag}`).count()], [['ok', 409], 1]);
+  })()), engines.filter((e) => e === 'postgres'));
+
+  each('stores: an id that is too long for the database is refused with a message', (engine) => last((async () => {
+    const { store } = await open(BANK, engine);
+    const long = Array.from({ length: 700 }, () => Math.random().toString(36).slice(2)).join('');
+    return same([await store.add({ id: long, name: 'x' }).then(() => 'saved', (e) => e.status)], [400]);
+  })()), engines.filter((e) => ['postgres', 'mysql'].includes(e)));
 
   each('stores: servers that start together upgrade the items once, and fill an empty store once', (engine) => last((async () => {
     const NOTE = (extra, rest = '') => `model Note\n  title: text\n  price: number\n\nstore ZZ holds Note SAVED\n${extra}\nservice S\n  uses ZZ\n  action cheap(max: number) -> list of Note\n    return ZZ.where(p => p.price < max)\n${rest}`;

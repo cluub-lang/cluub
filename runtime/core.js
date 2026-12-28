@@ -430,6 +430,10 @@ export function missingValues(row, M) {
   return Object.fromEntries(missing.map((f) => [f.name, full[f.name] === undefined ? null : full[f.name]]));
 }
 
+// Fields whose empty value is `nothing`. Until 0.1.0-beta.14 a left-out one was saved as "", which reads as `nothing`
+// but which no database takes for it: stores change those when they open.
+export const blankFields = (M) => M.def.fields.filter((f) => ['email', 'url', 'date'].includes(f.type.name) && !f.required).map((f) => f.name);
+
 // ---------- store upgrades (`upgrade N` blocks) ----------
 export const latestVersion = (ups) => Math.max(0, ...(ups || []).map((u) => u.version));
 // Applies every upgrade above `from` to plain saved rows, in order, then checks each row against the

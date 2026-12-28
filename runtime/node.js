@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, sqlWhere, ODD_CASE, sqlList, listInApp, requestContext, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, wholeLetters, makeR, B } from './core.js';
+import { createBackendR, instantiate, startModule, useNumbers, clbLocation, SESSION_DAYS, errorResponse, ME_PATH, UPLOAD_PATH, FILES_PATH, parseSize, parseLimit, parseDuration, parseCors, createLimiter, createJobs, startSchedules, tooMany, latestVersion, upgradeRows, missingValues, blankFields, sqlWhere, ODD_CASE, sqlList, listInApp, requestContext, createBackend, MemoryStore, Model, NotFound, Fail, setRequestContext, ctxFromHeaders, verifySession, checkFileKey, wholeLetters, makeR, B } from './core.js';
 import { msg } from './messages.js';
 import { PgStore, closePostgres as closePg } from './postgres.js';
 import { MyStore, closeMysql } from './mysql.js';
@@ -87,6 +87,7 @@ export class SqliteStore extends MemoryStore {
     this.upgrade(t, file, upgrades);
     this.makeIndexes(spec, file);
     this.fillMissing();
+    for (const f of blankFields(this.M)) this.db.exec(`UPDATE ${this.t} SET data = json_set(data, '$.${f}', json('null')) WHERE json_extract(data, '$.${f}') = ''`);
     // Automatic ids come from a counter that never goes down, so the id of a removed item is never given again.
     db.exec('CREATE TABLE IF NOT EXISTS _cluub_counters (store TEXT PRIMARY KEY, n INTEGER NOT NULL)');
     this.q = {

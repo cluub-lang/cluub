@@ -594,14 +594,15 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     return map ? sourceMapLocation(map, Number(m[1]), Number(m[2])) : null;
   }
 
-  // Whether the visitor left the page an action belongs to. An action that went to another page itself may go on.
-  const left = ($) => !!$?.gone && visit !== $.went;
-  const LEFT = { message: 'left the page' };
+  // Whether the visitor left the page an action belongs to. An action that went to another page itself may go on;
+  // `by` is its run where the program knows it, else any action of the page counts.
+  const left = ($, by = null) => !!$?.gone && visit !== (by || $).went;
+  const LEFT = { message: 'left the page', leaving: true }; // no `catch` of a program gets it
   function showError(e, $ = null) {
     release();
     const known = e instanceof CluubRuntimeError;
     // An error of a page that is gone means nothing on the one that is open now.
-    if (left($)) { if (!known && !quiet) console.error(e); return; }
+    if (left($)) { if (!known) { if (!quiet) console.error(e); if (strict) crash = crash || e; } return; }
     if (!known) {
       if (!quiet) console.error(e);
       if (strict) crash = crash || e;
@@ -615,7 +616,11 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
 
   async function run(fn, e, $ = null) {
     pending++;
-    try { await fn(e); } catch (err) { if (err !== LEFT) showError(err, $); } finally {
+    try {
+      if ($) $.run = {}; // the actions that start before the first wait take it as theirs
+      let work; try { work = fn(e); } finally { if ($) $.run = null; }
+      await work;
+    } catch (err) { if (err !== LEFT) showError(err, $); } finally {
       pending--; schedule();
     }
   }
@@ -694,8 +699,8 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         ])];
       },
       // Every round of a `while` in page code passes here: the server stops one that keeps it busy.
-      // One that waits (`sleep`, an api call) ends when the visitor has left the page.
-      turn() { turn?.(); if ($d.gone) throw LEFT; },
+      // An endless one (`while yes`, nothing comes after it) ends when the visitor has left the page.
+      turn(endless = false) { turn?.(); if (endless && $d.gone) throw LEFT; },
       touch() { epoch++; schedule(); },
       // `use theme "Dark"`: switches the theme and remembers it in this browser.
       useTheme(name) {
@@ -742,7 +747,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
         e.preventDefault?.(); go(to);
       },
       // An action of a page the visitor has left no longer takes them anywhere.
-      go: (to) => { if (left($d)) return; go(to); $d.went = visit; },
+      go: (to, by = null) => { if (left($d, by)) return; go(to); $d.went = visit; if (by) by.went = visit; },
     };
     $d.kit = uiKit($d, { headless, nextId: () => ++ids, focus: (sel) => queueMicrotask(() => root?.querySelector(sel)?.focus?.()) });
     return $d;
@@ -757,6 +762,7 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     if (preloaded && !dev && !stay && m?.p.still) { leave(to, replace); return; }
     path = to;
     if (page?.$) page.$.gone = true;
+    if (m) goneOuter(staying(m, outerPages(m.p)));
     if (!headless && globalThis.history && !onNavigate) { if (replace) history.replaceState({}, '', to); else history.pushState({}, '', to); }
     onNavigate?.(to);
     if (stopped) return;
@@ -782,6 +788,13 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
     open(m, replace);
   }
 
+  // The open outer pages that stay when the visitor goes to the page of `m`: as long as every page further out stays
+  // too and its path parameters are the same.
+  function staying(m, chain) {
+    const old = page?.parents || [], out = [];
+    for (const [i, def] of chain.entries()) { const o = old[i]; if (!o || o.def !== def || !def.params.every((k) => o.$.params[k] === m.params[k])) break; out.push(o); }
+    return out;
+  }
   // The outer pages of the last page are not shown any more, except those in `kept`.
   function goneOuter(kept = []) { for (const o of page?.parents || []) if (!kept.some((k) => k.$ === o.$)) o.$.gone = true; }
 
@@ -828,13 +841,10 @@ export function createFrontend(prog, { request, root = null, doc = globalThis.do
       return;
     }
     // Pages `inside` other pages: each outer page stays (with its state) while the visitor moves between the
-    // pages inside it, as long as every page further out stayed too and its path parameters are the same.
-    const old = page?.parents || [];
-    let keep = true;
+    // pages inside it.
+    const old = staying(m, chain);
     const parents = chain.map((def, i) => {
-      const o = old[i];
-      keep = keep && !!o && o.def === def && def.params.every((k) => o.$.params[k] === m.params[k]);
-      if (keep) return { ...o, fresh: false };
+      if (old[i]) { old[i].$.gone = false; return { ...old[i], fresh: false }; } // back before it was really left
       const $p = makeDollar(m.params, m.query, def);
       return { def, $: $p, inst: def.create($p), fresh: true };
     });
