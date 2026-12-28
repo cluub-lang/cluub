@@ -30,6 +30,7 @@ action approveLoan(amount: number, score: number) -> Loan
   about "Approve a loan request"
   require amount is at least 1000, "Minimum loan is 1000"
   require score is greater than 650, "Credit score too low"
+  return Loan(amount: amount)
 ```
 
 A QA engineer can read and extend generated tests, which are plain Cluub too. See [Automatic tests](/guide/testing).

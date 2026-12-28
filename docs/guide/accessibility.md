@@ -135,7 +135,7 @@ Put `on click` on a `button`, not on a `card` or `row`. For a clickable card, pu
 
 ```cluub
 page Ask at "/ask"
-  state thinking = false
+  state thinking = true
   view
     if thinking
       row

@@ -261,9 +261,9 @@ test "server validation appears on screen"
 ```cluub
 test "joining sends a welcome email"
   Signup.join("ada@example.com")
-  expect sentEmails().length is 0
+  expect sentEmails.length is 0
   wait for jobs
-  expect sentEmails().length is 1
+  expect sentEmails.length is 1
 
 test "the hourly cleanup removes drafts"
   run schedule Reports.cleanup

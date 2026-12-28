@@ -190,6 +190,21 @@ action clean()
 
 ## `use theme`
 
+<!-- demo
+theme Night
+  mode "dark"
+  background "#0b1020"
+  surface "#111827"
+  text "#e5e7eb"
+
+page Preferences at "/"
+  action night()
+    {{example}}
+
+  view
+    text "Theme: {currentTheme}"
+    button "Dark theme", on click night
+-->
 ```text
 use theme "Night"
 ```
@@ -198,6 +213,30 @@ Pages and components only (**E201** elsewhere). Switches the app to that [theme]
 
 ## `notify`
 
+<!-- demo
+service Board
+  action refresh()
+    {{example}}
+
+api BoardApi at "/api/board"
+  uses Board
+  post refresh at "/refresh"
+    Board.refresh()
+
+page BoardPage at "/"
+  uses BoardApi
+  state times = 0
+
+  when "board" changes
+    times = times + 1
+
+  action refresh()
+    BoardApi.refresh()
+
+  view
+    text "This page was told {times} times."
+    button "Notify the board", on click refresh, style primary
+-->
 ```text
 notify "board"
 ```
@@ -206,6 +245,14 @@ Services and tests only (**E201** elsewhere). Tells open pages with `when "board
 
 ## `run ... later`
 
+<!-- demo from=library
+service Example
+  uses Accounts, Mailer
+  action join(email: email) -> text
+    let account = Accounts.add(Account(email: email))
+    {{example}}
+    return "Welcome, {account.email}"
+-->
 ```text
 run Mailer.welcome(account) later
 ```
@@ -214,6 +261,11 @@ Services, apis and tests (**E201** elsewhere). Queues a call to a service action
 
 ## `send email`
 
+<!-- demo
+service Example
+  action write(address: email, subject: text, message: text)
+    send email to address, subject subject, text message
+-->
 ```text
 send email to ADDRESS, subject TEXT, text TEXT
 ```
@@ -265,6 +317,29 @@ See [Transactions](/reference/store#transactions) for how each kind of store doe
 
 ## `stream ... into`
 
+<!-- demo
+service Chat
+  action reply(question: text) -> text
+    return stream ai "Answer briefly: {question}"
+
+api ChatApi at "/api/chat"
+  uses Chat
+  post reply at "/" with question: text
+    return Chat.reply(question)
+
+page ChatPage at "/"
+  uses ChatApi
+  state question = "What is Cluub?"
+  state answer = ""
+
+  action ask()
+    stream ChatApi.reply(question) into answer
+
+  view
+    input question, placeholder "Ask anything", on enter ask
+    button "Ask", on click ask, style primary
+    text answer
+-->
 ```text
 stream Api.route(args) into stateName
 ```
@@ -273,6 +348,21 @@ Page only. Calls the api and fills the page `state` with its reply piece by piec
 
 ## `sign in` / `sign out`
 
+<!-- demo from=library
+store Accounts holds Account
+  seed
+    Account(email: "ada@example.com", role: "admin")
+
+service AuthService
+  uses Accounts
+  action login(email: email) -> any
+    let account = Accounts.where(a => a.email is email).first
+    require account is not nothing, "No account with that email"
+    sign in account
+    return {id: user.id, role: user.role}
+  action logout()
+    sign out
+-->
 ```text
 sign in <value with an id>
 sign out
@@ -284,6 +374,7 @@ In a test, `sign in` makes the rest of the test act as that user, for direct api
 
 ## `go to`
 
+<!-- demo from=library with=OrderPage -->
 ```cluub
 page NewOrder at "/orders/new"
   uses OrderApi
@@ -359,6 +450,7 @@ The expectation fails when:
 
 `request METHOD path [with body]` is an expression that calls an api route directly and returns `{status, body}`. `METHOD` is `get`, `post`, `put`, `patch` or `delete`.
 
+<!-- demo from=library -->
 ```cluub
 test "the api validates input"
   let response = request post "/api/orders" with {total: "abc"}

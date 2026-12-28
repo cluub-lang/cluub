@@ -116,6 +116,9 @@ Then link to it from a page: `link "Sign in with Google" to "/api/auth/google"`.
 
 Test it without a real provider:
 
+<!-- demo with=AuthApi
+{{example}}
+-->
 ```text
 test "Google sign-in creates one account"
   sign in with google as {id: "g-1", email: "ada@example.com", name: "Ada"}
@@ -175,6 +178,9 @@ Every answer is checked before your route body runs: the signature against `SAML
 
 Test it like the others:
 
+<!-- demo with=SsoApi
+{{example}}
+-->
 ```text
 test "SAML sign-in keeps the department"
   sign in with saml as {id: "ada@contoso.com", email: "ada@contoso.com", name: "Ada", attributes: {department: "Ops"}}

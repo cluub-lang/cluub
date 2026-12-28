@@ -15,10 +15,17 @@
 }
 .VPDoc.has-aside .content-container { max-width: 760px; }
 
-div.language-cluub { position: relative; }
-.cluub-try { position: absolute; right: 10px; bottom: 8px; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 6px; background: var(--vp-c-brand-1); color: #fff !important; text-decoration: none !important; opacity: .9; z-index: 2; }
-.dark .cluub-try { color: #0B1220 !important; }
-.cluub-try:hover { opacity: 1; }
+/* Pages with live examples: the text keeps its width, and the demos (CluubDemo.vue) use the room of the outline, which
+   moves to the "On this page" menu at the top until the screen is wide enough for both. */
+.has-demos .VPDoc.has-aside .content-container { max-width: none; }
+.has-demos .vp-doc > div > :not(.cluub-demo) { max-width: 760px; }
+.has-demos .vp-doc > div > .cluub-demo { max-width: 1160px; }
+@media (min-width: 1280px) and (max-width: 1679px) {
+  .has-demos .VPDoc .aside { display: none; }
+  .has-demos .VPDoc.has-aside .content { max-width: none; }
+  .has-demos .VPLocalNav:not(.empty) { display: block; }
+}
+@media (min-width: 1680px) { .has-demos { --vp-layout-max-width: 1660px; } }
 .vp-doc img[src*="/diagrams/"] { width: 100%; max-width: 760px; margin: 16px 0; }
 /* Diagrams are drawn for a light background: keep them on one in dark mode too */
 .dark .vp-doc img[src*="/diagrams/"] { background: #FFFFFF; border-radius: 12px; padding: 12px; box-sizing: border-box; }

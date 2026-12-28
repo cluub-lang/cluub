@@ -150,7 +150,7 @@ model Address
 model Order
   about "An order placed by a customer"
   customerId: id, required
-  items: list of text, min 1 "An order needs at least one item"
+  items: list of text, required "An order needs at least one item"
   total: number, required, min 0
   shipTo: Address?
   note: text?

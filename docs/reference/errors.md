@@ -78,6 +78,49 @@ Run `cluub errors CODE` in a terminal for the same information.
 
 Each line below is reported (see [Static checking](/reference/types#static-checking)):
 
+<!-- demo error=E109,E134,E135,E136
+model Order
+  total: number
+
+store Orders holds Order
+
+service Mistakes
+  uses Orders
+
+  action typo(id: text) -> any
+    let o = Orders.get(id)
+    return o.totl
+
+  action count() -> text
+    return 5
+
+  action twice(title: text) -> any
+    return title * 2
+
+  action compare(id: text) -> any
+    let order = Orders.get(id)
+    if order.id is 5
+      return order
+    return nothing
+
+  action maybe(id: text) -> any
+    let o = Orders.find(id)
+    return o.total
+
+component Card
+  takes count: number
+  view
+    text "{count}"
+
+page Home at "/"
+  state n = 0
+
+  action change()
+    n = "x"
+
+  view
+    Card count: "x"
+-->
 ```text
 let o = Orders.get(id)
 return o.totl                      E109  Order has no field "totl". Did you mean "total"?

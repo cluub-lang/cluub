@@ -23,6 +23,15 @@ service OrderService
 
 ### Handling problems
 
+<!-- demo note="The rates service knows USD and GBP. Try another currency to see the catch at work."
+client Rates at "https://rates.example.com"
+  get today at "/today" with currency: text
+
+service Prices
+  uses Rates
+  action convert(total: number, currency: text) -> number
+    {{example}}
+-->
 ```cluub
 try
   let rate = Rates.today(currency)
@@ -36,6 +45,7 @@ catch problem
 
 ## APIs: thin HTTP endpoints
 
+<!-- demo from=library -->
 ```cluub
 api OrderApi at "/api/orders"
   about "Order endpoints"
@@ -75,6 +85,7 @@ Errors map to status codes automatically: validation → 400, `fail` → 400 (or
 
 The page names the api and the route. Cluub generates a typed client, so a wrong route name or argument is a **compile error**, not a runtime 404:
 
+<!-- demo from=library -->
 ```cluub
 page Orders at "/orders"
   uses OrderApi

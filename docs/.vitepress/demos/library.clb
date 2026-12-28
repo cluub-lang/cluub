@@ -1,0 +1,313 @@
+# Declarations that examples in the docs mention without showing them. A demo gets the ones its example needs, by
+# name, when neither the example nor its page has them. See "Live examples" in docs/contributing.md.
+
+layout Main
+  view
+    header
+      link "Home" to "/"
+    slot
+    footer
+      text "© 2026 Shop"
+
+# ---- Orders ----
+model Customer
+  name: text, required
+  email: email
+  plan: text = "free", one of ["free", "pro", "team"]
+
+store Customers holds Customer
+  seed
+    Customer(name: "Ada Lovelace", email: "ada@example.com", plan: "pro")
+    Customer(name: "Grace Hopper", email: "grace@example.com")
+
+model Order
+  customerId: id, required
+  total: number, min 0
+  status: text = "open"
+  note: text?
+
+store Orders holds Order
+
+service OrderService
+  uses Orders, Customers
+
+  action all() -> list of Order
+    return Orders.all()
+
+  action get(id: text) -> Order
+    return Orders.get(id)
+
+  action place(customerId: text, total: number) -> Order
+    require total > 0, "Total must be positive"
+    let customer = Customers.get(customerId)
+    return Orders.add(Order(customerId: customer.id, total: total))
+
+  action cancel(id: text) -> Order
+    return Orders.update(id, {status: "cancelled"})
+
+api OrderApi at "/api/orders"
+  uses OrderService
+
+  get list at "/"
+    return OrderService.all()
+
+  get one at "/{id}"
+    return OrderService.get(id)
+
+  post place at "/" with customerId: text, total: number
+    return OrderService.place(customerId, total)
+
+  delete cancel at "/{id}"
+    return OrderService.cancel(id)
+
+page Orders at "/orders"
+  uses OrderApi
+  state orders = []
+  state total = 0
+
+  when loaded
+    orders = OrderApi.list()
+
+  action place()
+    OrderApi.place(customerId: "1", total: total)
+    orders = OrderApi.list()
+
+  view
+    heading "Orders"
+    input total, type "number", placeholder "Total"
+    button "Place order", on click place, style primary
+    for order in orders
+      text "Order {order.id}: {order.total}"
+
+page OrderPage at "/orders/{id}"
+  uses OrderApi
+  state order = nothing
+
+  when loaded
+    order = OrderApi.one(id)
+
+  view
+    if order is not nothing
+      heading "Order {id}"
+      text "Total: {order.total}"
+
+# ---- Todos ----
+model Todo
+  title: text, required, max 80
+  done: bool = false
+
+store Todos holds Todo
+
+service TodoService
+  uses Todos
+
+  action list() -> list of Todo
+    return Todos.all().sortBy(t => t.done)
+
+  action page(offset: number, size: number) -> list of Todo
+    return Todos.list(skip: offset, take: size)
+
+  action get(id: text) -> Todo
+    return Todos.get(id)
+
+  action add(title: text) -> Todo
+    require title.count >= 3, "Title must be at least 3 characters"
+    return Todos.add(Todo(title: title))
+
+  action toggle(id: text) -> Todo
+    let todo = Todos.get(id)
+    return Todos.update(id, {done: not todo.done})
+
+  action rename(id: text, title: text) -> Todo
+    return Todos.update(id, {title: title})
+
+  action remove(id: text)
+    Todos.remove(id)
+
+  action summary() -> text
+    let titles = Todos.all().map(t => t.title)
+    return ask ai "Summarize these todos: {titles}"
+
+api TodoApi at "/api/todos"
+  uses TodoService
+
+  get list at "/"
+    return TodoService.list()
+
+  get summary at "/summary"
+    return TodoService.summary()
+
+  get one at "/{id}"
+    return TodoService.get(id)
+
+  post add at "/" with title: text = ""
+    return TodoService.add(title)
+
+  post toggle at "/{id}/toggle"
+    return TodoService.toggle(id)
+
+  put rename at "/{id}" with title: text
+    return TodoService.rename(id, title)
+
+  delete remove at "/{id}"
+    TodoService.remove(id)
+
+page Home at "/"
+  uses TodoApi
+  state draft = ""
+  state todos = []
+  state summary = ""
+
+  when loaded
+    todos = TodoApi.list()
+
+  action add()
+    TodoApi.add(title: draft)
+    draft = ""
+    todos = TodoApi.list()
+
+  action summarize()
+    summary = TodoApi.summary()
+
+  view
+    heading "Todos"
+    input draft, placeholder "Add a todo and press Enter", on enter add
+    button "Add", on click add, style primary
+    for todo in todos
+      text todo.title
+    button "Summarize with AI", on click summarize
+    text summary
+
+page TodoPage at "/todos/{id}"
+  uses TodoApi
+  state todo = nothing
+
+  when loaded
+    todo = TodoApi.one(id)
+
+  view
+    if todo is not nothing
+      heading todo.title
+      text "This is todo {id}."
+
+# ---- People ----
+model Person
+  name: text, required
+
+store People holds Person
+  seed
+    Person(name: "Ada Lovelace")
+
+service UserService
+  uses People
+
+  action get(id: text) -> Person
+    return People.get(id)
+
+  action rename(id: text, name: text) -> Person
+    return People.update(id, {name: name})
+
+api UserApi at "/api/users"
+  uses UserService
+
+  get get at "/{id}"
+    return UserService.get(id)
+
+  put update at "/{id}" with name: text
+    return UserService.rename(id, name)
+
+model Account
+  email: email, required
+  role: text = "user"
+
+store Accounts holds Account
+
+service Mailer
+  action welcome(account: Account)
+    send email to account.email, subject "Welcome", text "Good to have you, {account.email}."
+
+service Signup
+  uses Accounts, Mailer
+
+  action join(email: email) -> Account
+    let account = Accounts.add(Account(email: email))
+    run Mailer.welcome(account) later
+    return account
+
+service Reports
+  uses Orders
+
+  every "1 hour" run cleanup
+
+  action cleanup()
+    for order in Orders.where(o => o.status is "draft")
+      Orders.remove(order.id)
+
+# ---- Everything else ----
+model Product
+  name: text, required
+  price: number, min 0
+  photo: text = "/photos/product.jpg"
+
+store Products holds Product
+  seed
+    Product(name: "Teapot", price: 32)
+    Product(name: "Tea, 100 g", price: 7.5)
+
+service ProductService
+  uses Products
+
+  action search(words: text?) -> list of Product
+    return Products.where(p => p.name has (words or ""))
+
+  action get(id: text) -> Product
+    return Products.get(id)
+
+service StatsService
+  uses Orders
+
+  action summary() -> any
+    return {orders: Orders.count()}
+
+service ReportService
+  uses Orders
+
+  action summary() -> any
+    return {orders: Orders.count()}
+
+model Message
+  role: text
+  content: text, required
+
+store Messages holds Message
+
+model Loan
+  amount: number
+
+model Price
+  value: number
+
+store Prices holds Price
+
+model ActionItem
+  task: text, required
+  owner: text?
+
+model Invoice
+  customerId: id
+  total: number
+
+store Invoices holds Invoice
+
+client PaymentsGateway at "https://payments.example.com"
+  post charge at "/charges" with amount: number
+
+client Weather at "https://weather.example.com"
+  get today at "/today" with city: text
+
+service WeatherService
+  uses Weather
+
+  action summary(city: text) -> text
+    let data = Weather.today(city)
+    return "{city}: {data.temp} degrees"

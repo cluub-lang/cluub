@@ -399,6 +399,7 @@ service TodoService
 
 **Page large stores.** Return a slice instead of everything:
 
+<!-- demo from=library -->
 ```cluub
 api TodoApi at "/api/todos"
   uses TodoService

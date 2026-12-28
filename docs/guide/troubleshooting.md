@@ -30,6 +30,11 @@ PORT=3001 cluub start
 
 ## Tabs or uneven indentation (E001, E002, E003)
 
+<!-- demo error=E001
+page About at "/about"
+	view
+		text "About us"
+-->
 ```text
 error E001 ui/pages/about.clb:2:1
   Tabs are not allowed for indentation.
@@ -38,11 +43,22 @@ error E001 ui/pages/about.clb:2:1
   hint: Use 2 spaces per level. Your editor can convert tabs to spaces ("Indent using spaces").
 ```
 
+<!-- demo error=E002
+page About at "/about"
+   view
+     text "About us"
+-->
 ```text
 error E002 ui/pages/about.clb:2:1
   Indent each block by exactly 2 spaces (this line is indented 3 more than the line above).
 ```
 
+<!-- demo error=E003
+page About at "/about"
+  view
+    text "About us"
+   text "Contact"
+-->
 ```text
 error E003 ui/pages/about.clb:4:1
   This line's indentation doesn't line up with any block above it.
@@ -55,6 +71,10 @@ error E003 ui/pages/about.clb:4:1
 
 ## Declaration in the wrong folder (E301)
 
+<!-- demo error=E301 file=services/todo-model.clb
+model Todo
+  title: text, required
+-->
 ```text
 error E301 services/todo-model.clb:1:1
   A model belongs in the "models" folder, but "Todo" is in services/todo-model.clb.
@@ -67,6 +87,18 @@ error E301 services/todo-model.clb:1:1
 
 ## Layer rule errors (E201, E203, E204, E205)
 
+<!-- demo error=E201
+page About at "/about"
+  uses Todos
+
+  view
+    text "About us"
+
+model Todo
+  title: text
+
+store Todos holds Todo
+-->
 ```text
 error E201 ui/pages/about.clb:2:8
   A UI page (About) can't use the data layer directly (Todos is a store).
@@ -165,6 +197,18 @@ In `cluub dev` the error toast and the crash box end with the `.clb` line that f
 
 ## "A view can't call an api or an action while it is being drawn" (E117)
 
+<!-- demo error=E117
+page Home at "/"
+  uses TodoApi
+
+  view
+    for t in TodoApi.list()
+      text t.title
+
+api TodoApi at "/api/todos"
+  get list at "/"
+    return [{title: "Buy milk"}]
+-->
 ```text
 error E117 ui/pages/home.clb:5:26
   A view can't call an api or an action while it is being drawn.

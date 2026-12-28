@@ -89,6 +89,12 @@ Models validate every time one is created or changed, in services, in the api, i
 
 Models are also checked at compile time. Misspell the type of `customerEmail` as `emial` and save:
 
+<!-- demo error=E105
+model Ticket
+  about "A support request from a customer"
+  customerName: text, required "Please tell us your name", min 2, max 80
+  customerEmail: emial, required "We need your email address to reply"
+-->
 ```text
 error E105 models/ticket.clb:4:18
   Unknown type "emial".

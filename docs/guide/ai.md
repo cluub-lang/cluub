@@ -4,12 +4,28 @@ AI in Cluub is one expression: `ask ai`. It only works in services, the backend,
 
 ## Text
 
+<!-- demo
+model Ticket
+  subject: text, required
+  body: text
+
+service Support
+  action summarize(ticket: Ticket) -> text
+    {{example}}
+    return summary
+-->
 ```cluub
 let summary = ask ai "Summarize this support ticket in one sentence: {ticket.body}"
 ```
 
 Long prompts use triple quotes:
 
+<!-- demo
+service Support
+  action answer(message: text) -> text
+    {{example}}
+    return reply
+-->
 ```cluub
 let reply = ask ai """
   You are a friendly support agent for our shop.
@@ -85,6 +101,12 @@ The AI can call only the listed service actions, with arguments checked against 
 
 ## Classification: `as one of`
 
+<!-- demo
+service Support
+  action sort(text: text) -> text
+    {{example}}
+    return kind
+-->
 ```cluub
 let kind = ask ai "Is this a bug, a feature request or a question? {text}" as one of ["bug", "feature", "question"]
 ```
@@ -102,6 +124,12 @@ The result is always exactly one of the options.
 
 Pick the default in `app.clb` (`ai "claude"`), override the model with `aiModel "…"` or `CLUUB_CLAUDE_MODEL=…`, or choose per call:
 
+<!-- demo
+service Editor
+  action rewrite(text: text) -> any
+    {{example}}
+    return {french: fr, polite: tone}
+-->
 ```cluub
 let fr = ask ai "Translate to French: {text}" using "ollama:llama3.2"
 let tone = ask ai "Rewrite politely: {text}" with system "You are an editor"

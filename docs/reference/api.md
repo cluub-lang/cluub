@@ -53,6 +53,17 @@ api Name at "/base/path"
 
 Put a guard on a whole api or on one route:
 
+<!-- demo note="Choose who is signed in, then send a request."
+api AdminApi at "/api/admin" for role "admin"
+  get stats at "/"
+    return {visits: 42}
+
+api NoteApi at "/api/notes"
+  get mine at "/" for signed in
+    return ["My first note"]
+  delete remove at "/{id}" for role ["admin", "editor"]
+    log "Removed note {id}"
+-->
 ```text
 api AdminApi at "/api/admin" for role "admin"
   get stats at "/" ...

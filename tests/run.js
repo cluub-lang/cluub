@@ -12,7 +12,7 @@ import { runRegressions } from './regressions.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The parts don't depend on each other, so `npm test` runs them at the same time, each in its own process, and
 // prints them in order. `node tests/run.js regressions` runs one part here (with its output as it happens).
-const PARTS = ['samples', 'regressions', 'speed', 'faults', 'editor', 'language'];
+const PARTS = ['samples', 'regressions', 'speed', 'faults', 'editor', 'language', 'demos'];
 const PART = process.argv[2];
 if (PART && !PARTS.includes(PART)) { console.error(`Unknown part "${PART}". Parts: ${PARTS.join(', ')}.`); process.exit(1); }
 if (!PART) {
@@ -267,6 +267,11 @@ if (PART === 'language') {
 console.log('\nEdges of the language (tests/edges.js)');
 const { runEdges } = await import('./edges.js');
 await runEdges(ok, bad);
+}
+
+if (PART === 'demos') {
+  const { checkDemos } = await import('./demos.js');
+  await checkDemos({ ok, bad });
 }
 
 if (PART === 'faults') {

@@ -73,6 +73,7 @@ It runs, in order:
 6. **Claude skills.** Every skill in `skills/` and `.claude/skills/` has a valid `name` and `description` header.
 7. **Regressions** (`tests/regressions.js`). Small Cluub programs whose own `test` blocks must pass (one per fixed bug), programs that must report a specific diagnostic (`E117`, `W107`, `W108`, ...), and direct checks of runtime pieces such as the `.env` parser and AI provider selection.
 8. **Theme.** Every CSS class the runtime emits exists in `theme.css`.
+9. **Live examples** (`tests/demos.js`, or alone: `node tests/run.js demos`). Every example of the docs starts without a browser, the way the window beside it does (see [Live examples](#live-examples)).
 
 It exits with code 1 if anything fails. Run it before every pull request.
 
@@ -167,7 +168,43 @@ Add a failing case to `tests/regressions.js` first: a small program with a `test
 * An event handler must name a real action (E113 isn't tolerated), so give snippet pages their actions.
 * Use ```` ```text ````, ```` ```bash ````, ```` ```ini ```` or ```` ```dockerfile ```` for anything that isn't Cluub, including deliberately wrong code and terminal output.
 * Every number in the docs must come from a real run. State the method and the machine.
-* Samples that compile standalone get a "Run in playground" button automatically.
+* Every ```` ```cluub ```` block runs in the window beside it: see below.
+
+### Live examples
+
+The docs build puts a window next to every ```` ```cluub ```` block, where the example runs in the reader's browser. Usually you only write the block, and `node tests/run.js demos` tells you whether it runs.
+
+* **What an example leaves out is found by name**, in this order: the same block, the page's `demo-setup`, the page's other blocks (the nearest one before it first), the other chapters of the tutorial, and `docs/.vitepress/demos/library.clb`, which has common models, stores, services and layouts.
+* **An example without a page gets one**, written by `docs/.vitepress/demos/explorer.mjs`: a form for a model or a store, inputs and a **Run** button for each action of a service, a **Send** button for each api route. A block of tests shows its results.
+* **A demo has no network** and an origin of its own, so it can't reach the page around it. AI replies come from the fake AI; outside APIs, npm packages and `env` values are stand-ins from `stand-ins.js`. The window says what is simulated. Never put a real key or real personal data in an example.
+
+When an example needs more, put an HTML comment right before the block. Readers don't see it:
+
+```text
+<!-- demo open="/orders/1" as=admin note="Try a currency that doesn't exist." -->
+
+<!-- demo
+model Address
+  city: text
+-->
+```
+
+The lines after the first are hidden Cluub code that is added to the program. A line `{{example}}` in them is where the block itself goes, for a block that is only a part of a declaration.
+
+| Option | Meaning |
+|---|---|
+| `open="/orders/1"` | the address the window opens |
+| `with=Shop,Cart` | more declarations to add, by name |
+| `from=library` | take what is missing from the library only, not from the page's other blocks |
+| `as=admin` | who is signed in at the start: `nobody`, `user` or a role |
+| `samples=yes`, `samples=no` | whether empty stores start with two sample items |
+| `show=try` | for a block of tests: show the program too, with the tests on a second tab |
+| `old='{"Todos": [...]}'` | rows saved before the store's `upgrade` blocks, as JSON |
+| `error=E105` | the program is wrong on purpose, and the window shows the compiler's message. In front of a ```` ```text ```` block with that message, the hidden code is the program |
+| `file="pages/home.clb"` | the file name, for errors about the folder rules |
+| `note="..."` | a sentence under the window |
+
+A marker also makes a demo of a block that isn't ```` ```cluub ````. `<!-- demo-setup`, followed by code, adds hidden declarations for all blocks of a page. A block that really can't run opts out with a reason, which the self-test prints: `<!-- no-demo: needs a phone -->`.
 
 ## Publishing the npm packages
 

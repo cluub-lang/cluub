@@ -4,6 +4,7 @@ A `page` is one screen of the frontend, shown at a URL. It owns **state** (value
 
 ## Syntax
 
+<!-- demo from=library -->
 ```cluub
 page Orders at "/orders"
   about "Lists orders and places new ones"
@@ -240,6 +241,7 @@ page About at "/about"
 
 **2. A form with state, validation from the server and navigation.**
 
+<!-- demo with=TodoPage -->
 ```cluub
 page NewTodo at "/todos/new"
   about "Add a todo"
@@ -267,6 +269,7 @@ If the server rejects the title, `fail problem.message` re-throws the message so
 
 **3. A detail page with a path parameter, loading state and a component.**
 
+<!-- demo from=library -->
 ```cluub
 model Order
   customerId: id, required

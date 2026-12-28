@@ -100,7 +100,8 @@ service Reports
   every "day at 06:00"
     log "orders so far: {Orders.count()}"
   action cleanup()
-    Orders.removeWhere(o => o.status is "draft")
+    for order in Orders.where(o => o.status is "draft")
+      Orders.remove(order.id)
 ```
 
 `every "..."` runs an action of the service (`run name`, an action that needs no values) or the indented statements on a schedule. The schedule is a time between runs, `"30 seconds"`, `"15 minutes"`, `"1 hour"`, `"2 days"` (also `"hour"`, `"day"`), counted from when the server starts, or a time of day in **UTC**, `"day at 06:00"` or `"monday at 09:30"`. The compiler checks the text ([E137](/reference/errors#e137)). A schedule runs with no signed-in user, in exactly one process (with `cluub start --workers N`, the first worker), and a run that is still going when the next one is due is skipped. Errors are logged like job errors. Runs that fall while the server is stopped are not made up. Tests run schedules on demand with [`run schedule Reports`](/reference/test#background-jobs-and-schedules).

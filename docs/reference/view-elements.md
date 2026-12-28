@@ -196,6 +196,16 @@ Binding rules:
 
 ## `upload`
 
+<!-- demo
+page Photo at "/"
+  state photo = nothing
+
+  view
+    {{example}}
+    if photo is not nothing
+      image photo.url, alt "Your photo"
+      text "{photo.name}, {photo.size} bytes"
+-->
 ```text
 upload photo, label "Photo", accept "image/*"
 ```

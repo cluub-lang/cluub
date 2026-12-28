@@ -1,0 +1,19 @@
+/* Around the program in the window beside an example: less room than a whole page, and the look of the made-up pages. */
+:root { --ink: #3c3c43; --back: #f6f6f7; --field: #ffffff; --line: #e2e2e3; --control: #8a8580; --accent: #0072B2; --on-accent: #ffffff; --good: #00704f; --bad: #A84B00; }
+:root.demo-dark { --ink: #dfdfd6; --back: #161618; --field: #202127; --line: #2e2e32; --control: #78716c; --accent: #56B4E9; --on-accent: #0B1220; --good: #3ddc97; --bad: #f0935a; }
+body { font-size: 15px; }
+#app { min-height: 0; }
+#app[hidden], #tests[hidden], #bottom[hidden] { display: none; }
+.cluub-page { padding: 16px; }
+h1 { font-size: 1.5rem; margin-bottom: 10px; }
+h2 { font-size: 1.15rem; margin-top: 16px; }
+.card { overflow-wrap: anywhere; }
+.demo-call { font: 600 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.demo-answer, .demo-problem, .demo-value { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.demo-answer, .demo-problem { padding: 8px 10px; border-radius: 8px; margin-top: 10px; max-height: 260px; overflow: auto; }
+.demo-answer { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.demo-problem { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.cluub-page input:not([type=checkbox], [type=radio]), .cluub-page textarea, .cluub-page select { padding: 7px 10px; }
+.cluub-page button { padding: 6px 13px; }
+/* The log, sent emails and notes stay in sight when the program is higher than the window. */
+#bottom { position: sticky; bottom: 0; z-index: 40; }

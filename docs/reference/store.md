@@ -61,6 +61,14 @@ Services call these on the store by name, for example `Orders.get(id)`. Every ca
 
 **Copies.** Every method returns copies. This does nothing to the stored item:
 
+<!-- demo
+service Example
+  uses Orders
+
+  action example() -> any
+    {{example}}
+    return {copy: order.total, saved: Orders.get("1").total}
+-->
 ```text
 let order = Orders.get("1")
 order.total = 0          # changes only the local copy
@@ -353,6 +361,7 @@ Cluub speaks the MongoDB protocol itself (OP_MSG and BSON, MongoDB 5.0 or newer;
 
 When you change a model, data saved with the old model may no longer fit: a field was renamed, a required field was added, or a value changed type. Describe the change in an `upgrade` block on the store, and Cluub upgrades the saved rows once, when the server starts:
 
+<!-- demo old='{"Orders": [{"id": "1", "item": "Tea", "state": "open", "total": "20", "legacy": true}, {"id": "2", "item": "Coffee", "state": "shipped", "total": "45"}]}' -->
 ```cluub
 model Order
   item: text, required

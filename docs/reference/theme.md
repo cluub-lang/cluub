@@ -69,6 +69,11 @@ For one-off spacing and alignment, the built-in stylesheet has small utility cla
 | `rounded`, `shadow`, `border` | corners, shadow and border from the tokens |
 | `hide-small`, `only-small` | hide on narrow screens (under 641px), or show only there |
 
+<!-- demo
+page Saved at "/"
+  view
+    {{example}}
+-->
 ```text
 card, class "p-3 shadow max-w-md center"
   text "Saved", class "text-success bold"

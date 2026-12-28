@@ -2,6 +2,7 @@ import { defineConfig } from 'vitepress';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { demoMarkdown, demoPageData, demoVite } from './demos/plugin.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The site is served at the root of https://cluub-lang.github.io/. Set DOCS_BASE to host a copy under a sub-path.
@@ -22,8 +23,9 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: 'https://cluub-lang.github.io/logo-full.svg' }],
   ],
   sitemap: { hostname: 'https://cluub-lang.github.io/' },
-  markdown: { languages: [cluubGrammar], theme: { light: 'github-light-default', dark: 'github-dark-default' } },
-  vite: { server: { fs: { allow: [path.resolve(here, '../..')] } } },
+  markdown: { languages: [cluubGrammar], theme: { light: 'github-light-default', dark: 'github-dark-default' }, config: demoMarkdown },
+  transformPageData: demoPageData,
+  vite: { plugins: [demoVite()], server: { fs: { allow: [path.resolve(here, '../..')] } } },
   themeConfig: {
     logo: { light: '/logo-full.svg', dark: '/logo-full-dark.svg', alt: 'Cluub' },
     siteTitle: false,

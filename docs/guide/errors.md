@@ -7,6 +7,14 @@ Every problem Cluub reports has:
 3. a **plain-English message**, and
 4. a **hint** that tells you how to fix it.
 
+<!-- demo error=E105
+page Shop at "/shop"
+  state items = [{name: "Tea"}, {name: "Coffee"}]
+
+  view
+    for item in items
+      text itme.name
+-->
 ```text
 error E105 ui/pages/shop.clb:14:12
   I don't know what "itme" is.

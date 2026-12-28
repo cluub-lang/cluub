@@ -4,6 +4,12 @@
 
 A model describes the **shape and rules** of your data. Models validate themselves every time one is created or changed: in services, APIs, stores and tests.
 
+<!-- demo-setup
+model Address
+  street: text, required
+  city: text, required
+-->
+
 ```cluub
 model Customer
   about "Someone who buys from us"
@@ -155,6 +161,21 @@ See [Seeding](/reference/store#seeding) and [Backups](/reference/store#backups).
 
 Wrap changes that must all happen, or none, in a `transaction` block inside the service:
 
+<!-- demo
+model Account
+  name: text, required
+  balance: number = 0
+
+store Accounts holds Account
+  seed
+    Account(name: "Ada", balance: 100)
+    Account(name: "Grace", balance: 20)
+
+service Bank
+  uses Accounts
+
+  {{example}}
+-->
 ```text
 action transfer(from: text, to: text, amount: number)
   transaction
@@ -170,6 +191,12 @@ If the `require` fails, nothing changes. See [Transactions](/reference/store#tra
 
 Adding an optional field or a field with a default needs nothing. For a rename, a new required field or a changed type, tell the store how to upgrade the rows it already saved:
 
+<!-- demo old='{"Orders": [{"id": "1", "state": "open", "total": 20}, {"id": "2", "state": "shipped", "total": 45}]}'
+model Order
+  total: number
+  status: text, required
+  priority: text, required
+-->
 ```cluub
 store Orders holds Order saved in "storage/orders.json"
   upgrade 1

@@ -35,6 +35,22 @@ my-app/
 
 Break the rule and you get a clear error:
 
+<!-- demo error=E201
+model Product
+  name: text
+
+store Products holds Product
+
+page Shop at "/shop"
+  uses Products
+  state items = []
+
+  action load()
+    items = Products.all()
+
+  view
+    button "Load", on click load
+-->
 ```text
 error E201 ui/pages/shop.clb:9:13
   A UI page (Shop) can't use the data layer directly (Products is a store).
