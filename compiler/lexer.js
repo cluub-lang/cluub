@@ -16,6 +16,7 @@ export function lex(src, file = 'main.clb', base = { line: 1, col: 1, inline: fa
   // Windows line endings: \r is never part of the program (columns already skipped it), so text blocks
   // compile the same whatever line endings the file has.
   src = String(src).replace(/\r\n?/g, '\n');
+  if (!base.inline && src[0] === '\uFEFF') src = src.slice(1); // the invisible mark some Windows editors put first
   const toks = [];
   const indents = [0];
   let i = 0, line = base.line, col = base.col, depth = 0, atLineStart = !base.inline;
@@ -159,7 +160,7 @@ function splitInterpolation(raw, file, line, col, fail, indent = 0) {
   while (i < raw.length) {
     const ch = raw[i];
     if (ch === '\\') {
-      buf += ESC[raw[i + 1]] ?? raw[i + 1];
+      buf += ESC[raw[i + 1]] ?? raw[i + 1] ?? '';
       if (raw[i + 1] === '\n') { l++; c = 1 + indent; } else c += 2;
       i += 2; continue;
     }

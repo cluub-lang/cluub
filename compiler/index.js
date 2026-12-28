@@ -55,7 +55,7 @@ function link(parsed, files, opts, started) {
     diagnostics: rep.items.sort((a, b) => (a.file || '').localeCompare(b.file || '') || (a.line || 0) - (b.line || 0)),
     decls, app: apps[0] || null, sources: files,
   };
-  if (result.ok) Object.assign(result, generate(decls, apps[0]));
+  if (result.ok) Object.assign(result, generate(decls, apps[0], opts));
   result.ms = Math.round((now() - started) * 10) / 10;
   return result;
 }

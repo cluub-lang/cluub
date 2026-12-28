@@ -131,8 +131,10 @@ function spaceBefore(prev, tok) {
 function renderCode(row) {
   let out = '';
   let prev = null;
-  for (const tok of row.toks) {
-    if (tok.type === 'op' && tok.text === '-' && !(closesValue(prev) && !(prev.type === 'name' && UNARY_AFTER.has(prev.text)))) tok.unary = true;
+  for (const [i, tok] of row.toks.entries()) {
+    // `text max - 1` subtracts from a state called max, `max -1` is the property max: only the spaces tell them apart.
+    const word = prev?.type === 'name' && UNARY_AFTER.has(prev.text) && !(['min', 'max'].includes(prev.text) && !(tok.space && !row.toks[i + 1]?.space));
+    if (tok.type === 'op' && tok.text === '-' && (!closesValue(prev) || word)) tok.unary = true;
     if (prev?.type === 'op' && prev.text === '.') tok.member = true;
     out += spaceBefore(prev, tok) + tok.text;
     prev = tok;
@@ -152,7 +154,7 @@ const isTopComment = (row) => row.kind === 'comment' && !row.cont && row.indent 
 
 export function format(src, file = 'main.clb') {
   // Line endings as the lexer reads them: \r\n and a lone \r both end a line.
-  src = String(src).replace(/\r\n?/g, '\n');
+  src = String(src).replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
   assertParses(src, file);
   const rows = scan(src);
   // Blank lines: none at the start or end, never two in a row, and one before every top-level

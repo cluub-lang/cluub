@@ -8,12 +8,14 @@ import { checkTypes } from './types.js';
 
 export const BUILTIN_TYPES = ['text', 'number', 'bool', 'email', 'date', 'id', 'any', 'list', 'action', 'url', 'file'];
 export const STORE_METHODS = {
+  __proto__: null,
   all: [], find: ['id'], get: ['id'], add: ['item'], update: ['id', 'changes'], remove: ['id'],
   where: ['test'], count: [], clear: [],
   // all named and optional: Orders.list(where: o => ..., sortBy: o => o.total, descending: yes, skip: 20, take: 10)
   list: ['where?', 'sortBy?', 'descending?', 'skip?', 'take?'],
 };
 export const BUILTINS = {
+  __proto__: null,
   now: { fn: true }, today: { fn: true }, round: { fn: true }, text: { fn: true }, number: { fn: true },
   uuid: { fn: true }, json: { fn: true }, random: { fn: true }, sleep: { fn: true }, hasAiKey: { fn: true },
   hashPassword: { fn: true, backend: true }, checkPassword: { fn: true, backend: true }, user: { backend: true },
@@ -34,7 +36,7 @@ const STORE_OPS = ['read', 'add', 'update', 'remove'];
 const LAYER_WORD = { Store: 'data', Client: 'network', Service: 'service', Api: 'backend', Page: 'UI', Component: 'UI', Layout: 'UI', Model: 'model' };
 const an = (w) => (/^[aeiou]/i.test(w) && !/^(ui|u[bcdfgklmnprstv][aeiou])/i.test(w) ? `an ${w}` : `a ${w}`); // "a UI page", "an api"
 // Design tokens and the CSS variables they set.
-export const THEME_TOKENS = { background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
+export const THEME_TOKENS = { __proto__: null, background: '--bg', surface: '--surface', text: '--text', muted: '--muted', border: '--border', controlBorder: '--control-border',
   primary: '--primary', primaryText: '--primary-text', danger: '--danger', success: '--success', radius: '--radius', gap: '--gap', font: '--font', mode: 'color-scheme' };
 export const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'donut'];
 export const OAUTH_PROVIDERS = ['google', 'github', 'microsoft', 'okta', 'saml'];
@@ -89,8 +91,8 @@ export function check(programs, rep, opts = {}) {
   if (opts.enforceFolders) for (const d of all) {
     const want = FOLDERS[d.kind];
     const ok = d.kind === 'App' ? !d.file.includes('/') : d.file.startsWith(want + '/');
-    if (!ok) rep.error({ code: 'E301', message: `${an(d.kind.toLowerCase())[0].toUpperCase()}${an(d.kind.toLowerCase()).slice(1)} belongs in the "${want || 'project root (app.clb)'}" folder, but "${d.name ?? d.title}" is in ${d.file}.`,
-      hint: `Move it to ${want ? want + '/' : ''}${d.kind === 'App' ? 'app.clb' : kebab(d.name || d.title || 'my') + (d.kind === 'Test' ? '.test' : '') + '.clb'}. Every Cluub project has the same layout so anyone can find anything.`,
+    if (!ok) rep.error({ code: 'E301', message: `${an(d.kind.toLowerCase())[0].toUpperCase()}${an(d.kind.toLowerCase()).slice(1)} belongs in the "${want || 'project root (app.clb)'}" folder, but "${d.kind === 'Test' ? d.title : d.name}" is in ${d.file}.`,
+      hint: `Move it to ${want ? want + '/' : ''}${d.kind === 'App' ? 'app.clb' : (kebab((d.kind === 'Test' ? d.title : d.name) || '') || 'my') + (d.kind === 'Test' ? '.test' : '') + '.clb'}. Every Cluub project has the same layout so anyone can find anything.`,
       file: d.file, line: d.line, col: d.col });
   }
 
@@ -115,7 +117,19 @@ class Checker {
   info(code, message, hint, at) { this.rep.hint({ code, message, hint, file: at.file || this.file, line: at.line, col: at.col }); }
 
   camelName(name, what, at) {
+    // Fields, actions and routes become members of a JavaScript class, where these names mean something else.
+    if (['field', 'action', 'route'].includes(what) && (name === 'constructor' || (what === 'field' && name === 'toJSON'))) this.err('E103', `"${name}" can't be the name of ${an(what)}.`, 'JavaScript keeps this name for itself. Pick another one.', at, name.length);
     if (!CAMEL.test(name)) this.err('E103', `The ${what} "${name}" should be camelCase (start lowercase, no underscores).`, `Rename it to "${camel(name)}".`, at, name.length);
+  }
+
+  // Two parameters with one name: the second would hide the first.
+  twiceNamed(params, what, at) {
+    const seen = new Set();
+    for (const p of params) {
+      const name = p.name ?? p;
+      if (seen.has(name)) this.err('E115', `There are two ${what} called "${name}".`, 'Give each its own name.', p.name ? p : at, name.length);
+      seen.add(name);
+    }
   }
 
   // `ask ai ... with tools Service.action, ...`: each tool is an action of a service this declaration uses.
@@ -194,7 +208,19 @@ class Checker {
       names.add(f.name);
       this.checkType(f.type);
       if (f.default) this.fixed(f.default, this.ctx(d, 'Model'), [], 'the default of a field', 'Work the value out in a service, then pass it when you make the model.');
+      for (const c of f.constraints) for (const e of [c.value, c.message]) if (e) {
+        this.fixed(e, this.ctx(d, 'Model'), [], 'the rule of a field', 'Use a fixed value, or check it in a service with `require`.');
+        this.sameEverywhere(e);
+      }
     }
+  }
+
+  // The rules of a field are worked out once, on the server and in the browser: a secret or the visitor can't be in them.
+  sameEverywhere(e) {
+    if (!e || typeof e !== 'object') return;
+    if (Array.isArray(e)) { e.forEach((x) => this.sameEverywhere(x)); return; }
+    if (e.kind === 'Name' && e.ref?.kind === 'builtin' && (BUILTINS[e.name].backend || e.name === 'currentTheme')) this.err('E141', `\`${e.name}\` can't be used in the rule of a field.`, 'Use a fixed value, or check it in a service with `require`.', e, e.name.length);
+    for (const [k, v] of Object.entries(e)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') this.sameEverywhere(v);
   }
 
   dStore(d) {
@@ -246,7 +272,7 @@ class Checker {
       const fnIn = (e) => (!e ? null : e.kind === 'Lambda' ? e : ['Binary', 'Unary', 'Ternary', 'IfElse'].includes(e.kind) ? [e.left, e.right, e.expr, e.then, e.else].map(fnIn).find(Boolean) || null : null);
       const fn = fnIn(rule.cond);
       if (fn) this.err('E131', 'A permission is a condition, not a function: this one would allow everyone.', 'The item is called `item`: write `allow read when item.ownerId is user.id`.', fn);
-      this.expr(rule.cond, this.ctx(d, 'Store'), [new Map([['item', { kind: 'local' }]])]);
+      this.fixed(rule.cond, this.ctx(d, 'Store'), [new Map([['item', { kind: 'local' }]])], 'a store permission', 'Keep what you need on the item, and compare it with `user.id` or `user.role`.');
     }
   }
 
@@ -367,6 +393,8 @@ class Checker {
       else if (this.sigs.has(sig)) this.err('E115', `${d.name}.${r.name} has the same method and path as ${this.sigs.get(sig)} (${sig}).`, 'Only one route can answer a request; change the path or the method.', r.nameAt || r, r.name.length);
       else this.sigs.set(sig, `${d.name}.${r.name}`);
       r.allParams = routeParams(r, base);
+      this.twiceNamed(r.allParams.length < r.params.length ? r.params : r.allParams, 'parameters', r);
+      if (d.kind === 'Client') for (const p of r.params) if (p.default) this.fixed(p.default, this.ctx(d, 'Client'), [], ...PARAM_DEFAULT);
       if (r.guard) this.guardExpr(r.guard, d);
       for (const p of r.params) this.checkType(p.type);
       // A get/delete route reads its values from the query string, which holds only plain text.
@@ -412,7 +440,7 @@ class Checker {
       if (sc.action) {
         const a = d.actions.find((x) => x.name === sc.action);
         if (!a) { const x = suggest(sc.action, d.actions.map((y) => y.name)); this.err('E137', `${d.name} has no action "${sc.action}" to run on schedule.`, x ? `Did you mean "${x}"?` : 'Name an action of this service, or put the steps indented below `every`.', sc.actionAt, sc.action.length); }
-        else if (a.params.some((p) => !p.optional && !p.default)) this.err('E137', `${d.name}.${sc.action} needs values, but a schedule calls it with none.`, 'Give its parameters defaults, or write a small action without parameters for the schedule.', sc.actionAt, sc.action.length);
+        else if (a.params.some((p) => !p.type?.optional && !p.default)) this.err('E137', `${d.name}.${sc.action} needs values, but a schedule calls it with none.`, 'Give its parameters defaults, or write a small action without parameters for the schedule.', sc.actionAt, sc.action.length);
       } else this.block(sc.body, ctx, new Map());
     }
     if (d.actions.length > 8) this.warn('W103', `${d.name} has ${d.actions.length} actions. Large services are hard to test and change.`,
@@ -427,6 +455,7 @@ class Checker {
       if (names.has(a.name)) this.err('E115', `Action "${a.name}" is defined twice in ${d.name}.`, undefined, a.nameAt || a, a.name.length);
       names.add(a.name);
       for (const p of a.params) { this.camelName(p.name, 'parameter', p); this.checkType(p.type); }
+      this.twiceNamed(a.params, 'parameters', a);
       this.checkType(a.returns);
       const scope = new Map(a.params.map((p) => [p.name, { kind: 'local' }]));
       for (const p of a.params) if (p.default) this.fixed(p.default, ctx, [scope], ...PARAM_DEFAULT);
@@ -496,6 +525,7 @@ class Checker {
   dComponent(d) {
     if (d.uses?.length) this.err('E203', 'Components cannot use dependencies.', 'Pass data in with `takes` (pages own data, components display it).', d);
     for (const p of d.takes) { this.camelName(p.name, 'property', p); this.checkType(p.type); }
+    this.twiceNamed(d.takes, 'properties', d);
     const ctx = this.ctx(d, 'Component');
     for (const p of d.takes) if (p.default) this.fixed(p.default, ctx, [], 'the default of a property', 'Load the value in the page and pass it to the component.');
     this.stateInits(d, ctx);
@@ -757,6 +787,7 @@ class Checker {
       case 'Index': this.expr(e.obj, ctx, scopes); this.expr(e.index, ctx, scopes); return;
       case 'Lambda': {
         const sc = new Map(e.params.map((p) => [p, { kind: 'local' }]));
+        this.twiceNamed(e.params, 'values', e);
         ctx.inLambda = (ctx.inLambda || 0) + 1;
         this.expr(e.body, ctx, [...scopes, sc]);
         ctx.inLambda--;
@@ -1028,7 +1059,7 @@ class Checker {
         if (n.tag === 'upload' && !n.arg) this.err('E112', '`upload` must be bound to page state so it can keep the uploaded file.', 'Declare `state photo = nothing` on the page and write `upload photo`.', n);
         if ((n.tag === 'input' || n.tag === 'checkbox' || n.tag === 'select' || n.tag === 'upload') && n.arg) {
           let root = n.arg;
-          while (root.kind === 'Member') root = root.obj;
+          while (root.kind === 'Member' || root.kind === 'Index') root = root.obj;
           const hasHandler = n.props.some((p) => p.name === 'on');
           if (!hasHandler && (root.kind !== 'Name' || !['state', 'local'].includes(root.ref?.kind) || !['Page', 'Component'].includes(ctx.kind)))
             this.err('E112', `\`${n.tag}\` must be bound to page state so it can store what the user types.`,
@@ -1043,7 +1074,7 @@ class Checker {
         return;
       }
       case 'On':
-        if (n.body) this.block(n.body, ctx, new Map(scopes.flatMap((s) => [...s])));
+        if (n.body) { const inner = [...scopes, new Map()]; for (const s of n.body) this.stmt(s, ctx, inner); }
         else this.handler(n.handler, ctx, scopes);
         return;
       case 'VFor': {

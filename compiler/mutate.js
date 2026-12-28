@@ -101,11 +101,11 @@ export async function runMutation({ files, runTests, limit = Infinity, onMutant 
   if (all.length > limit) { const step = all.length / limit; all = Array.from({ length: limit }, (_, i) => all[Math.floor(i * step)]); }
   const results = [];
   for (const m of all) {
-    let r = compile(applyMutant(files, m));
+    let r = compile(applyMutant(files, m), { limitLoops: true });
     // `return nothing` in a `-> T` action is a type error (E134), but it is just the bug this mutant
     // stands for, and types don't change the generated code: run it anyway.
     const errors = r.diagnostics.filter((d) => d.severity === 'error');
-    if (!r.ok && m.edit.text === 'nothing' && errors.every((d) => d.code === 'E134' && d.file === m.file && d.line === m.line)) r = { ...r, ok: true, ...generate(r.decls, r.app) };
+    if (!r.ok && m.edit.text === 'nothing' && errors.every((d) => d.code === 'E134' && d.file === m.file && d.line === m.line)) r = { ...r, ok: true, ...generate(r.decls, r.app, { limitLoops: true }) };
     let status;
     if (!r.ok) status = 'skipped';
     else {

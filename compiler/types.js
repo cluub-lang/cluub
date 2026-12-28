@@ -206,20 +206,33 @@ class Typer {
       for (const [k, v] of Object.entries(n)) if (k !== 'ref' && k !== 'decl' && k !== 'resolved') walk(v);
     };
     walk(body);
+    // What a later line of the loop puts in a local holds at the top of the next round.
+    if (assigned.some((k) => known(this.lookup(k, cx) || ANY))) this.quietly(cx, () => run(start));
     if (![...start].some((f) => assigned.some((k) => f === k || f.startsWith(k + '.')))) return start;
-    const rep = this.rep, n = cx.rets?.length;
-    this.rep = { error() {}, warn() {} };
-    try {
+    this.quietly(cx, () => {
       for (let i = 0; i < 4; i++) {
         const next = intersect(start, run(start));
         if (next.size === start.size) break;
         start = next;
       }
-    } finally { this.rep = rep; if (cx.rets) cx.rets.length = n; }
+    });
     return start;
   }
 
+  // Goes through code without reporting anything or noting what it returns.
+  quietly(cx, fn) {
+    const rep = this.rep, n = cx.rets?.length;
+    this.rep = { error() {}, warn() {} };
+    try { fn(); } finally { this.rep = rep; if (cx.rets) cx.rets.length = n; }
+  }
+
   lookup(name, cx) { for (let i = cx.scopes.length - 1; i >= 0; i--) if (cx.scopes[i].has(name)) return cx.scopes[i].get(name); return null; }
+
+  // A local that gets a value of another type (`x = number(x)`) can be either from here on.
+  widen(name, vt, cx) {
+    const scope = cx.scopes.findLast((s) => s.has(name));
+    if (scope && !fits(vt, scope.get(name))) scope.set(name, ANY);
+  }
 
   forget(cx, k) { cx.facts = without(cx.facts, k); }
 
@@ -239,7 +252,7 @@ class Typer {
           if (tg.ref?.kind === 'state' && cx.states.has(tg.name) && !this.lookup(tg.name, cx)) {
             const st = cx.states.get(tg.name);
             if (!fits(vt, st)) this.err('E135', `State "${tg.name}" holds ${show(st)}, but this assigns ${show(vt)}.`, 'Assign a value of the same type, or change the state\'s starting value or type.', s.value);
-          }
+          } else this.widen(tg.name, vt, cx);
         } else {
           const dt = this.expr(tg, cx);
           if (tg.kind === 'Member' && !fits(vt, dt)) this.err('E135', `"${tg.prop}" is ${show(dt)}, but this assigns ${show(vt)}.`, 'Assign a value of the field\'s type.', s.value);

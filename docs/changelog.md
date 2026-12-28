@@ -11,7 +11,6 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 - `oauth saml`: the cookie that remembers a started sign-in was also accepted as a session, so anyone could pass `for signed in` without an account. `for role` was not affected, and neither were apps with only other providers.
 - A visitor who left while sending a request, an upload whose long name was cut inside an emoji, a refused WebSocket that was reset, `fail` with an impossible status, and `then go to` an address with letters outside English could each stop the server. A request can no longer stop it, whatever goes wrong.
 - `oauth saml`: a crafted reply could keep the server busy for half a minute. Replies with more than 100 attributes on an element or 50 prefixes in a list are refused.
-
 - `allow read when o => ...` (a quick function as a store permission) is a compile error ([E131](/reference/errors#e131)). Before, it compiled and allowed everyone.
 
 ### Changed
@@ -19,6 +18,9 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 - In a `transaction` with PostgreSQL or MySQL, an item read by id stays as it is until the block ends, so other blocks that want it wait. See [Transactions](/reference/store#transactions).
 - Automatic ids no longer count ids of more than 15 digits, so a request that brings its own huge id can't stop later `add`s.
 - MySQL: indexes on text fields are built again at the next start, under a new name.
+- These are compile errors now; before, they broke the built program or were ignored without a word: two parameters with the same name (E115), a field, action or route called `constructor` (E103), an unknown name, `env` or a call that waits in the rules of a field or in `allow ... when` (E105, E141), an unknown name in the default of a client route's parameter (E105), and `{expressions}` in the names of an object's values (E010).
+- `sortBy` on a list puts items whose key is `nothing` last, as stores do. Before, they were first or anywhere.
+- An `email`, `url` or `date` field that is left out starts as `nothing`, as [documented](/reference/types), not as empty text.
 - Parts that a page, component, layout, service, api or app can have only once are now a compile error ([E115](/reference/errors#e115)) when they are there twice: `when loaded`, `view`, `title`, `layout`, `about`, `css`, a state and an app setting. Before, only the last one counted, without a word.
 - Creating a value in a block that already used an outer value of the same name (`let x = x + 1`), and `for x in x`, are compile errors ([E111](/reference/errors#e111)). Before, they failed when the app ran.
 
@@ -33,6 +35,16 @@ Update soon: this release closes a way into apps that use `oauth saml`, several 
 - PostgreSQL and MongoDB: `unique on` and indexes are made after an upgrade, not before it, so the upgrade can make old items fit them.
 - MySQL: texts over 255 characters in an indexed field are saved, and stores with items of a megabyte can be sorted. `has` finds Greek words that end in `ς`, and İ in every database.
 - Characters a database can't store, ids that are too long and broken `%` codes in addresses answer 400, not 500.
+- A state of a component can start from an earlier state, as in a page.
+- The variable of a `for` loop and the error of a `catch` can be changed (`x = x + 1`). Before, that stopped the program.
+- `fake Weather.today returns Service.action()` and `stream ai ... then save(Service.action())` work.
+- A local that gets a value of another type (`x = number(x)`) no longer gives a false type error (E136), nor does `let` in an event of a `for` row (E111), an input bound to `rows[0]` (E112), or a schedule whose action has optional parameters (E137).
+- `cluub format` turned `text max - 1` into `text max -1`, which means something else.
+- `cluub test`: generated tests work for models that hold themselves (a comment with replies), for `one of` together with `min`, `max` or `email`, and for buttons with line breaks or backslashes. `--mutate` no longer hangs when a change makes a loop endless.
+- Names that JavaScript objects have too (`toString`, `constructor`) no longer stop the compiler, and files saved with a byte order mark compile.
+- Component styles may hold braces and `/*` in quoted text.
+- An api answers 400 when a list of values has an empty place (`tags: ["a", null]`), as for any missing value.
+- Renaming a name in the editor or with `cluub fix` also finds it in texts inside texts.
 - `send email` over SMTP no longer waits forever, holding up background jobs, when the mail server hangs up or stops answering. A sender name with a comma (`"Shop, Inc." <...>`) keeps its quotes.
 - `--workers`: when all workers stop at the same moment, they are started again. Before, the app ended.
 - `stream ai`: an error the provider reports part-way through is a failed reply, so `then` doesn't save half an answer. Before, that worked only with Claude. `ask ai ... with tools` asks again when the AI answers with plain text.

@@ -15,7 +15,7 @@ const MAX_FIXES = 200;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const lineStarts = (src) => { const s = [0]; for (let i = 0; i < src.length; i++) if (src[i] === '\n') s.push(i + 1); return s; };
-const offsetOf = (src, line, col) => { const s = lineStarts(src); return line >= 1 && line <= s.length ? s[line - 1] + (col - 1) : -1; };
+const offsetOf = (src, line, col) => { const s = lineStarts(src); return line >= 1 && line <= s.length ? s[line - 1] + (col - 1) + (line === 1 && src[0] === '\uFEFF' ? 1 : 0) : -1; };
 const lineText = (src, line) => src.split('\n')[line - 1] ?? '';
 const splice = (src, at, len, text) => src.slice(0, at) + text + src.slice(at + len);
 const wordAt = (src, at, word) => src.startsWith(word, at) && !/[A-Za-z0-9_]/.test(src[at - 1] || '') && !/[A-Za-z0-9_]/.test(src[at + word.length] || '');
@@ -64,15 +64,20 @@ function occurrences(file, src, name) {
     const prev = toks[i - 1];
     if (t.value.length === 1 && t.value[0].text === name && prev?.type === 'name' && ['when', 'notify'].includes(prev.value)) found.push(offsetOf(src, t.line, t.col) + 1);
     if (t.value.length === 1 && t.value[0].text === name && inFieldList(toks, i)) found.push(offsetOf(src, t.line, t.col) + 1);
+    inside(t);
+  });
+  // The expressions in a text, and in the texts inside those: `"{rows.map(r => "{r.total}")}"`.
+  function inside(t) {
     for (const p of t.value) {
       if (p.expr === undefined) continue;
       for (const s of lex(p.expr, file, { line: p.line, col: p.col, inline: true })) {
+        if (s.type === 'string') inside(s);
         if (s.type !== 'name') continue;
         names.add(s.value);
         if (s.value === name) found.push(offsetOf(src, s.line, s.col));
       }
     }
-  });
+  }
   return { found, names };
 }
 

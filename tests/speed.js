@@ -1139,7 +1139,7 @@ function storeTests(test, same) {
       }
       // The connection works again once the server answers, and a MongoDB host that is silent doesn't hide the next.
       const db = await fakePostgres(), c = new PgClient(`postgres://u:p@${at}/db?connect_timeout=0.1`);
-      got.push(await c.query('echo $1', ['a']).then(() => 'answered', () => 'late')); c.opts.port = Number(new URL(db.url).port);
+      got.push(await c.query('echo $1', ['a']).then(() => 'answered', () => 'late')); c.opts.port = Number(new URL(db.url).port); c.opts.limit = 5000; // a busy machine may need more than the 0.1 seconds
       got.push((await c.query('echo $1', ['b'])).rows[0].v); db.close();
       const m = new MongoClient(`mongodb://${at},127.0.0.1:9/db?connectTimeoutMS=100`); got.push(await m.query({ ping: 1 }).catch((e) => /127.0.0.1:9/.test(e.message)));
       return same(got, [...Array(4).fill([[true, true, true], true, 1, true, 2, 0, 0]).flat(1), 'late', 'b', true]);

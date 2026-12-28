@@ -263,6 +263,12 @@ console.log('\nRegressions');
 await runRegressions(ok, bad);
 }
 
+if (PART === 'language') {
+console.log('\nEdges of the language (tests/edges.js)');
+const { runEdges } = await import('./edges.js');
+await runEdges(ok, bad);
+}
+
 if (PART === 'faults') {
 console.log('\nWhen things go wrong (tests/faults.js)');
 const { runFaults } = await import('./faults.js');

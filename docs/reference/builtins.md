@@ -244,7 +244,7 @@ Details:
 
 * **Values** go in order, without names. A value a method would ignore is [E108](/reference/errors#e108): `items.take(2, 3)`, `items.sortBy(o => o.total, descending: true)`.
 * **`where`, `map`** pass each item to the quick function. The function cannot call services, stores, apis or clients (E108).
-* **`sortBy`** compares keys with `<` and `>`: numbers numerically, text by character code (`"A"` before `"a"`). For descending order, write `.sortBy(f).reversed()`. The sort is stable. `sortBy` on `nothing` returns `[]`.
+* **`sortBy`** compares keys with `<` and `>`: numbers numerically, text by character code (`"A"` before `"a"`). For descending order, write `.sortBy(f).reversed()`. Items whose key is `nothing` go last. The sort is stable. `sortBy` on `nothing` returns `[]`.
 * **`take`, `skip`, `reversed`** never change the original list. `take(n)` with `n` larger than the list returns the whole list; a negative `n` counts as `0`. On `nothing` they return `[]`, and a text value is treated as a list of characters. Together they page through results: `items.skip(20).take(10)`.
 * **`contains`** uses strict equality, so `[{a: 1}].contains({a: 1})` is `no`. Use the `has` operator for deep equality and case-insensitive text search.
 * **`add`** mutates the list and returns the new count, not the list. Write `items.add(x)` as a statement. On a page, adding to a state list does not re-render by itself, but every event handler re-renders when it ends, so the new item appears as soon as the handler finishes.

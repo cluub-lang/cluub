@@ -135,6 +135,7 @@ class Parser {
   }
 
   members(kind, handlers) {
+    handlers = { __proto__: null, ...handlers }; // a field may be called `toString`
     const once = new Set();
     return this.block(() => {
       const t = this.peek();
@@ -748,7 +749,7 @@ class Parser {
     // A word like `label` or `max` is a value (a state or local) when the line ends after it, a comma follows,
     // or an operator does: `heading label + "!"`, `text max * 2`. `min -1` stays a property with a negative value.
     const w = this.peek(), w1 = this.peek(1), w2 = this.peek(2);
-    const binaryMinus = w1.type === 'op' && w1.value === '-' && !(w1.col > w.col + w.value.length && w2.line === w1.line && w2.col === w1.col + 1);
+    const binaryMinus = w.type === 'name' && w1.type === 'op' && w1.value === '-' && !(w1.col > w.col + w.value.length && w2.line === w1.line && w2.col === w1.col + 1);
     const opNext = (w1.type === 'op' && ['+', '*', '/', '%', '<', '>', '<=', '>='].includes(w1.value)) || binaryMinus
       || (w1.type === 'name' && ['is', 'and', 'or', 'has', 'plus', 'minus', 'times', 'equals'].includes(w1.value)) || (this.isName('divided', 1) && this.isName('by', 2));
     const propWordIsValue = this.is('name') && PROP_KEYS.includes(w.value) && w.value !== 'multiline' && (this.isOp(',', 1) || this.is('newline', 1) || this.is('eof', 1) || this.is('indent', 1) || opNext);
@@ -903,6 +904,7 @@ class Parser {
         do {
           if (this.isOp('}')) break;
           const k = this.peek();
+          if (k.type === 'string' && k.value.some((x) => x.text === undefined)) this.fail('The name of a value in `{...}` is fixed text, without `{expressions}`.', 'Write `\\{` for a brace in the name.', k);
           const key = k.type === 'string' ? (this.next(), k.value.map((x) => x.text).join('')) : this.name('a key');
           this.op(':', 'Write objects as `{name: value}`.');
           entries.push({ key, value: this.expr() });

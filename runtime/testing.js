@@ -118,7 +118,7 @@ export async function runTests({ serverCode, clientCode, env = {}, filter = null
       screen: async () => { const f = ui(); await f.settle(); return textOf(f.tree); },
       async click(label, at) {
         const f = ui();
-        const want = String(label).toLowerCase();
+        const want = String(label).replace(/\s+/g, ' ').trim().toLowerCase(); // as the screen shows it
         const node = findNode(f.tree, (n) => (n.tag === 'button' || n.tag === 'a') && textOf(n.children).toLowerCase().includes(want));
         if (!node) {
           const all = [];

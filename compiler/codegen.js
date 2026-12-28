@@ -10,8 +10,8 @@ import { createEffects, settingText, REDRAWN } from './effects.js';
 const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined s a p d T api params slot C R B models h k slots shared components layouts pages apiSpec stores clients services apis tests').split(' '));
 const id = (n) => (RESERVED.has(n) ? `${n}_` : n);
 const S = JSON.stringify;
-const METHOD_MAP = { add: 'push', contains: 'includes', where: 'filter', upper: 'toUpperCase', lower: 'toLowerCase', startsWith: 'startsWith', endsWith: 'endsWith' };
-const EVENT_MAP = { click: 'onclick', change: 'onchange', input: 'oninput', submit: 'onsubmit', blur: 'onblur', focus: 'onfocus', enter: 'onkeydown' };
+const METHOD_MAP = { __proto__: null, add: 'push', contains: 'includes', where: 'filter', upper: 'toUpperCase', lower: 'toLowerCase', startsWith: 'startsWith', endsWith: 'endsWith' };
+const EVENT_MAP = { __proto__: null, click: 'onclick', change: 'onchange', input: 'oninput', submit: 'onsubmit', blur: 'onblur', focus: 'onfocus', enter: 'onkeydown' };
 
 export function genType(t) {
   if (!t) return 'null';
@@ -103,7 +103,7 @@ class Gen {
           : '${__t(' + this.expr(p.expr, cx) + ')}').join('') + '`';
       }
       case 'List': return `[${e.items.map((x) => this.expr(x, cx)).join(', ')}]`;
-      case 'Obj': return `({${e.entries.map((x) => `${S(x.key)}: ${this.expr(x.value, cx)}`).join(', ')}})`;
+      case 'Obj': return `({${e.entries.map((x) => `${x.key === '__proto__' ? '["__proto__"]' : S(x.key)}: ${this.expr(x.value, cx)}`).join(', ')}})`;
       case 'Name': return this.name(e, cx);
       case 'Member': {
         if (e.env) return `R.env[${S(e.prop)}]`;
@@ -150,7 +150,7 @@ class Gen {
         return top ? call : `(await ${call})`;
       }
       case 'StreamAi': return `R.ai.stream(${this.expr(e.prompt, cx)}, {${[e.using ? `using: ${this.expr(e.using, cx)}` : '', e.system ? `system: ${this.expr(e.system, cx)}` : '',
-        e.then ? `done: (__reply) => this.${e.then.name}(${[...e.then.args.map((a) => this.expr(a, cx)), '__reply'].join(', ')})` : ''].filter(Boolean).join(', ')}})`;
+        e.then ? `done: async (__reply) => this.${e.then.name}(${[...e.then.args.map((a) => this.expr(a, cx)), '__reply'].join(', ')})` : ''].filter(Boolean).join(', ')}})`;
       case 'Request': return `(await T.request(${S(e.method)}, ${this.expr(e.path, cx)}, ${e.body ? this.expr(e.body, cx) : 'null'}))`;
       case 'Call': return this.call(e, cx);
     }
@@ -337,9 +337,11 @@ class Gen {
         if (s.else) out += ` else {\n${this.block(s.else, cx, ind + 1)}${pad}}`;
         return out + '\n';
       }
-      case 'For': return `${pad}for (const ${id(s.var)} of __list(${E(s.iter)})) {\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
-      case 'While': return `${pad}while (${E(s.cond)}) {${['page', 'component'].includes(cx.mode) ? ' $.turn();' : ''}\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
-      case 'Try': return `${pad}try {\n${this.block(s.body, cx, ind + 1)}${pad}} catch ($e) {\n${pad}  if ($e?.name === 'TestFailure') throw $e;\n${pad}  const ${id(s.errName)} = R.toError($e);\n${this.block(s.handler, cx, ind + 1)}${pad}}\n`;
+      case 'For': return `${pad}for (let ${id(s.var)} of __list(${E(s.iter)})) {\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
+      // A changed program (`cluub test --mutate`) may loop forever: there, a loop ends after a while.
+      case 'While': if (this.limitLoops) return `${pad}{ let $n = 0; const $t = Date.now(); while (${E(s.cond)}) { if (++$n > 1e6 || Date.now() - $t > 1e4) throw new Error('This loop does not end.');\n${this.block(s.body, cx, ind + 1)}${pad}} }\n`;
+        return `${pad}while (${E(s.cond)}) {${['page', 'component'].includes(cx.mode) ? ' $.turn();' : ''}\n${this.block(s.body, cx, ind + 1)}${pad}}\n`;
+      case 'Try': return `${pad}try {\n${this.block(s.body, cx, ind + 1)}${pad}} catch ($e) {\n${pad}  if ($e?.name === 'TestFailure') throw $e;\n${pad}  let ${id(s.errName)} = R.toError($e);\n${this.block(s.handler, cx, ind + 1)}${pad}}\n`;
       case 'Log': return `${pad}R.log(${E(s.value)});\n`;
       case 'ExprStmt': return `${pad}${E(s.expr)};\n`;
       case 'Expect': {
@@ -354,7 +356,7 @@ class Gen {
       case 'ExpectFails': return `${pad}await T.expectFails(async () => { ${E(s.expr)}; }, ${s.message ? E(s.message) : 'null'}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'Render': return `${pad}await T.render(${S(s.page)});\n`;
       case 'Click': return `${pad}await T.click(${E(s.label)}, ${S(`${s.file}:${s.line}`)});\n`;
-      case 'FakeClient': return `${pad}T.fake(${S(s.client)}, ${S(s.route)}, ${S(s.mode)}, () => (${E(s.value)}));\n`;
+      case 'FakeClient': return `${pad}T.fake(${S(s.client)}, ${S(s.route)}, ${S(s.mode)}, async () => (${E(s.value)}));\n`;
       case 'UploadInto': return `${pad}await T.upload(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'TypeInto': return `${pad}await T.type(${E(s.value)}, ${E(s.target)}, ${S(`${s.file}:${s.line}`)});\n`;
       case 'GoTo': return cx.mode === 'test' ? `${pad}await T.go(${E(s.path)});\n` : `${pad}$.go(${E(s.path)});\n`;
@@ -512,7 +514,9 @@ class Gen {
     const defaults = d.takes.filter((t) => t.default).map((t) => `if (p.${t.name} === undefined) p = {...p, ${t.name}: ${this.expr(t.default, cx)}};`).join(' ');
     let out = `components.${d.name} = (p, $, slot = [], k = ${S(d.name)}, slots = {}) => {\n  const C = $.C; ${defaults}\n`;
     if (d.states.length || d.actions.length) {
-      out += `  const s = $.local(k, () => ({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join(', ')}}));\n  const a = {};\n`;
+      // One by one, as in a page: a state may start from an earlier one.
+      const first = d.states.length > 1 ? `{ const s = {}; ${d.states.map((st) => `s.${st.name} = ${this.expr(st.init, acx)};`).join(' ')} return s; }` : `({${d.states.map((st) => `${st.name}: ${this.expr(st.init, acx)}`).join('')}})`;
+      out += `  const s = $.local(k, () => ${first});\n  const a = {};\n`;
       for (const ac of d.actions) out += `  a.${ac.name} = ${this.changing([ac.params.map((x) => x.default), ac.body], `async (${ac.params.map((pa) => id(pa.name) + (pa.default ? ` = ${this.expr(pa.default, acx)}` : '')).join(', ')}) => {\n${this.block(ac.body, acx, 2)}  }`)};\n`;
     }
     return `${out}  return ${this.view(d.view || [], cx, 2)};\n};\n`;
@@ -774,11 +778,11 @@ export function themesCss(decls) {
   }).join('');
 }
 
-export function generate(decls, app) {
-  const g = new Gen(decls);
+export function generate(decls, app, opts = {}) {
+  const g = new Gen(decls); g.limitLoops = !!opts.limitLoops;
   const out = { server: g.server(decls, app), client: g.clientProgram(decls, app), npm: npmModule(decls), themes: themesCss(decls) + componentsCss(decls) };
   // The same client with each page in its own module, for production builds.
-  const split = new Gen(decls); split.split = true; split.pageModules = {}; split.pageParts = {};
+  const split = new Gen(decls); split.limitLoops = g.limitLoops; split.split = true; split.pageModules = {}; split.pageParts = {};
   out.clientShell = split.clientProgram(decls, app);
   out.pageModules = Object.fromEntries(Object.entries(split.pageModules).map(([n, code]) => [n, `${header()}const models = shared.models;\n${code}`]));
   out.pageParts = Object.fromEntries(Object.entries(split.pageParts).map(([n, code]) => [n, `${header()}${code}`]));

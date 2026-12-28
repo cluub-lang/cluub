@@ -55,7 +55,7 @@ function apply(src, found) {
 // files: { path: text }. Returns { files: { path: newText } (changed files only), applied: [found...] }.
 // Repeats until nothing is left (one rewrite can reveal another), at most 5 rounds.
 export function migrate(files, list = DEPRECATIONS) {
-  const current = { ...files }, changed = {}, applied = [];
+  const current = Object.fromEntries(Object.entries(files).map(([f, s]) => [f, String(s).replace(/^\uFEFF/, '')])), changed = {}, applied = [];
   for (let round = 0; round < 5; round++) {
     let any = false;
     for (const [file, src] of Object.entries(current)) {

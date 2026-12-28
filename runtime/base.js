@@ -34,7 +34,10 @@ export const __list = (x) => (x == null ? [] : Array.isArray(x) ? x : typeof x =
 export const __take = (list, n) => __list(list).slice(0, Math.max(0, n));
 export const __skip = (list, n) => __list(list).slice(Math.max(0, n));
 export const __reversed = (list) => [...__list(list)].reverse();
-export const __sortBy = (list, fn) => [...__list(list)].sort((a, b) => { const x = fn(a), y = fn(b); return x < y ? -1 : x > y ? 1 : 0; });
+export const __sortBy = (list, fn) => [...__list(list)].sort((a, b) => {
+  const x = fn(a), y = fn(b), p = x === null || x === undefined, q = y === null || y === undefined;
+  return p || q ? p - q : x < y ? -1 : x > y ? 1 : 0; // nothing goes last, as in a store's list(sortBy: ...)
+});
 
 // ---------- auth: passwords and signed sessions (WebCrypto, so this stays browser-safe) ----------
 export const enc = new TextEncoder();
@@ -190,7 +193,7 @@ export function validateValue(label, f, v, models) {
 
 function emptyFor(type) {
   if (type.optional) return null;
-  return { text: '', email: '', url: '', date: '', id: '', number: 0, bool: false, list: [] }[type.name] ?? null;
+  return { text: '', id: '', number: 0, bool: false, list: [] }[type.name] ?? null;
 }
 
 export class Model {
@@ -218,9 +221,9 @@ export class Model {
     for (const f of this.constructor.def.fields) o[f.name] = plain(this[f.name]);
     return o;
   }
-  static sample() {
+  static sample(opts = {}) {
     const o = {};
-    for (const f of this.def.fields) o[f.name] = sampleValue(f, this.def.models);
+    for (const f of this.def.fields) o[f.name] = sampleValue(f, this.def.models, within(opts, this.def.name));
     return new this(o);
   }
 }
@@ -239,6 +242,9 @@ function fitSample(f, s) {
   return s;
 }
 
+// opts.inside: the models being made. One that holds itself (a comment with replies) ends there.
+export const within = (opts, name) => ({ ...opts, inside: [...(opts.inside || []), name] });
+
 // opts.file(f): the sample for a `file` field (generated tests pass `sampleFile(...)`); without it, nothing.
 export function sampleValue(f, models = {}, opts = {}) {
   if (f.oneOf) return f.oneOf[0];
@@ -250,10 +256,10 @@ export function sampleValue(f, models = {}, opts = {}) {
     case 'date': return '2026-01-31';
     case 'number': return f.min ?? (f.max != null ? Math.min(1, f.max) : 1);
     case 'bool': return true;
-    case 'list': return Array.from({ length: Math.max(f.min || 0, f.required ? 1 : 0) }, (_, i) => sampleValue({ name: `${f.name}${i + 1}`, type: t.of || { name: 'text' } }, models, opts));
+    case 'list': return opts.inside?.includes(t.of?.name) ? [] : Array.from({ length: Math.max(f.min || 0, f.required ? 1 : 0) }, (_, i) => sampleValue({ name: `${f.name}${i + 1}`, type: t.of || { name: 'text' } }, models, opts));
     case 'any': return `Sample ${f.name}`;
     case 'file': return opts.file ? opts.file(f) : null;
-    default: return models[t.name] ? models[t.name].sample(opts).toJSON() : null;
+    default: return models[t.name] && !opts.inside?.includes(t.name) ? models[t.name].sample(opts).toJSON() : null;
   }
 }
 

@@ -33,7 +33,7 @@ for (let i = 0; i < rest.length; i++) {
   const raw = eq === -1 ? a : a.slice(0, eq);
   const k = raw.startsWith('--') ? raw.slice(2) : SHORT[raw.slice(1)];
   const inline = eq === -1 ? undefined : a.slice(eq + 1);
-  if (!k || !(BOOLEAN.includes(k) || k in VALUED || k === 'inspect' || k === 'mutate')) fail(`Unknown option ${raw}. Run \`cluub ${cmd === 'help' ? '' : `${cmd} `}--help\` to see the options.`);
+  if (!k || !(BOOLEAN.includes(k) || Object.hasOwn(VALUED, k) || k === 'inspect' || k === 'mutate')) fail(`Unknown option ${raw}. Run \`cluub ${cmd === 'help' ? '' : `${cmd} `}--help\` to see the options.`);
   if (inline !== undefined) flags[k] = inline;
   // --inspect takes a port only when one follows (`cluub test --inspect orders` filters by "orders").
   // --mutate takes a count only when a number follows (`cluub test --mutate orders` filters by "orders").

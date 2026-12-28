@@ -7,13 +7,16 @@
 export function scopeCss(name, text) {
   if (/<|\\/.test(text)) throw new Error('Component styles can not contain `<` or `\\`.');
   if (/@import\b/i.test(text)) throw new Error('`@import` is not allowed in component styles; put shared styles in theme.css.');
-  const src = text.replace(/\/\*[\s\S]*?\*\//g, '');
+  // Quoted text (`content: "}"`) and addresses are passed over: `mark` is the same text with them blanked out.
+  const QUOTED = /"[^"\n]*"|'[^'\n]*'|url\([^"')]*\)/gi;
+  const src = text.replace(/("[^"\n]*"|'[^'\n]*')|\/\*[\s\S]*?\*\//g, (m, quoted) => quoted || '');
+  const mark = src.replace(QUOTED, (m) => '_'.repeat(m.length));
   const attr = `[data-c="${name}"]`;
   let i = 0;
   const block = (depth) => {
     let out = '';
     while (i < src.length) {
-      const open = src.indexOf('{', i), close = src.indexOf('}', i);
+      const open = mark.indexOf('{', i), close = mark.indexOf('}', i);
       if (close !== -1 && (open === -1 || close < open)) {
         if (!depth || src.slice(i, close).trim()) throw new Error(src.slice(i, close).trim() ? `"${src.slice(i, close).trim()}" needs to be inside a rule, like \`.title { ${src.slice(i, close).trim()} }\`.` : 'There is a `}` without a matching `{`.');
         i = close + 1;
@@ -30,17 +33,17 @@ export function scopeCss(name, text) {
       i = open + 1;
       if (/^@(keyframes|-webkit-keyframes|font-face|page)\b/i.test(head)) {
         let d = 1, j = i;
-        for (; j < src.length && d; j++) { if (src[j] === '{') d++; else if (src[j] === '}') d--; }
+        for (; j < src.length && d; j++) { if (mark[j] === '{') d++; else if (mark[j] === '}') d--; }
         if (d) throw new Error('A `{` is never closed with `}`.');
         out += `${head} {${src.slice(i, j - 1)}}\n`;
         i = j;
       } else if (head.startsWith('@')) {
         out += `${head} {\n${block(depth + 1)}}\n`;
       } else {
-        const end = src.indexOf('}', i);
+        const end = mark.indexOf('}', i);
         if (end === -1) throw new Error('A `{` is never closed with `}`.');
         const body = src.slice(i, end);
-        if (body.includes('{')) throw new Error(`Rules can not be nested inside \`${head}\`; write each selector on its own.`);
+        if (mark.slice(i, end).includes('{')) throw new Error(`Rules can not be nested inside \`${head}\`; write each selector on its own.`);
         i = end + 1;
         out += `${splitTop(head, ',').map((sel) => scopeSelector(sel.trim(), attr)).join(', ')} {${body.trim() ? ` ${body.trim()} ` : ''}}\n`;
       }

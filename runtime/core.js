@@ -844,6 +844,16 @@ export class MemoryStore {
 }
 
 // ---------- network layer ----------
+// A value a request brings. `tags: list of text` promises texts, so `[null]` is refused like a missing value is.
+function paramValue(p, raw, models) {
+  const v = validateValue(p.name, { type: p.type }, raw, models);
+  if (p.type?.name === 'list' && p.type.of && p.type.of.name !== 'any' && !p.type.of.optional) {
+    const gap = v.findIndex((x) => x === null || x === undefined);
+    if (gap >= 0) throw new ValidationError(msg.missingParam(`${p.name}[${gap + 1}]`), p.name);
+  }
+  return v;
+}
+
 // An `extern` route calls a function of an npm package loaded into npm["package"] (see dist/npm.mjs).
 function externCall(spec, name, r, npm, models) {
   return async (...args) => {
@@ -865,11 +875,11 @@ function externCall(spec, name, r, npm, models) {
 }
 
 // A test's `fake Weather.today returns {...}` / `fails "..."`: arguments are checked as usual, then the fake answers.
-function faked(fake, spec, name, args) {
+async function faked(fake, spec, name, args) {
   fake.calls.push(args);
-  const v = fake.value();
+  const v = await fake.value();
   if (fake.mode === 'fails') throw new NetworkError(`${spec.name}.${name} failed: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-  const out = typeof v === 'function' ? v(...args) : v;
+  const out = typeof v === 'function' ? await v(...args) : v;
   return out === undefined ? null : JSON.parse(JSON.stringify(out));
 }
 
@@ -974,7 +984,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
           if (raw === undefined || raw === null || raw === '') {
             if (!p.optional) throw new ValidationError(msg.missingParam(p.name), p.name);
             args[p.name] = p.default ? p.default() : null;
-          } else args[p.name] = validateValue(p.name, { type: p.type }, raw, prog.models);
+          } else args[p.name] = paramValue(p, raw, prog.models);
         });
         checkGuard(api.guard, requestContext()?.user || null);
         checkGuard(r.guard, requestContext()?.user || null);
@@ -1057,7 +1067,7 @@ export function createBackend(prog, R, { storeFactory, fetchImpl = null, dev = t
             if (p.optional) { args[p.name] = p.default ? p.default() : null; continue; }
             throw new ValidationError(msg.missingParam(p.name), p.name);
           }
-          args[p.name] = validateValue(p.name, { type: p.type }, raw, prog.models);
+          args[p.name] = paramValue(p, raw, prog.models);
         }
         // A route that only reads stores the same way for everyone (r.reads, from the compiler): its JSON is kept
         // until one of them changes. The guards above ran first, whoever asks.
